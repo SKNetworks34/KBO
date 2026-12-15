@@ -4,17 +4,24 @@
 
 ## 띄우기
 
-1. 루트에 `.env.langfuse`(커밋 금지)를 만들고 아래 키를 채운다. 값은 `openssl rand -hex 32` 등으로 생성한다.
+1. 루트에 `.env.langfuse`(커밋 금지)를 만들고 아래 키를 채운다. 비밀값은 기본값이 없으므로 비우면 compose가 실패한다.
+
+생성 예:
+
+```bash
+openssl rand -hex 32   # NEXTAUTH_SECRET, LANGFUSE_SALT, REDIS_AUTH, CLICKHOUSE_PASSWORD, MINIO_ROOT_PASSWORD, LANGFUSE_POSTGRES_PASSWORD
+openssl rand -hex 32   # LANGFUSE_ENCRYPTION_KEY 는 64 hex(32바이트) 필요 — 동일 명령
+```
 
 ```bash
 NEXTAUTH_URL=http://localhost:3100
 NEXTAUTH_SECRET=
 LANGFUSE_SALT=
-LANGFUSE_ENCRYPTION_KEY=   # 64 hex chars
+LANGFUSE_ENCRYPTION_KEY=
 CLICKHOUSE_PASSWORD=
 MINIO_ROOT_PASSWORD=
-REDIS_AUTH=localredis
-LANGFUSE_POSTGRES_PASSWORD=postgres
+REDIS_AUTH=
+LANGFUSE_POSTGRES_PASSWORD=
 LANGFUSE_PUBLIC_KEY=       # UI에서 발급하거나 INIT 키로 부트스트랩
 LANGFUSE_SECRET_KEY=
 LANGFUSE_INIT_ORG_ID=kbo
