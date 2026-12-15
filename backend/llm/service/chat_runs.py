@@ -13,7 +13,16 @@ import threading
 import time
 from contextvars import ContextVar
 
+from django.conf import settings
+from django.db import connections
+
 _cancelled = ContextVar("chat_run_cancelled", default=lambda: False)
+
+_lock = threading.Lock()
+_runs = {}  # session_id(str) -> set[Run]
+MAX_PENDING = 64  # worker 가 소비자보다 앞서 쌓을 수 있는 이벤트 수(백프레셔)
+_POLL = 0.1  # 막힌 put 이 취소/종료를 확인하는 간격
+_HEARTBEAT_SECONDS = 10
 
 
 def check_cancelled():
@@ -32,16 +41,6 @@ def answer_metadata(label, run):
     if isinstance(tid, str) and tid:
         meta["trace_id"] = tid
     return meta
-
-
-from django.conf import settings
-from django.db import connections
-
-_lock = threading.Lock()
-_runs = {}  # session_id(str) -> set[Run]
-MAX_PENDING = 64  # worker 가 소비자보다 앞서 쌓을 수 있는 이벤트 수(백프레셔)
-_POLL = 0.1  # 막힌 put 이 취소/종료를 확인하는 간격
-_HEARTBEAT_SECONDS = 10
 
 
 class Stopped(Exception):
