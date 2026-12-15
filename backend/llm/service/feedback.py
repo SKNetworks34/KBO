@@ -32,9 +32,10 @@ def set_feedback(request, session_id, data):
         rows = AnswerFeedback.objects.filter(session=session, answer_id=answer_id)
         if data["rating"] is None:
             rows.delete()
-            langfuse_tracing.sync_feedback_score(
-                session_id=session.id, answer_id=answer_id, trace_id=None, rating=None,
-            )
+            sid, aid = session.id, answer_id
+            transaction.on_commit(lambda: langfuse_tracing.sync_feedback_score(
+                session_id=sid, answer_id=aid, trace_id=None, rating=None,
+            ))
             return None
         # Only persist metadata that actually exists on the stored final answer / turn.
         metadata = {}
@@ -53,9 +54,10 @@ def set_feedback(request, session_id, data):
             for key, value in changes.items():
                 setattr(row, key, value)
             row.save(update_fields=[*changes, "updated_at"])
-        langfuse_tracing.sync_feedback_score(
-            session_id=session.id, answer_id=answer_id,
-            trace_id=metadata.get("trace_id"),
-            rating=data["rating"], reason=data.get("reason") or "", comment=data.get("comment") or "",
-        )
+        sid, aid = session.id, answer_id
+        tid, rating = metadata.get("trace_id"), data["rating"]
+        reason, comment = data.get("reason") or "", data.get("comment") or ""
+        transaction.on_commit(lambda: langfuse_tracing.sync_feedback_score(
+            session_id=sid, answer_id=aid, trace_id=tid, rating=rating, reason=reason, comment=comment,
+        ))
         return public_feedback(row)

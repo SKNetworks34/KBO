@@ -64,6 +64,7 @@ def sync_feedback_score(*, session_id, answer_id, trace_id, rating, reason="", c
     try:
         lf = client()
         if rating is None:
+            lf.flush()  # drain queued create_score so delete is not undone by a late flush
             lf.api.scores.delete(score_id=sid)
             return
         if not isinstance(trace_id, str) or not trace_id:

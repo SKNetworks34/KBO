@@ -121,11 +121,12 @@ class LangfuseFeedbackScoreTests(TestCase):
 
     def test_up_down_sends_score_cancel_deletes(self):
         client = MagicMock()
+        score_id = f"feedback-{self.session.id}-{self.answer.id}"
         with patch.object(langfuse_tracing, "client", return_value=client), \
              patch.object(langfuse_tracing, "configured", return_value=True):
-            up = self.client.put(self.path, {"message_id": self.answer_no, "rating": "up"}, format="json")
+            with self.captureOnCommitCallbacks(execute=True):
+                up = self.client.put(self.path, {"message_id": self.answer_no, "rating": "up"}, format="json")
             self.assertEqual(up.status_code, 200)
-            score_id = f"feedback-{self.session.id}-{self.answer.id}"
             client.create_score.assert_called_with(
                 name="user_feedback",
                 value=1,
@@ -134,11 +135,12 @@ class LangfuseFeedbackScoreTests(TestCase):
                 comment="",
                 data_type="NUMERIC",
             )
-            down = self.client.put(
-                self.path,
-                {"message_id": self.answer_no, "rating": "down", "reason": "incorrect", "comment": "no"},
-                format="json",
-            )
+            with self.captureOnCommitCallbacks(execute=True):
+                down = self.client.put(
+                    self.path,
+                    {"message_id": self.answer_no, "rating": "down", "reason": "incorrect", "comment": "no"},
+                    format="json",
+                )
             self.assertEqual(down.status_code, 200)
             kwargs = client.create_score.call_args.kwargs
             self.assertEqual(kwargs["value"], 0)
@@ -147,13 +149,44 @@ class LangfuseFeedbackScoreTests(TestCase):
             self.assertIn("no", kwargs["comment"])
             row = AnswerFeedback.objects.get()
             self.assertEqual(row.metadata.get("trace_id"), "trace-xyz")
-            cancel = self.client.put(self.path, {"message_id": self.answer_no, "rating": None}, format="json")
+            with self.captureOnCommitCallbacks(execute=True):
+                cancel = self.client.put(self.path, {"message_id": self.answer_no, "rating": None}, format="json")
             self.assertEqual(cancel.status_code, 200)
+            client.flush.assert_called()
             client.api.scores.delete.assert_called_with(score_id=score_id)
+
+    def test_feedback_score_sync_runs_via_on_commit(self):
+        client = MagicMock()
+        with patch.object(langfuse_tracing, "client", return_value=client), \
+             patch.object(langfuse_tracing, "configured", return_value=True):
+            with self.captureOnCommitCallbacks(execute=False) as callbacks:
+                response = self.client.put(
+                    self.path, {"message_id": self.answer_no, "rating": "up"}, format="json",
+                )
+                self.assertEqual(response.status_code, 200)
+                client.create_score.assert_not_called()
+            self.assertTrue(callbacks)
+            for callback in callbacks:
+                callback()
+            client.create_score.assert_called()
+            self.assertEqual(client.create_score.call_args.kwargs["trace_id"], "trace-xyz")
+
+    def test_cancel_flushes_before_score_delete(self):
+        client = MagicMock()
+        order = []
+        client.flush.side_effect = lambda: order.append("flush")
+        client.api.scores.delete.side_effect = lambda **kwargs: order.append("delete")
+        with patch.object(langfuse_tracing, "client", return_value=client), \
+             patch.object(langfuse_tracing, "configured", return_value=True):
+            langfuse_tracing.sync_feedback_score(
+                session_id=self.session.id, answer_id=self.answer.id, trace_id=None, rating=None,
+            )
+        self.assertEqual(order, ["flush", "delete"])
 
     def test_langfuse_error_does_not_fail_feedback_save(self):
         with patch.object(langfuse_tracing, "configured", return_value=True), \
-             patch.object(langfuse_tracing, "client", side_effect=RuntimeError("down")):
+             patch.object(langfuse_tracing, "client", side_effect=RuntimeError("down")), \
+             self.captureOnCommitCallbacks(execute=True):
             response = self.client.put(self.path, {"message_id": self.answer_no, "rating": "up"}, format="json")
         self.assertEqual(response.status_code, 200)
         self.assertTrue(AnswerFeedback.objects.filter(answer_id=self.answer.id, rating="up").exists())
