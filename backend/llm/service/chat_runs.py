@@ -20,6 +20,20 @@ def check_cancelled():
     if _cancelled.get()():
         raise Stopped
 
+
+def answer_metadata(label, run):
+    """Final AIMessage.response_metadata for a completed turn (optional Langfuse trace_id)."""
+    meta = {}
+    if label in ("v1", "v2"):
+        meta["chain_version"] = label
+    if run.get("course_history_reset"):
+        meta["course_history_reset"] = True
+    tid = run.get("trace_id")
+    if isinstance(tid, str) and tid:
+        meta["trace_id"] = tid
+    return meta
+
+
 from django.conf import settings
 from django.db import connections
 
@@ -194,9 +208,7 @@ def stream_turn(thread, prefix, turns, human, produce, run, on_stop=None, label=
             answer = run["answer"]
             if not isinstance(answer, str) or not answer:
                 raise ValueError("agent returned no answer")
-            final = AIMessage(answer, id=str(uuid.uuid4()),
-                              response_metadata={**({"chain_version": label} if label in ("v1", "v2") else {}),
-                                                 **({"course_history_reset": True} if run.get("course_history_reset") else {})})
+            final = AIMessage(answer, id=str(uuid.uuid4()), response_metadata=answer_metadata(label, run))
             if owner.cancelled:  # 최종 저장(소유권) 전에 이긴 취소는 stopped
                 raise Stopped
         except GeneratorExit:

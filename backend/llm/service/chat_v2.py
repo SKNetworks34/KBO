@@ -67,11 +67,17 @@ def _frames(graph_input, run):
       메인 호출/결과 원본(하위 대화는 ask_* 결과 artifact)만 run["messages"] 에 모아 턴에 저장한다.
     """
     from llm.v2.agent.chain import get_graph
-    stream = get_graph().stream(graph_input, stream_mode=["messages", "updates"], subgraphs=True)
+    from llm.service import langfuse_tracing
+    handler, lf_config = langfuse_tracing.callback_config()
+    stream_kwargs = {"stream_mode": ["messages", "updates"], "subgraphs": True}
+    if lf_config:
+        stream_kwargs["config"] = lf_config
+    stream = get_graph().stream(graph_input, **stream_kwargs)
     parents, titles, summaries = {}, {}, {}  # namespace 첫 칸 → parent tool_call_id / tool_call_id → 하위 Agent title
     new_course, course_failed = False, False
     streamed = False  # 마지막 메인 도구 호출 뒤 메인 텍스트를 흘렸는지
     sources = []  # Only provenance returned with context accepted by the main agent.
+    jev_decision = None
     from llm.v2.agent.sub_agents import image_originals, redact_originals, ImageOutputStream
     originals, output_streams = image_originals(graph_input.get("messages", [])), {}
     with closing(stream):
@@ -103,6 +109,8 @@ def _frames(graph_input, run):
                     originals = sorted(set(originals) | set(image_originals((update["attachment_messages"] or {}).values())), key=len, reverse=True)
                 if not ns and isinstance(update, dict) and "attachment_sources" in update:
                     sources = update["attachment_sources"] or []
+                if not ns and isinstance(update, dict) and update.get("decision"):
+                    jev_decision = update["decision"]
                 if not ns and isinstance(update, dict) and (update.get("decision") or {}).get("course_request") == "NEW":
                     new_course = True
                 for message in (update or {}).get("messages") or [] if isinstance(update, dict) else ():
@@ -147,6 +155,10 @@ def _frames(graph_input, run):
             yield PublicChatEvent.DELTA.value, {"text": text, **({"parent_id": stream_parent} if stream_parent else {})}
     if new_course and not course_failed:
         run["course_history_reset"] = True
+    tid = getattr(handler, "last_trace_id", None) if handler is not None else None
+    if isinstance(tid, str) and tid:
+        run["trace_id"] = tid
+        langfuse_tracing.record_jev(handler, jev_decision)
 
 
 def _stream_turn(thread, prefix, turns, human, context, charge):
