@@ -47,7 +47,7 @@ services:
       LANGFUSE_S3_MEDIA_UPLOAD_PREFIX: media/
       REDIS_HOST: redis
       REDIS_PORT: "6379"
-      REDIS_AUTH: ${REDIS_AUTH:-}
+      REDIS_AUTH: ${REDIS_AUTH:-localredis}
 
   langfuse-web:
     image: docker.langfuse.com/langfuse/langfuse:4.99.0
@@ -122,14 +122,18 @@ services:
   redis:
     image: docker.io/redis:7.2.5
     restart: unless-stopped
-    # Local-only: set REDIS_AUTH in .env.langfuse for a password; healthcheck uses ping without auth when empty.
-    command: ["redis-server", "--maxmemory-policy", "noeviction"]
+    command:
+      - redis-server
+      - --requirepass
+      - ${REDIS_AUTH:-localredis}
+      - --maxmemory-policy
+      - noeviction
     ports:
       - "127.0.0.1:56379:6379"
     volumes:
       - kbo_langfuse_redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      test: ["CMD", "redis-cli", "-a", "${REDIS_AUTH:-localredis}", "ping"]
       interval: 3s
       timeout: 10s
       retries: 10
