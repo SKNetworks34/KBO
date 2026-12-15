@@ -1,5 +1,12 @@
 # DeepEval 평가 기준 v1.0
 
+## 2026-12-16 Langfuse 셀프호스트 추적·피드백 score·평가 후보 내보내기
+
+- 목적/범위: v2 채팅 한 턴을 로컬 Langfuse trace로 남기고, 완료 답변 `response_metadata.trace_id` 저장, 👍/👎를 score `user_feedback`으로 연결, 👎만 `export_feedback_candidates` JSONL(`status=needs-review`)로 내보낸다. 답변 텍스트·라우팅·도구 결과는 바꾸지 않는다.
+- 기대: 키 없으면 기존과 동일(콜백·trace_id 없음). 전송 실패는 채팅/피드백 저장을 실패시키지 않는다. 미검토 후보는 골든/정답에 자동 승격하지 않는다.
+- A/B 유료 평가: 대상 아님(답변 동작 변경 없음). 무료 단위 테스트(`llm.tests.test_llmops`, `llm.tests.test_feedback`)만 CI에 포함한다.
+- 합격/실패: 모델 호출 없이 mock 기준의 키 on/off·score upsert/delete·export 필드·예외 격리가 통과해야 한다. 실제 대화 추적 확인은 크레딧 충전 후 별도.
+
 ## 2026-10-15 JEV 하이라이트 요청 범위 명시
 
 - 목적/변경 변수: 기존 PASS 범위에 KBO 하이라이트·유튜브 장면 영상 검색을 명시한다. capability·코스 프롬프트, 모델·임계값·라우팅, NON_PASS·혼합 요청·주입 방어는 변경하지 않는다.
