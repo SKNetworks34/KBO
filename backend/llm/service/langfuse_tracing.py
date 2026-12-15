@@ -36,16 +36,16 @@ def score_id(session_id, answer_id):
 
 
 def record_jev(handler, decision):
-    """Attach JEV allow/capabilities onto the trace as an event (best-effort)."""
-    if handler is None or not decision or not configured():
-        return
-    trace_id = getattr(handler, "last_trace_id", None)
-    if not isinstance(trace_id, str) or not trace_id:
+    """Attach JEV allow/capabilities onto the trace as an event (best-effort).
+
+    Caller already gates handler/trace_id; missing keys no-op (create_event fails quietly).
+    """
+    if not decision:
         return
     try:
         client().create_event(
             name="jev_decision",
-            trace_context={"trace_id": trace_id},
+            trace_context={"trace_id": handler.last_trace_id},
             metadata={
                 "allowed": decision.get("allowed"),
                 "capabilities": decision.get("capabilities"),
