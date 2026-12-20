@@ -325,6 +325,19 @@ class LlmopsAdminApiTests(TestCase):
 
 
 class LlmopsAdminServiceTests(TestCase):
+    def test_host_policy_and_cursor_through_empty_page(self):
+        _enable()
+        self.addCleanup(_clear_langfuse_env)
+        for host, ok in (("http://langfuse-web:3000", True), ("http://10.0.0.5:3000", True), ("https://lf.example.com", True),
+                         ("http://lf.example.com", False), ("http://8.8.8.8:3000", False)):
+            os.environ["LANGFUSE_HOST"] = host
+            self.assertIs(langfuse_admin.configured(), ok, host)
+        os.environ["LANGFUSE_HOST"] = "http://127.0.0.1:3100"
+        pages = iter([{"data": [], "meta": {"cursor": "c2"}}, {"data": [{"id": "x"}], "meta": {}}])
+        with patch.object(langfuse_admin, "_get", side_effect=lambda path, query: next(pages)):
+            rows, truncated = langfuse_admin._pages("/p", {})
+        self.assertEqual((rows, truncated), ([{"id": "x"}], False))
+
     def test_percentile_and_cache_keys(self):
         self.assertEqual(langfuse_admin._percentile([100, 200, 1000], 95), 1000)
         usage = langfuse_admin._usage({"usageDetails": {"input": 10, "input_cached_tokens": 5, "output": 1, "output_reasoning": 2, "total": 18}})

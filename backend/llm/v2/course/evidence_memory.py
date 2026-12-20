@@ -480,8 +480,10 @@ def ensure_place(place, now):
     if not identity(place):
         return None
     if read_only.get():
-        row = PlaceKnowledge.objects.filter(place_id=identity(place)).first()
-        return row if row and same_property(place, {"name": row.name, "address": row.address}) else None
+        # unsaved stand-in: unknown places stay searchable, only the writes are skipped
+        row = PlaceKnowledge.objects.filter(place_id=identity(place)).first() or PlaceKnowledge(
+            place_id=identity(place), name=place["name"], address=place.get("address", ""))
+        return row if same_property(place, {"name": row.name, "address": row.address}) else None
     row, _ = PlaceKnowledge.objects.get_or_create(place_id=identity(place), defaults={
         "name": place["name"], "address": place.get("address", ""), "lat": place["lat"], "lng": place["lng"],
         "kind": {"FOOD": "food", "FOOD_OUT": "food", "CAFE": "cafe", "STAY": "lodging"}.get(place["category"], "unknown"),
@@ -524,7 +526,7 @@ def attempt_prefix(requirement):
 def cooling_terms(entity, requested, now):
     latest = {}
     attempts = PlaceEnrichmentAttempt.objects.filter(
-        place=entity, term__in=[r.term for r in requested], attempt_key__startswith=VERSION + ":",
+        place_id=entity.place_id, term__in=[r.term for r in requested], attempt_key__startswith=VERSION + ":",
         next_retry_at__gt=now).order_by("-finished_at", "-pk").values_list("attribute", "term", "status", "attempt_key")[:100]
     prefixes = {(r.attribute, r.term): attempt_prefix(r) for r in requested}
     for attribute, term, status, key in attempts:

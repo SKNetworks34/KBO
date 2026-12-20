@@ -1,4 +1,5 @@
 """Langfuse public API proxy for the admin LLMOps screens. Never returns secret keys."""
+import ipaddress
 import json
 import math
 import os
@@ -52,12 +53,28 @@ def _http_url(value):
     )
 
 
+def _private_host(host):
+    """Loopback/private IP or an internal single-label name (compose service); never a public hostname."""
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return host == "localhost" or "." not in host
+    return ip.is_loopback or ip.is_private
+
+
+def _secure_host(value):
+    if not _http_url(value):
+        return False
+    parts = urlsplit(value)
+    return parts.scheme == "https" or _private_host(parts.hostname or "")
+
+
 def configured():
     host = os.environ.get("LANGFUSE_HOST")
     public = os.environ.get("LANGFUSE_PUBLIC_URL")
     if not (os.environ.get("LANGFUSE_PUBLIC_KEY") and os.environ.get("LANGFUSE_SECRET_KEY") and host):
         return False
-    if not _http_url(host):
+    if not _secure_host(host):
         return False
     if public and not _http_url(public):
         return False
@@ -162,7 +179,7 @@ def _pages(path, params, cursor_key="cursor"):
         rows.extend(data)
         meta = payload.get("meta") or {}
         cursor = meta.get("cursor")
-        if not cursor or not data:
+        if not cursor:
             return rows, truncated
         if page == MAX_PAGES - 1:
             truncated = True

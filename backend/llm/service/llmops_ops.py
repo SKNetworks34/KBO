@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from llm.models import LlmopsAlertEvent, LlmopsAlertRule, LlmopsTopicCache
-from llm.service import langfuse_admin
+from llm.service import langfuse_admin, llmops_budget
 
 METRICS = {key for key, _ in LlmopsAlertRule.METRICS}
 ANOMALY_METRICS = ("cost", "p95_latency", "error_rate", "thumbs_down_rate")
@@ -374,11 +374,6 @@ def _embed_cap():
         return 50
 
 
-def _embed_used_today():
-    start = _day_start(_now())
-    return sum(LlmopsTopicCache.objects.filter(created_at__gte=start, method="embed").values_list("embed_count", flat=True))
-
-
 def _cosine(a, b):
     dot = sum(x * y for x, y in zip(a, b))
     na = math.sqrt(sum(x * x for x in a))
@@ -435,9 +430,15 @@ def topics(params, refresh=False):
     items, truncated = _topic_items(start, end, limit)
     embed_count = 0
     if method == "embed":
-        if _embed_used_today() + len(items) > _embed_cap():
-            raise OpsError("임베딩 일 상한을 넘었습니다.", 429)
-        clusters, embed_count = cluster_embed(items) if items else ([], 0)
+        try:
+            token = llmops_budget.reserve("topics_embed", len(items), _embed_cap())  # units: embedded questions
+        except llmops_budget.BudgetExceeded as exc:
+            raise OpsError("임베딩 일 상한을 넘었습니다.", 429) from exc
+        embed_count = 0
+        try:
+            clusters, embed_count = cluster_embed(items) if items else ([], 0)
+        finally:
+            llmops_budget.settle(token, len(items))
     else:
         clusters = cluster_keywords(items)
     payload = {
