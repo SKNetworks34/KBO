@@ -331,25 +331,49 @@ def _parse_jsonish(value):
     return value
 
 
-def _course_direct_value(value, depth=0):
-    """Live traces keep course_direct on AIMessage.response_metadata, not observation metadata."""
-    if depth > 8 or value is None:
-        return False
-    value = _parse_jsonish(value)
-    if isinstance(value, dict):
-        meta = value.get("response_metadata") if isinstance(value.get("response_metadata"), dict) else {}
-        if _allowed(meta.get("course_direct")) is True or _allowed(value.get("course_direct")) is True:
-            return True
-        return any(_course_direct_value(item, depth + 1) for item in value.values())
-    if isinstance(value, list):
-        return any(_course_direct_value(item, depth + 1) for item in value)
-    return False
+_AI_TYPES = {"ai", "assistant", "aimessage"}
+
+
+def _ai_message(msg):
+    msg = _parse_jsonish(msg)
+    if not isinstance(msg, dict):
+        return None
+    kind = msg.get("type") or msg.get("role") or ""
+    ident = msg.get("id")
+    if not kind and isinstance(ident, (list, tuple)) and ident:
+        kind = ident[-1]
+    nested = msg.get("data") if isinstance(msg.get("data"), dict) else msg.get("kwargs") if isinstance(msg.get("kwargs"), dict) else {}
+    kind = kind or nested.get("type") or nested.get("role") or ""
+    return msg if str(kind).lower() in _AI_TYPES else None
+
+
+def _message_meta(msg):
+    msg = _parse_jsonish(msg)
+    if not isinstance(msg, dict):
+        return {}
+    for src in (msg, msg.get("data"), msg.get("kwargs")):
+        if isinstance(src, dict) and isinstance(src.get("response_metadata"), dict):
+            return src["response_metadata"]
+    return {}
+
+
+def _output_messages(output):
+    output = _parse_jsonish(output)
+    if isinstance(output, dict):
+        messages = output.get("messages")
+        return messages if isinstance(messages, list) else [output]
+    return output if isinstance(output, list) else []
 
 
 def _row_course_direct(row):
+    """Live traces keep course_direct on the last AI message response_metadata."""
     if _allowed(_meta(row).get("course_direct")) is True:
         return True
-    return _course_direct_value(row.get("output")) or _course_direct_value(row.get("input"))
+    last = None
+    for item in _output_messages(row.get("output")):
+        if _ai_message(item):
+            last = item
+    return last is not None and _allowed(_message_meta(last).get("course_direct")) is True
 
 
 def _prompt_pair(row):
@@ -642,7 +666,10 @@ def _agent_rows(obs):
         if kind != "GENERATION":
             continue
         specialist = _specialist_name(row, index)
-        _add_span(buckets[specialist or "supervisor"], row)
+        if specialist:
+            buckets[specialist]["cost"] += _usage(row)["cost"]
+            continue
+        _add_span(buckets["supervisor"], row)
     rows = [_stat_row("supervisor", "슈퍼바이저", buckets["supervisor"])]
     rows.extend(_stat_row(key, SPECIALIST_TOOLS[key], buckets[key]) for key in SPECIALIST_TOOLS)
     return [row for row in rows if row["calls"]]

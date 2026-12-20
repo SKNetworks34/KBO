@@ -296,7 +296,7 @@ class LlmopsAdminApiTests(TestCase):
         _enable()
         admin = self.member(self.admin)
         sample = self._sample()
-        sample[0]["output"] = '{"messages":[{"response_metadata":{"course_direct":true}}]}'
+        sample[0]["output"] = '{"messages":[{"type":"ai","response_metadata":{"course_direct":true}}]}'
         sample.append(_obs("a4", "t1", type="TOOL", name="ask_course", parent="a1",
                            start="2026-12-20T15:00:00.020Z", end="2026-12-20T15:00:00.080Z"))
         sample.append(_obs("b4", "t2", type="TOOL", name="get_standings", parent="b1",
@@ -345,5 +345,48 @@ class LlmopsAdminServiceTests(TestCase):
         self.assertEqual(parts["cost_output"], 0.4)
         self.assertEqual(parts["cost_reasoning"], 0.05)
         self.assertTrue(langfuse_admin._row_course_direct({
-            "output": {"messages": [{"response_metadata": {"course_direct": True}}]},
+            "output": {"messages": [{"type": "ai", "response_metadata": {"course_direct": True}}]},
+        }))
+
+    def test_specialist_agent_counts_tool_span_not_nested_generations(self):
+        rows = langfuse_admin._agent_rows([
+            {"id": "root", "type": "CHAIN", "name": "LangGraph",
+             "startTime": "2026-12-20T15:00:00.000Z", "endTime": "2026-12-20T15:00:01.000Z"},
+            {"id": "tool", "type": "TOOL", "name": "ask_course", "parentObservationId": "root",
+             "startTime": "2026-12-20T15:00:00.010Z", "endTime": "2026-12-20T15:00:00.090Z"},
+            {"id": "g1", "type": "GENERATION", "name": "ChatOpenAI", "parentObservationId": "tool",
+             "startTime": "2026-12-20T15:00:00.020Z", "endTime": "2026-12-20T15:00:00.040Z",
+             "costDetails": {"total": 0.11}},
+            {"id": "g2", "type": "GENERATION", "name": "ChatOpenAI", "parentObservationId": "tool",
+             "startTime": "2026-12-20T15:00:00.050Z", "endTime": "2026-12-20T15:00:00.080Z",
+             "costDetails": {"total": 0.22}},
+        ])
+        agents = {row["name"]: row for row in rows}
+        self.assertEqual(agents["ask_course"]["calls"], 1)
+        self.assertEqual(agents["ask_course"]["avg_latency_ms"], 80)
+        self.assertAlmostEqual(agents["ask_course"]["cost"], 0.33)
+
+    def test_course_direct_reads_last_ai_output_metadata_only(self):
+        self.assertFalse(langfuse_admin._row_course_direct({
+            "input": {"messages": [
+                {"type": "ai", "response_metadata": {"course_direct": True}},
+                {"type": "human", "content": "다음 코스"},
+            ]},
+            "output": {"messages": [
+                {"type": "human", "content": "다음 코스"},
+                {"type": "ai", "response_metadata": {"course_direct": False}},
+            ]},
+        }))
+        self.assertFalse(langfuse_admin._row_course_direct({
+            "output": {"messages": [
+                {"type": "ai", "response_metadata": {"course_direct": True}},
+                {"type": "human", "content": "다시"},
+                {"type": "ai", "response_metadata": {}},
+            ]},
+        }))
+        self.assertTrue(langfuse_admin._row_course_direct({
+            "output": {"messages": [
+                {"type": "human", "content": "코스"},
+                {"type": "ai", "response_metadata": {"course_direct": True}},
+            ]},
         }))

@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ApiError, apiRequest } from "@/lib/api/client";
 import { memberFetch } from "@/lib/member-auth-request";
@@ -31,6 +31,7 @@ type LogRow = { id: string; trace_id: string; name: string; level: string; statu
 type SavedView = { name: string; query: string };
 
 const FILTERS = ["from", "to", "user", "session", "jev_allowed", "capability", "error", "model", "min_latency", "feedback", "prompt", "version", "trace_ids"] as const;
+const TEXT_FILTERS = ["user", "session", "min_latency", "prompt", "version", "trace_ids"] as const;
 const VIEWS_KEY = "kbo-llmops-trace-views";
 const today = () => new Date().toISOString().slice(0, 10);
 const daysAgo = (n: number) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
@@ -74,12 +75,15 @@ function LlmopsAdminPage() {
   const [queue, setQueue] = useState(true);
   const [views, setViews] = useState<SavedView[]>([]);
   const [viewName, setViewName] = useState("");
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [panel, setPanel] = useState(false);
+  const timers = useRef<Record<string, number>>({});
   const query = useMemo(() => new URLSearchParams({ from, to }).toString(), [from, to]);
   const filterQuery = useMemo(() => {
     const params = new URLSearchParams({ from, to });
     for (const key of FILTERS) {
       const value = search.get(key);
-      if (value) params.set(key === "user" ? "user" : key, value);
+      if (value) params.set(key, value);
     }
     return params;
   }, [from, to, search]);
@@ -100,7 +104,10 @@ function LlmopsAdminPage() {
 
   useEffect(() => {
     queueMicrotask(() => {
-      try { setViews(JSON.parse(localStorage.getItem(VIEWS_KEY) || "[]")); } catch { setViews([]); }
+      try {
+        const parsed = JSON.parse(localStorage.getItem(VIEWS_KEY) || "[]");
+        setViews(Array.isArray(parsed) ? parsed : []);
+      } catch { setViews([]); }
     });
   }, []);
 
@@ -127,7 +134,7 @@ function LlmopsAdminPage() {
           const data = await load<{ results: TraceRow[]; next_cursor: string | null; truncated: boolean; facets?: Record<string, Facet[]> }>(`/api/admin/llmops/traces/?${filterQuery}`, controller.signal);
           if (controller.signal.aborted) return;
           setTraces(data.results); setTraceCursor(data.next_cursor); setFacets(data.facets || {}); setTruncated(Boolean(data.truncated)); setKind(data.results.length ? "ok" : "empty");
-          setSelected(0);
+          setSelected(0); setPanel(false); setDetail(null);
         } else {
           const params = new URLSearchParams({ from, to, level: search.get("level") || "" });
           const data = await load<{ results: LogRow[]; next_cursor: string | null; truncated: boolean }>(`/api/admin/llmops/logs/?${params}`, controller.signal);
@@ -144,34 +151,52 @@ function LlmopsAdminPage() {
     return () => controller.abort();
   }, [allowed, tab, from, to, reload, query, filterQuery, search, fail]);
 
-  const openTrace = useCallback(async (id: string) => {
-    setBusy(true); setError("");
-    try {
-      const data = await load<TraceDetail>(`/api/admin/llmops/traces/${encodeURIComponent(id)}/`, new AbortController().signal);
-      setDetail(data); setTruncated(Boolean(data.truncated)); setKind("ok");
-    } catch (cause) { fail(cause); }
-    finally { setBusy(false); }
-  }, [fail]);
+  useEffect(() => {
+    queueMicrotask(() => setDrafts(Object.fromEntries(TEXT_FILTERS.map(key => [key, search.get(key) || ""]))));
+  }, [search]);
+
+  const commitText = (key: string, value: string) => {
+    window.clearTimeout(timers.current[key]);
+    setParams({ [key]: value });
+  };
+  const onText = (key: string, value: string) => {
+    setDrafts(prev => ({ ...prev, [key]: value }));
+    window.clearTimeout(timers.current[key]);
+    timers.current[key] = window.setTimeout(() => setParams({ [key]: value }), 300);
+  };
+
+  useEffect(() => {
+    if (tab !== "traces" || !panel || !traces?.[selected]) return;
+    const controller = new AbortController();
+    const id = traces[selected].trace_id;
+    queueMicrotask(() => { if (!controller.signal.aborted) { setBusy(true); setError(""); } });
+    load<TraceDetail>(`/api/admin/llmops/traces/${encodeURIComponent(id)}/`, controller.signal)
+      .then(data => {
+        if (controller.signal.aborted) return;
+        setDetail(data); setTruncated(Boolean(data.truncated)); setKind("ok");
+      })
+      .catch(cause => { if (!controller.signal.aborted) fail(cause); })
+      .finally(() => { if (!controller.signal.aborted) setBusy(false); });
+    return () => controller.abort();
+  }, [tab, panel, selected, traces, fail]);
 
   useEffect(() => {
     if (tab !== "traces") return;
     const onKey = (event: KeyboardEvent) => {
-      const tag = (event.target as HTMLElement | null)?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
-      if (event.key === "Escape") { setDetail(null); return; }
+      if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
+      const target = event.target instanceof HTMLElement ? event.target : null;
+      const tag = target?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) return;
+      if (event.key === "Escape") { setPanel(false); setDetail(null); return; }
       if (!traces?.length) return;
       if (event.key === "j" || event.key === "k") {
         event.preventDefault();
-        setSelected(index => {
-          const next = event.key === "j" ? Math.min(traces.length - 1, index + 1) : Math.max(0, index - 1);
-          if (detail) void openTrace(traces[next].trace_id);
-          return next;
-        });
+        setSelected(index => event.key === "j" ? Math.min(traces.length - 1, index + 1) : Math.max(0, index - 1));
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [tab, traces, detail, openTrace]);
+  }, [tab, traces]);
 
   const addQueue = async (traceId: string, obsId?: string) => {
     try {
@@ -218,34 +243,34 @@ function LlmopsAdminPage() {
       <label>시작 <input type="date" value={from} onChange={event => setParams({ from: event.target.value })} /></label>
       <label>종료 <input type="date" value={to} onChange={event => setParams({ to: event.target.value })} /></label>
       {tab === "traces" && <>
-        <label>사용자 해시 <input value={search.get("user") || ""} onChange={event => setParams({ user: event.target.value })} /></label>
-        <label>세션 <input value={search.get("session") || ""} onChange={event => setParams({ session: event.target.value })} /></label>
+        <label>사용자 해시 <input value={drafts.user ?? search.get("user") ?? ""} onChange={event => onText("user", event.target.value)} onBlur={event => commitText("user", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("user", event.currentTarget.value); }} /></label>
+        <label>세션 <input value={drafts.session ?? search.get("session") ?? ""} onChange={event => onText("session", event.target.value)} onBlur={event => commitText("session", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("session", event.currentTarget.value); }} /></label>
         <label>JEV <select value={search.get("jev_allowed") || ""} onChange={event => setParams({ jev_allowed: event.target.value })}>
           <option value="">전체</option>
-          <option value="true">허용 ({countOf(facets.jev_allowed, "true") ?? "—"})</option>
-          <option value="false">거절 ({countOf(facets.jev_allowed, "false") ?? "—"})</option>
+          <option value="true">허용 ({countOf(facets.jev_allowed, "true") ?? "—"}{truncated ? " 상한 내 표본" : ""})</option>
+          <option value="false">거절 ({countOf(facets.jev_allowed, "false") ?? "—"}{truncated ? " 상한 내 표본" : ""})</option>
         </select></label>
         <label>기능 <select value={search.get("capability") || ""} onChange={event => setParams({ capability: event.target.value })}>
           <option value="">전체</option>
-          {(facets.capability || []).map(row => <option key={row.value} value={row.value}>{row.value} ({row.count})</option>)}
+          {(facets.capability || []).map(row => <option key={row.value} value={row.value}>{row.value} ({row.count}{truncated ? " 상한 내 표본" : ""})</option>)}
         </select></label>
         <label>오류 <select value={search.get("error") || ""} onChange={event => setParams({ error: event.target.value })}>
           <option value="">전체</option>
-          <option value="true">오류 ({countOf(facets.error, "true") ?? "—"})</option>
-          <option value="false">정상 ({countOf(facets.error, "false") ?? "—"})</option>
+          <option value="true">오류 ({countOf(facets.error, "true") ?? "—"}{truncated ? " 상한 내 표본" : ""})</option>
+          <option value="false">정상 ({countOf(facets.error, "false") ?? "—"}{truncated ? " 상한 내 표본" : ""})</option>
         </select></label>
         <label>모델 <select value={search.get("model") || ""} onChange={event => setParams({ model: event.target.value })}>
           <option value="">전체</option>
-          {(facets.model || []).map(row => <option key={row.value} value={row.value}>{row.value} ({row.count})</option>)}
+          {(facets.model || []).map(row => <option key={row.value} value={row.value}>{row.value} ({row.count}{truncated ? " 상한 내 표본" : ""})</option>)}
         </select></label>
-        <label>최소 지연(ms) <input type="number" min={0} value={search.get("min_latency") || ""} onChange={event => setParams({ min_latency: event.target.value })} /></label>
+        <label>최소 지연(ms) <input type="number" min={0} value={drafts.min_latency ?? search.get("min_latency") ?? ""} onChange={event => onText("min_latency", event.target.value)} onBlur={event => commitText("min_latency", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("min_latency", event.currentTarget.value); }} /></label>
         <label>평가 <select value={search.get("feedback") || ""} onChange={event => setParams({ feedback: event.target.value })}>
           <option value="">전체</option>
-          <option value="down">아쉬워요 ({countOf(facets.feedback, "down") ?? "—"})</option>
+          <option value="down">아쉬워요 ({countOf(facets.feedback, "down") ?? "—"}{truncated ? " 상한 내 표본" : ""})</option>
         </select></label>
-        <label>프롬프트 <input value={search.get("prompt") || ""} onChange={event => setParams({ prompt: event.target.value })} /></label>
-        <label>버전 <input value={search.get("version") || ""} onChange={event => setParams({ version: event.target.value })} /></label>
-        <label>trace_ids <input value={search.get("trace_ids") || ""} onChange={event => setParams({ trace_ids: event.target.value })} /></label>
+        <label>프롬프트 <input value={drafts.prompt ?? search.get("prompt") ?? ""} onChange={event => onText("prompt", event.target.value)} onBlur={event => commitText("prompt", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("prompt", event.currentTarget.value); }} /></label>
+        <label>버전 <input value={drafts.version ?? search.get("version") ?? ""} onChange={event => onText("version", event.target.value)} onBlur={event => commitText("version", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("version", event.currentTarget.value); }} /></label>
+        <label>trace_ids <input value={drafts.trace_ids ?? search.get("trace_ids") ?? ""} onChange={event => onText("trace_ids", event.target.value)} onBlur={event => commitText("trace_ids", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("trace_ids", event.currentTarget.value); }} /></label>
         <label>저장된 보기 <select value="" onChange={event => { const view = views.find(item => item.name === event.target.value); if (view) router.replace(`${pathname}?tab=traces&${view.query}`); }}>
           <option value="">불러오기</option>
           {views.map(item => <option key={item.name}>{item.name}</option>)}
@@ -293,12 +318,12 @@ function LlmopsAdminPage() {
     </>}
     {tab === "traces" && traces && kind !== "error" && kind !== "unconfigured" && <div className={detail ? styles.split : undefined}>
       <ul className={styles.list}>
-        {traces.map((row, index) => <li key={row.trace_id}><button type="button" aria-current={selected === index ? "true" : undefined} onClick={() => { setSelected(index); void openTrace(row.trace_id); }}>
+        {traces.map((row, index) => <li key={row.trace_id}><button type="button" aria-current={selected === index ? "true" : undefined} onClick={() => { setSelected(index); setPanel(true); }}>
           <strong>{row.question || row.trace_id}</strong>
           <div className={styles.muted}>{row.start_time} · {row.latency_ms ?? "—"}ms · 토큰 {row.tokens} · 캐시 {row.cache_tokens} · <span title={`입력 ${row.cost_input ?? 0} · 캐시 ${row.cost_cache ?? 0} · 출력 ${row.cost_output ?? 0} · 추론 ${row.cost_reasoning ?? 0}`}>비용 {row.cost}</span> · {row.models.join(", ") || "모델 없음"} · JEV {row.jev_allowed == null ? "없음" : row.jev_allowed ? "허용" : "거절"} · {row.error ? "오류" : "정상"} · {row.feedback === "up" ? "좋아요" : row.feedback === "down" ? "아쉬워요" : "평가 없음"}</div>
         </button></li>)}
       </ul>
-      {detail && <TracePanel detail={detail} queue={queue} onQueue={(id, obs) => void addQueue(id, obs)} onClose={() => setDetail(null)} />}
+      {detail && <TracePanel detail={detail} queue={queue} onQueue={(id, obs) => void addQueue(id, obs)} onClose={() => { setPanel(false); setDetail(null); }} />}
     </div>}
     {tab === "traces" && traces && traceCursor && <button type="button" disabled={busy} onClick={() => void more("traces")}>더 보기</button>}
     {tab === "logs" && logs && kind !== "error" && kind !== "unconfigured" && <div className={styles.table}><table><thead><tr><th>시각</th><th>레벨</th><th>이름</th><th>메시지</th><th>추적</th></tr></thead><tbody>

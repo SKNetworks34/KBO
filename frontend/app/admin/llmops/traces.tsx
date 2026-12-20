@@ -39,7 +39,7 @@ function Actions({ traceId, obsId, queue, onQueue }: { traceId: string; obsId?: 
   </span>;
 }
 
-function Tree({ nodes, hot }: { nodes: Node[]; hot: Set<string> }) {
+function Tree({ nodes, hot, traceId, queue, onQueue }: { nodes: Node[]; hot: Set<string>; traceId: string; queue: boolean; onQueue: (traceId: string, obsId?: string) => void }) {
   return <ul className={styles.tree}>{nodes.map(node => <li key={node.id}>
     <details className={hot.has(node.id) ? styles.hot : undefined}>
       <summary>
@@ -51,11 +51,12 @@ function Tree({ nodes, hot }: { nodes: Node[]; hot: Set<string> }) {
           <Cost row={node} />
         </span>
       </summary>
+      <Actions traceId={traceId} obsId={node.id} queue={queue} onQueue={onQueue} />
       <p className={styles.muted}>{node.start_time} → {node.end_time} · {node.model || "모델 없음"} · {node.level}{node.status_message ? ` · ${node.status_message}` : ""}{node.prompt_name ? ` · 프롬프트 ${node.prompt_name} v${node.prompt_version ?? "?"}` : ""}{node.truncated ? " · 입출력 잘림" : ""}</p>
       <strong>입력</strong><pre className={styles.io}>{show(node.input) || "없음"}</pre>
       <strong>출력</strong><pre className={styles.io}>{show(node.output) || "없음"}</pre>
     </details>
-    {!!node.children?.length && <Tree nodes={node.children} hot={hot} />}
+    {!!node.children?.length && <Tree nodes={node.children} hot={hot} traceId={traceId} queue={queue} onQueue={onQueue} />}
   </li>)}</ul>;
 }
 
@@ -111,11 +112,13 @@ export function TracePanel({ detail, queue, onQueue, onClose }: {
 }) {
   const [view, setView] = useState<View>("tree");
   const nodes = useMemo(() => flatten(detail.tree), [detail]);
-  const latencies = nodes.map(node => node.latency_ms || 0);
-  const costs = nodes.map(node => node.cost || 0);
+  const roots = new Set(detail.tree.map(node => node.id));
+  const scored = nodes.filter(node => !roots.has(node.id));
+  const latencies = scored.map(node => node.latency_ms || 0);
+  const costs = scored.map(node => node.cost || 0);
   const slow = Math.max(0, ...latencies) * 0.75;
   const pricey = Math.max(0, ...costs) * 0.75;
-  const hot = new Set(nodes.filter(node => (node.latency_ms || 0) >= slow && slow > 0 || (node.cost || 0) >= pricey && pricey > 0).map(node => node.id));
+  const hot = new Set(scored.filter(node => (node.latency_ms || 0) >= slow && slow > 0 || (node.cost || 0) >= pricey && pricey > 0).map(node => node.id));
   const starts = nodes.map(node => Date.parse(node.start_time)).filter(Number.isFinite);
   const origin = starts.length ? Math.min(...starts) : 0;
   const span = Math.max(1, detail.latency_ms || 1);
@@ -134,11 +137,7 @@ export function TracePanel({ detail, queue, onQueue, onClose }: {
       {([["tree", "Tree"], ["timeline", "Timeline"], ["transcript", "대화"], ["log", "Log"]] as const).map(([id, label]) =>
         <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)}>{label}</button>)}
     </div>
-    {view === "tree" && detail.tree.map(node => <div key={node.id}>
-      <Actions traceId={detail.trace_id} obsId={node.id} queue={queue} onQueue={onQueue} />
-      <Tree nodes={[node]} hot={hot} />
-      {flatten(node.children || []).map(child => <Actions key={child.id} traceId={detail.trace_id} obsId={child.id} queue={queue} onQueue={onQueue} />)}
-    </div>)}
+    {view === "tree" && <Tree nodes={detail.tree} hot={hot} traceId={detail.trace_id} queue={queue} onQueue={onQueue} />}
     {view === "timeline" && <>
       {bottleneck && <p className={styles.muted}>병목 {bottleneck.name} · {bottleneck.latency_ms ?? "—"}ms</p>}
       <Timeline nodes={nodes} origin={origin} span={span} hot={new Set(bottleneck ? [bottleneck.id] : [])} />

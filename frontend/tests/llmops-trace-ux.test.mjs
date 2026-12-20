@@ -24,6 +24,12 @@ test("trace explorer keeps list, url filters, saved views, keyboard, and detail 
   assert.match(page, /더 보기/);
   assert.match(page, /next_cursor/);
   assert.match(page, /truncated/);
+  assert.match(page, /AbortController/);
+  assert.match(page, /Array\.isArray/);
+  assert.match(page, /isComposing/);
+  assert.match(page, /상한 내 표본/);
+  assert.match(page, /setTimeout\(\(\) => setParams/);
+  assert.match(traces, /obsId=\{node\.id\}/);
   assert.match(traces, /rel="noopener noreferrer"/);
 });
 
