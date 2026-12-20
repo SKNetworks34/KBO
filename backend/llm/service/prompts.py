@@ -1,6 +1,8 @@
 """Langfuse prompt registry. Missing keys or fetch errors keep the code fallback."""
 import logging
 import os
+import threading
+import time
 from contextvars import ContextVar
 
 from llm.service import langfuse_tracing
@@ -9,6 +11,8 @@ log = logging.getLogger(__name__)
 
 CACHE_TTL_SECONDS = 60
 _current = ContextVar("langfuse_prompt_client", default=None)
+_fail_lock = threading.Lock()
+_fail_until = {}
 
 # name -> template variable names that the old .format/.replace path filled
 TEMPLATE_VARS = {
@@ -37,6 +41,28 @@ def render_fallback(fallback, var_names, values):
     return text
 
 
+def _failed_recently(name):
+    now = time.monotonic()
+    with _fail_lock:
+        until = _fail_until.get(name)
+        if until is None:
+            return False
+        if now < until:
+            return True
+        del _fail_until[name]
+        return False
+
+
+def _remember_failure(name):
+    with _fail_lock:
+        _fail_until[name] = time.monotonic() + CACHE_TTL_SECONDS
+
+
+def _forget_failure(name):
+    with _fail_lock:
+        _fail_until.pop(name, None)
+
+
 def get_prompt(name, fallback, **vars):
     """Return the prompt text. Unconfigured or fetch errors keep fallback rendering."""
     var_names = TEMPLATE_VARS.get(name, tuple(vars))
@@ -44,16 +70,23 @@ def get_prompt(name, fallback, **vars):
     _current.set(None)
     if not langfuse_tracing.configured():
         return rendered
+    if _failed_recently(name):
+        return rendered
     try:
         lf_fallback = to_langfuse_template(fallback, var_names)
         client = langfuse_tracing.client().get_prompt(
             name, label="production", fallback=lf_fallback, cache_ttl_seconds=CACHE_TTL_SECONDS,
+            max_retries=0, fetch_timeout_seconds=1,
         )
         text = client.compile(**vars) if vars else client.compile()
-        if not getattr(client, "is_fallback", False):
+        if getattr(client, "is_fallback", False):
+            _remember_failure(name)
+        else:
+            _forget_failure(name)
             _current.set(client)
         return text
     except Exception:
+        _remember_failure(name)
         log.exception("langfuse get_prompt failed; using fallback")
         return rendered
 

@@ -23,7 +23,9 @@ def _clear_langfuse_env():
 class PromptRegistryTests(SimpleTestCase):
     def setUp(self):
         _clear_langfuse_env()
+        prompts._fail_until.clear()
         self.addCleanup(_clear_langfuse_env)
+        self.addCleanup(prompts._fail_until.clear)
 
     def test_unconfigured_returns_fallback(self):
         self.assertEqual(prompts.get_prompt("kbo/main", "FALLBACK TEXT"), "FALLBACK TEXT")
@@ -36,6 +38,26 @@ class PromptRegistryTests(SimpleTestCase):
         with patch.object(langfuse_tracing, "client", side_effect=RuntimeError("down")):
             self.assertEqual(prompts.get_prompt("kbo/main", "FALLBACK TEXT"), "FALLBACK TEXT")
         self.assertIsNone(prompts.current_client())
+
+    def test_failed_fetch_is_not_retried_until_ttl(self):
+        os.environ["LANGFUSE_PUBLIC_KEY"] = "pk-test"
+        os.environ["LANGFUSE_SECRET_KEY"] = "sk-test"
+        os.environ["LANGFUSE_HOST"] = "http://127.0.0.1:3100"
+        lf = MagicMock()
+        lf.get_prompt.side_effect = RuntimeError("down")
+        clock = {"now": 1000.0}
+        with patch.object(langfuse_tracing, "client", return_value=lf), \
+                patch("llm.service.prompts.time.monotonic", side_effect=lambda: clock["now"]):
+            self.assertEqual(prompts.get_prompt("kbo/main", "FALLBACK TEXT"), "FALLBACK TEXT")
+            self.assertEqual(lf.get_prompt.call_count, 1)
+            kwargs = lf.get_prompt.call_args.kwargs
+            self.assertEqual(kwargs.get("max_retries"), 0)
+            self.assertEqual(kwargs.get("fetch_timeout_seconds"), 1)
+            self.assertEqual(prompts.get_prompt("kbo/main", "FALLBACK TEXT"), "FALLBACK TEXT")
+            self.assertEqual(lf.get_prompt.call_count, 1)
+            clock["now"] += prompts.CACHE_TTL_SECONDS + 0.1
+            self.assertEqual(prompts.get_prompt("kbo/main", "FALLBACK TEXT"), "FALLBACK TEXT")
+            self.assertEqual(lf.get_prompt.call_count, 2)
 
     def test_template_render_matches_original_strings(self):
         from llm.v2.agent.baseball_sub_agent import BASEBALL_RULES
