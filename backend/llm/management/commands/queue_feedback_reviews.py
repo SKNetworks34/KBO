@@ -13,14 +13,10 @@ class Command(BaseCommand):
         parser.add_argument("--dry-run", action="store_true", help="Print candidates without writing to Langfuse")
 
     def handle(self, *args, **options):
-        traces = []
-        seen = set()
-        for row in AnswerFeedback.objects.filter(rating="down").order_by("id"):
-            meta = row.metadata if isinstance(row.metadata, dict) else {}
-            tid = meta.get("trace_id")
-            if isinstance(tid, str) and tid and tid not in seen:
-                seen.add(tid)
-                traces.append(tid)
+        metas = (row.metadata for row in AnswerFeedback.objects.filter(rating="down").order_by("id"))
+        traces = list(dict.fromkeys(
+            tid for meta in metas if isinstance(meta, dict) and isinstance((tid := meta.get("trace_id")), str) and tid
+        ))
         if options["dry_run"]:
             self.stdout.write(f"dry-run: {len(traces)} traces would be queued to {options['queue']}")
             return

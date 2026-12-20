@@ -214,9 +214,7 @@ def promote_preview(params):
 
 
 def _audit(user, action, result, **fields):
-    extra = " ".join(f"{key}={value}" for key, value in fields.items())
-    log.info("llmops_prompts actor=%s action=%s result=%s %s",
-             getattr(user, "username", ""), action, result, extra)
+    lf.audit(log, "llmops_prompts", action, user, result, **fields)
 
 
 def set_labels(user, payload):
@@ -279,14 +277,13 @@ def app_models():
 
 
 def _enabled():
-    return os.getenv("LLMOPS_PLAYGROUND_ENABLED", "").strip().lower() in ("1", "true", "yes")
+    return lf.env_flag("LLMOPS_PLAYGROUND_ENABLED")
 
 
 def _cap():
-    raw = os.getenv("LLMOPS_PLAYGROUND_DAILY_USD", "").strip()
     try:
-        cap = float(raw)
-    except ValueError:
+        cap = lf.env_float("LLMOPS_PLAYGROUND_DAILY_USD", 0.0)
+    except lf.LangfuseAdminError:
         cap = 0.0
     return cap if cap > 0 else 0.0
 

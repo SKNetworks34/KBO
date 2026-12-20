@@ -227,11 +227,11 @@ class LlmopsOpsServiceTests(TestCase):
 
     def test_embedding_budget_uses_ledger_not_cache_rows(self):
         items = [{"trace_id": "t1", "question": "잠실 주차"}, {"trace_id": "t2", "question": "예매"}]
-        os.environ.update(LLMOPS_TOPICS_EMBED="1", LLMOPS_TOPICS_EMBED_DAILY="3")
-        self.addCleanup(lambda: [os.environ.pop(k, None) for k in ("LLMOPS_TOPICS_EMBED", "LLMOPS_TOPICS_EMBED_DAILY")])
+        os.environ["LLMOPS_TOPICS_EMBED"] = "1"
+        self.addCleanup(os.environ.pop, "LLMOPS_TOPICS_EMBED", None)
         params = {"from": "2026-12-20", "to": "2026-12-21", "embed": "1"}
         with patch.object(llmops_ops, "_topic_items", return_value=(items, False)), \
-                patch.object(llmops_ops, "cluster_embed", return_value=([], 2)):
+                patch.object(llmops_ops, "cluster_embed", return_value=([], 2)), patch.object(llmops_ops, "EMBED_DAILY_CAP", 3):
             llmops_ops.topics(params, refresh=True)
             llmops_ops.LlmopsTopicCache.objects.all().delete()  # replacing the cache row must not reset the cap
             with self.assertRaises(llmops_ops.OpsError):

@@ -81,6 +81,25 @@ def configured():
     return True
 
 
+def env_flag(name):
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
+def env_float(name, default):
+    raw = os.environ.get(name)
+    if raw is None or raw == "":
+        return default
+    try:
+        return float(raw)
+    except ValueError as exc:
+        raise LangfuseAdminError(f"{name} 값이 올바르지 않습니다.", 400) from exc
+
+
+def audit(logger, scope, action, user, result="ok", **fields):
+    extra = " ".join(f"{key}={value}" for key, value in fields.items())
+    logger.info("%s actor=%s action=%s result=%s %s", scope, getattr(user, "username", "") or getattr(user, "pk", "-"), action, result, extra)
+
+
 def public_base():
     return (os.environ.get("LANGFUSE_PUBLIC_URL") or "http://localhost:3100").rstrip("/")
 
@@ -329,7 +348,7 @@ def _project_id(rows):
     for row in rows:
         if row.get("projectId"):
             return row["projectId"]
-    return os.environ.get("LANGFUSE_PROJECT_ID") or ""
+    return ""
 
 
 def trace_url(project_id, trace_id):
@@ -661,7 +680,7 @@ def overview(params):
         "jev_rejected": rejected,
         "jev_reject_rate": round(rejected / len(jev_rows), 4) if jev_rows else None,
         "jev_capabilities": [
-            {"name": name, "count": st["calls"], "calls": st["calls"], "rejected": st["rejected"]}
+            {"name": name, "calls": st["calls"], "rejected": st["rejected"]}
             for name, st in sorted(caps.items(), key=lambda kv: (-kv[1]["calls"], kv[0]))
         ],
         "agents": _agent_rows(obs),

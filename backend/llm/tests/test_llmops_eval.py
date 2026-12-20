@@ -218,8 +218,9 @@ class LlmopsEvalApiTests(TestCase):
         self.assertIsNone(llmops_eval._usage_cost({}))
         self.assertGreater(llmops_eval._usage_cost({"gpt-6-luna": {"input_tokens": 1000, "output_tokens": 1000}}), 0)
 
+    @patch.object(llmops_eval, "JUDGE_COST", 0.5)
     def test_judge_reserves_and_settles_actual_cost(self):
-        env = {"LLMOPS_JUDGE_DAILY_BUDGET": "1", "LLMOPS_JUDGE_COST": "0.5"}
+        env = {"LLMOPS_JUDGE_DAILY_BUDGET": "1"}
         with patch.dict(os.environ, env), patch.object(llmops_eval, "_call_judge", return_value={"verdict": "correct", "comment": "", "cost": 0.1}):
             llmops_eval._judge_reserved("q", "a")
         row = LlmopsDailySpend.objects.get(scope="judge")
@@ -229,7 +230,7 @@ class LlmopsEvalApiTests(TestCase):
                 llmops_eval._judge_reserved("q", "a")
         row.refresh_from_db()
         self.assertEqual((float(row.reserved_usd), float(row.spent_usd)), (0.0, 0.1))
-        with patch.dict(os.environ, {"LLMOPS_JUDGE_DAILY_BUDGET": "0.1", "LLMOPS_JUDGE_COST": "0.5"}):
+        with patch.dict(os.environ, {"LLMOPS_JUDGE_DAILY_BUDGET": "0.1"}):
             with self.assertRaises(llmops_eval.LlmopsEvalError) as raised:
                 llmops_eval._judge_reserved("q", "a")
         self.assertEqual(raised.exception.status, 429)

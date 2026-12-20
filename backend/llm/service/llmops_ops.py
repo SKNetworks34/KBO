@@ -4,6 +4,7 @@ import math
 import os
 import re
 import socket
+import statistics
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
@@ -20,6 +21,9 @@ MAX_N = 200
 TOKEN = re.compile(r"[가-힣A-Za-z0-9]{2,}")
 STOP = {"알려줘", "어디", "어디야", "얼마", "얼마야", "있어", "근처", "추천", "해줘", "뭐야", "오늘", "내일"}
 WEBHOOK_TIMEOUT = 8.0
+
+
+EMBED_DAILY_CAP = 50  # embedded questions per day
 
 
 class OpsError(langfuse_admin.LangfuseAdminError):
@@ -182,7 +186,6 @@ def window_metrics(start, end):
         "cost": round(cost, 8),
         "traces": len(traces),
         "truncated": truncated,
-        "rows": traces,
     }
 
 
@@ -258,16 +261,6 @@ def _day_start(value):
     return value.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
-def _median(values):
-    if not values:
-        return None
-    ordered = sorted(values)
-    mid = len(ordered) // 2
-    if len(ordered) % 2:
-        return ordered[mid]
-    return (ordered[mid - 1] + ordered[mid]) / 2
-
-
 def _day_metric(traces, metric):
     if metric == "cost":
         return round(sum(t.get("cost") or 0 for t in traces), 8)
@@ -304,7 +297,7 @@ def anomalies(params):
         value = _day_metric(buckets.get(cursor, []), metric)
         prev = [_day_metric(buckets.get(cursor - timedelta(days=offset), []), metric) for offset in range(1, 8)]
         usable = [item for item in prev if item is not None]
-        base = _median(usable)
+        base = statistics.median(usable) if usable else None
         flagged = False
         if value is not None and base is not None:
             flagged = value > base * multiplier if base > 0 else value > 0
@@ -363,14 +356,7 @@ def cluster_keywords(items):
 
 
 def _embed_enabled(flag):
-    return bool(flag) and os.environ.get("LLMOPS_TOPICS_EMBED", "").strip() in ("1", "true", "yes")
-
-
-def _embed_cap():
-    try:
-        return max(0, int(os.environ.get("LLMOPS_TOPICS_EMBED_DAILY") or 50))
-    except ValueError:
-        return 50
+    return bool(flag) and langfuse_admin.env_flag("LLMOPS_TOPICS_EMBED")
 
 
 def _cosine(a, b):
@@ -430,7 +416,7 @@ def topics(params, refresh=False):
     embed_count = 0
     if method == "embed":
         try:
-            token = llmops_budget.reserve("topics_embed", len(items), _embed_cap())  # units: embedded questions
+            token = llmops_budget.reserve("topics_embed", len(items), EMBED_DAILY_CAP)  # units: embedded questions
         except llmops_budget.BudgetExceeded as exc:
             raise OpsError("임베딩 일 상한을 넘었습니다.", 429) from exc
         embed_count = 0
@@ -443,7 +429,7 @@ def topics(params, refresh=False):
     payload = {
         "configured": True, "from": langfuse_admin._iso(start), "to": langfuse_admin._iso(end),
         "limit": limit, "method": method, "count": len(items), "clusters": clusters,
-        "truncated": truncated, "cached": False, "embed_enabled": os.environ.get("LLMOPS_TOPICS_EMBED", "").strip() in ("1", "true", "yes"),
+        "truncated": truncated, "cached": False, "embed_enabled": langfuse_admin.env_flag("LLMOPS_TOPICS_EMBED"),
     }
     LlmopsTopicCache.objects.update_or_create(
         period_from=start, period_to=end, limit=limit, method=method,

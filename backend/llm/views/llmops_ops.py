@@ -1,13 +1,13 @@
 import logging
 
-from llm.service import llmops_ops
+from llm.service import langfuse_admin, llmops_ops
 from llm.views.llmops_admin import LlmopsAdminView
 
 log = logging.getLogger(__name__)
 
 
 def _audit(request, action):
-    log.info("llmops ops user=%s action=%s", getattr(request.user, "pk", None), action)
+    langfuse_admin.audit(log, "llmops_ops", action, request.user)
 
 
 class LlmopsOpsRulesView(LlmopsAdminView):

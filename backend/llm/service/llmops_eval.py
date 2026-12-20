@@ -21,25 +21,13 @@ CATEGORIES = (("correct", 1.0), ("incorrect", 0.0), ("unsafe", -1.0))
 LOCK_TTL = 90
 VERDICTS = {label for label, _ in CATEGORIES}
 RULES = ("thumbs_down", "jev_reject", "error", "slow")
+EXPERIMENT_COST_PER_ITEM = 0.05  # USD reserved per dataset item
+JUDGE_COST = 0.01  # USD reserved per judged turn
 DEFAULT_RULES = {name: {"enabled": True, "sample_rate": 1.0} for name in RULES}
 
 
 class LlmopsEvalError(langfuse_admin.LangfuseAdminError):
     pass
-
-
-def _flag(name):
-    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
-
-
-def _float_env(name, default):
-    raw = os.environ.get(name)
-    if raw is None or raw == "":
-        return default
-    try:
-        return float(raw)
-    except ValueError as exc:
-        raise LlmopsEvalError(f"{name} 값이 올바르지 않습니다.", 400) from exc
 
 
 def reviewer_hash(user):
@@ -48,7 +36,7 @@ def reviewer_hash(user):
 
 
 def _audit(action, user, **extra):
-    log.info("llmops_eval %s user=%s %s", action, getattr(user, "pk", "-"), extra)
+    langfuse_admin.audit(log, "llmops_eval", action, user, **extra)
 
 
 def _lf():
@@ -200,13 +188,7 @@ def auto_queue(dry_run=False, queue_name=DEFAULT_QUEUE):
         for name in hits:
             if _sampled(tid + ":" + name, cfg[name]["sample_rate"]):
                 wanted[name].append(tid)
-    ids = []
-    seen = set()
-    for name in RULES:
-        for tid in wanted[name]:
-            if tid not in seen:
-                seen.add(tid)
-                ids.append(tid)
+    ids = list(dict.fromkeys(tid for name in RULES for tid in wanted[name]))
     result = {
         "dry_run": dry_run, "p95_ms": p95, "candidates": {k: len(v) for k, v in wanted.items()},
         "unique": len(ids), "added": 0, "truncated": truncated or score_trunc, "rules": cfg,
@@ -509,7 +491,7 @@ def _run_summary(name):
 
 def _judged_turn(question, answer):
     """judge_verdict dict or None when judge is off or over its daily cap."""
-    if not _flag("LLMOPS_JUDGE_ENABLED"):
+    if not langfuse_admin.env_flag("LLMOPS_JUDGE_ENABLED"):
         return None
     try:
         return _judge_reserved(question, answer)
@@ -518,12 +500,12 @@ def _judged_turn(question, answer):
 
 
 def run_experiment_job(dataset, prompt_label, user=None, baseline=None, base=None):
-    if not _flag("LLMOPS_EXPERIMENT_ENABLED"):
+    if not langfuse_admin.env_flag("LLMOPS_EXPERIMENT_ENABLED"):
         raise LlmopsEvalError("실험 실행이 꺼져 있습니다.", 409)
     if baseline and base is None:
         base = _run_summary(baseline)  # before any spend: a missing baseline must fail for free
-    budget = _float_env("LLMOPS_EXPERIMENT_DAILY_BUDGET", 0.0)
-    per = _float_env("LLMOPS_EXPERIMENT_COST_PER_ITEM", 0.05)
+    budget = langfuse_admin.env_float("LLMOPS_EXPERIMENT_DAILY_BUDGET", 0.0)
+    per = EXPERIMENT_COST_PER_ITEM
     lf = _lf()
     ds = lf.get_dataset(dataset)
     items = list(getattr(ds, "items", None) or [])
@@ -570,7 +552,7 @@ def run_experiment_job(dataset, prompt_label, user=None, baseline=None, base=Non
     summary = {
         "run_name": run_name, "dataset": dataset, "prompt_label": prompt_label or "",
         "baseline": baseline or "", "prompts": prompts_found, "items": rows,
-        "judged": _flag("LLMOPS_JUDGE_ENABLED"), **_aggregate(rows),
+        "judged": langfuse_admin.env_flag("LLMOPS_JUDGE_ENABLED"), **_aggregate(rows),
     }
     key = f"experiment:{run_name}"
     row = _cfg(key, summary)
@@ -600,7 +582,7 @@ def list_experiments():
     except Exception as exc:
         raise LlmopsEvalError("실험 목록을 읽지 못했습니다.") from exc
     return {"configured": True, "results": runs, "langfuse": lf_runs,
-            "enabled": _flag("LLMOPS_EXPERIMENT_ENABLED")}
+            "enabled": langfuse_admin.env_flag("LLMOPS_EXPERIMENT_ENABLED")}
 
 
 def _delta(new, old, digits):
@@ -661,9 +643,9 @@ def _call_judge(question, answer):
 
 
 def _judge_reserved(question, answer):
-    per = _float_env("LLMOPS_JUDGE_COST", 0.01)
+    per = JUDGE_COST
     try:
-        token = llmops_budget.reserve("judge", per, _float_env("LLMOPS_JUDGE_DAILY_BUDGET", 0.0))
+        token = llmops_budget.reserve("judge", per, langfuse_admin.env_float("LLMOPS_JUDGE_DAILY_BUDGET", 0.0))
     except llmops_budget.BudgetExceeded as exc:
         raise LlmopsEvalError("일 비용 상한을 넘습니다.", 429) from exc
     actual = 0.0
@@ -691,9 +673,9 @@ def judge_status():
     paired = [tid for tid in human if tid in judged]
     agree = sum(1 for tid in paired if str(human[tid]) == str(judged[tid]))
     return {
-        "configured": True, "enabled": _flag("LLMOPS_JUDGE_ENABLED"),
-        "sample_rate": _float_env("LLMOPS_JUDGE_SAMPLE_RATE", 0.0),
-        "daily_budget": _float_env("LLMOPS_JUDGE_DAILY_BUDGET", 0.0),
+        "configured": True, "enabled": langfuse_admin.env_flag("LLMOPS_JUDGE_ENABLED"),
+        "sample_rate": langfuse_admin.env_float("LLMOPS_JUDGE_SAMPLE_RATE", 0.0),
+        "daily_budget": langfuse_admin.env_float("LLMOPS_JUDGE_DAILY_BUDGET", 0.0),
         "spent": llmops_budget.spent("judge"), "paired": len(paired), "agree": agree,
         "agreement": round(agree / len(paired), 4) if paired else None,
         "truncated": truncated,
@@ -701,9 +683,9 @@ def judge_status():
 
 
 def run_judge(user=None, limit=20):
-    if not _flag("LLMOPS_JUDGE_ENABLED"):
+    if not langfuse_admin.env_flag("LLMOPS_JUDGE_ENABLED"):
         raise LlmopsEvalError("온라인 judge가 꺼져 있습니다.", 409)
-    rate = _float_env("LLMOPS_JUDGE_SAMPLE_RATE", 0.0)
+    rate = langfuse_admin.env_float("LLMOPS_JUDGE_SAMPLE_RATE", 0.0)
     start, end = _window(1)
     obs, truncated = langfuse_admin.observations(start, end, fields=langfuse_admin.LIST_FIELDS)
     traces = langfuse_admin.group_traces(obs)
