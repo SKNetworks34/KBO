@@ -1,4 +1,5 @@
 """Prompt registry fallback, sync_prompts rules, and search-span no-op. Langfuse is mocked."""
+import hashlib
 import os
 from io import StringIO
 from types import SimpleNamespace
@@ -60,12 +61,6 @@ class PromptRegistryTests(SimpleTestCase):
             self.assertEqual(lf.get_prompt.call_count, 2)
 
     def test_template_render_matches_original_strings(self):
-        from llm.v2.agent.baseball_sub_agent import BASEBALL_RULES
-        from llm.v2.agent.common import SPECIALIST_RULE_SUFFIX
-        from llm.v2.agent.highlight_sub_agent import HIGHLIGHT_RULES
-        from llm.v2.agent.place_sub_agent import PLACE_DATA_RULES
-        from llm.v2.agent.travel_sub_agent import TRAVEL_RESEARCH_RULES
-        from llm.v2.agent.web_sub_agent import RULES as WEB_RULES
         from llm.v2.club.prompts import SYSTEM as CLUB_SYSTEM
         from llm.v2.nearby.prompts import SYSTEM as NEARBY_SYSTEM
 
@@ -79,21 +74,40 @@ class PromptRegistryTests(SimpleTestCase):
             prompts.get_prompt("kbo/nearby", NEARBY_SYSTEM, kinds=label, kind_label=label),
             NEARBY_SYSTEM.replace("{kinds}", label).replace("{kind_label}", label),
         )
-        specialists = {
-            "kbo/baseball": BASEBALL_RULES,
-            "kbo/travel": TRAVEL_RESEARCH_RULES,
-            "kbo/place": PLACE_DATA_RULES,
-            "kbo/web": WEB_RULES,
-            "kbo/highlight": HIGHLIGHT_RULES,
+        expected = {
+            "kbo/persona": "b60f18b8612ea555f75d976bb96a043bcfe050d79cb136d8ac47aad3c2e275d4",
+            "kbo/content-rules": "99115d559181c8613096ece88b1967be1868a8a72978bd9aff626a8d0d71e3bf",
+            "kbo/grounding-rules": "89d989050e23be8fd39723e5bb72d09c2a7cbe56d76c90a06cd9370ad4cd52c2",
+            "kbo/tone-rules": "bb92cbb461e722d948231668bfa305ae29c04e4b0e161899d647faa7e12ac688",
+            "kbo/attachment-evidence": "f9bc56d22d4ef6bb02b3e2267f14446bef60a9c87db3e37838e5e54da8b7f44e",
+            "kbo/main": "f3f0a13ffbf16df27e4cf3058cc0ac4e74df1ab25651b233cb241902eec837c1",
+            "kbo/baseball": "51befad751cd643f24a22d087fe25c383d4dac23ca0fa9a604ab25c7a2aa2516",
+            "kbo/travel": "6a079258fc5b500a39f7918fd106487e493e75c2a43fc1588a5a7f756a26f6b9",
+            "kbo/place": "b4ea180746e804bda33ffe39bf300fff040150e0924e18126840421aade7a5f0",
+            "kbo/web": "2559f791eabafa1129ab5ebd59abc94e44d0a86a7831b477f88d858a8298d543",
+            "kbo/highlight": "6a9f62e91d5057dd3705005248e83e361759a5660dec31932bc46fa20f714b5a",
+            "kbo/club": "6692d96817e36077122eaae9f93abd6897c3419bfcf80711a3eeba3a45f3de7c",
+            "kbo/club-community": "70673e7052d527c778b3211eb2c5f8be95b78644dd3a85cc479c99aee3e5096e",
+            "kbo/venue": "80228dc66f075c3a6100895df1c8792cff85ad41b595dd12583fae71c850d0c6",
+            "kbo/nearby": "aa6b7ef701a0b693063c5ef48e9deabe4b2f0f97c7e0ee6a62f7e06578f569f2",
+            "kbo/course": "ec5f1cc6043b46513f385e32080b89d4cc2d15bf62ef7d640a93e0fff58acf11",
+            "kbo/course-public": "0188bb6886f064f568b6d661bf9df51c627e4632616d04231fc623c948bf7022",
+            "kbo/course-creation": "9ebd4815fc395a522e7f710146f7e7c541a35f9cdbff58477822fb3e0ae81de8",
+            "kbo/course-editing": "ea235ee7c4fc6821e6b7385f0e0efd023f606ec15ff4ceac0fe259ee4658421d",
+            "kbo/course-edit-choice": "af93ac925db5e6815cedfc30831812901319d55fffc2c05902136a8be33cd1cb",
+            "kbo/course-grounding": "a8bcab75e72897baa96f06f7b7fae13cb9da94362f0be6436585fdfffdb30fc0",
+            "kbo/course-quality-research": "d7b46ea91967055d9db91e66880ba70cc59743d54446ee81430d99f8b75a56c0",
+            "kbo/course-evidence-memory": "7732f33741cd4195228a191ab2e3f2b1bf79abdd6bbce373d97c9b24b4b967a4",
+            "kbo/course-profile-features": "91a23a2de4e04757aa688f560f61de34e8eba67d0c4ae45e51869baee49fb356",
+            "kbo/lodging-requirements": "bbebe5df06985368d9d36537f820cdf93c891f86c55a433489318c917af479dd",
+            "kbo/lodging-pages": "1b0af7178435d32262ea85de8672da5353c411e93ea5a414a44bfa797b27aa80",
         }
         catalog = dict(prompts.catalog())
+        self.assertEqual(set(catalog), set(expected))
         for name, fallback in catalog.items():
-            if name in specialists:
-                self.assertEqual(fallback, specialists[name] + SPECIALIST_RULE_SUFFIX)
+            self.assertEqual(hashlib.sha256(fallback.encode("utf-8")).hexdigest(), expected[name], name)
+            if name not in ("kbo/club", "kbo/nearby"):
                 self.assertEqual(prompts.get_prompt(name, fallback), fallback)
-            elif name not in ("kbo/club", "kbo/nearby"):
-                self.assertEqual(prompts.get_prompt(name, fallback), fallback)
-        self.assertEqual(len(catalog), 26)
 
     def test_live_prompt_model_invoke_and_stream(self):
         os.environ["LANGFUSE_PUBLIC_KEY"] = "pk-test"
