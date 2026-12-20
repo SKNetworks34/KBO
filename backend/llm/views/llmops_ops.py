@@ -20,10 +20,7 @@ class LlmopsOpsBase(APIView):
         if isinstance(exc, llmops_ops.OpsError):
             return Response({"detail": str(exc)}, status=exc.status)
         if isinstance(exc, langfuse_admin.LangfuseAdminError):
-            body = {"configured": exc.status != 503, "detail": str(exc)}
-            if exc.status == 503:
-                body["configured"] = False
-            return Response(body, status=exc.status)
+            return Response({"configured": exc.status != 503, "detail": str(exc)}, status=exc.status)
         raise exc
 
 

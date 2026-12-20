@@ -33,7 +33,10 @@ def _now():
 
 
 def _host_blocked(host):
-    host = (host or "").encode("idna").decode("ascii").lower().rstrip(".")
+    try:
+        host = (host or "").encode("idna").decode("ascii").lower().rstrip(".")
+    except UnicodeError as exc:
+        raise OpsError("webhook 호스트 이름이 올바르지 않습니다.") from exc
     if not host or host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
         return True
     try:
@@ -48,7 +51,11 @@ def validate_webhook(url):
         raise OpsError("webhook URL이 올바르지 않습니다.")
     if any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in url):
         raise OpsError("webhook URL에 제어문자나 공백을 넣을 수 없습니다.")
-    parts = urlsplit(url)
+    try:
+        parts = urlsplit(url)
+        parts.port
+    except ValueError as exc:
+        raise OpsError("webhook URL이 올바르지 않습니다.") from exc
     if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
         raise OpsError("webhook은 https이고 계정정보가 없어야 합니다.")
     if _host_blocked(parts.hostname):
@@ -57,25 +64,29 @@ def validate_webhook(url):
 
 
 def _resolve_public(host):
+    """Resolve once; every returned address must be public. Returns the first (the caller pins it)."""
     if _host_blocked(host):
         raise OpsError("사설·루프백 주소로는 webhook을 보낼 수 없습니다.")
     try:
         infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
-    except OSError as exc:
+    except (OSError, UnicodeError) as exc:
         raise OpsError("webhook 호스트를 확인하지 못했습니다.", 502) from exc
     if not infos:
         raise OpsError("webhook 호스트를 확인하지 못했습니다.", 502)
-    for info in infos:
-        ip = info[4][0]
-        address = ipaddress.ip_address(ip)
-        if (not address.is_global) or address.is_multicast:
-            raise OpsError("사설·루프백 주소로는 webhook을 보낼 수 없습니다.")
+    addresses = [ipaddress.ip_address(info[4][0]) for info in infos]
+    if any((not a.is_global) or a.is_multicast for a in addresses):
+        raise OpsError("사설·루프백 주소로는 webhook을 보낼 수 없습니다.")
+    return str(addresses[0])
+
+
+def _mask_url(url):
+    return f"https://{urlsplit(url).hostname}/…"
 
 
 def rule_dict(rule):
     return {
         "id": rule.id, "name": rule.name, "metric": rule.metric, "period_hours": rule.period_hours,
-        "threshold": rule.threshold, "webhook_url": rule.webhook_url, "cooldown_minutes": rule.cooldown_minutes,
+        "threshold": rule.threshold, "webhook_url": _mask_url(rule.webhook_url), "cooldown_minutes": rule.cooldown_minutes,
         "enabled": rule.enabled, "updated_at": rule.updated_at.isoformat() if rule.updated_at else None,
     }
 
@@ -103,7 +114,9 @@ def parse_rule(data, current=None):
         raise OpsError("기간·임계값·재발송 간격이 올바르지 않습니다.") from exc
     if period_hours < 1 or period_hours > 168 or cooldown < 1 or cooldown > 10080 or not math.isfinite(threshold):
         raise OpsError("기간·임계값·재발송 간격이 올바르지 않습니다.")
-    webhook = data.get("webhook_url") if data.get("webhook_url") is not None else (current.webhook_url if current else "")
+    webhook = data.get("webhook_url") or ""
+    if current and webhook in ("", _mask_url(current.webhook_url)):  # UI echoes the masked value back
+        webhook = current.webhook_url
     validate_webhook(webhook)
     enabled = data.get("enabled") if "enabled" in data else (current.enabled if current else True)
     if isinstance(enabled, str):
@@ -174,12 +187,6 @@ def window_metrics(start, end):
     }
 
 
-def _metric_value(snapshot, metric):
-    if metric == "p95_latency":
-        return snapshot.get("p95_latency")
-    return snapshot.get(metric)
-
-
 def _in_cooldown(rule, now):
     last = rule.events.filter(ok=True).order_by("-fired_at").first()
     if last is None:
@@ -189,10 +196,19 @@ def _in_cooldown(rule, now):
 
 def send_webhook(url, text):
     validate_webhook(url)
-    _resolve_public(urlsplit(url).hostname)
+    parts = urlsplit(url)
+    ip = _resolve_public(parts.hostname)
+    # Pin the validated IP: connect to it directly (no second DNS lookup), keep Host header,
+    # TLS SNI and certificate verification on the original hostname (httpcore sni_hostname extension).
+    netloc = f"[{ip}]" if ":" in ip else ip
+    target = parts._replace(netloc=netloc + (f":{parts.port}" if parts.port else "")).geturl()
     try:
-        response = httpx.post(url, json={"text": text}, timeout=WEBHOOK_TIMEOUT, follow_redirects=False)
-    except httpx.HTTPError as exc:
+        with httpx.Client(timeout=WEBHOOK_TIMEOUT, follow_redirects=False, trust_env=False) as client:
+            response = client.post(
+                target, json={"text": text}, headers={"Host": parts.netloc},
+                extensions={"sni_hostname": parts.hostname},
+            )
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:
         raise OpsError("webhook 전송에 실패했습니다.", 502) from exc
     if response.status_code >= 400:
         raise OpsError(f"webhook HTTP {response.status_code}", 502)
@@ -203,7 +219,7 @@ def evaluate_rule(rule, now=None, send=True):
     now = now or _now()
     start = now - timedelta(hours=rule.period_hours)
     snapshot = window_metrics(start, now)
-    value = _metric_value(snapshot, rule.metric)
+    value = snapshot.get(rule.metric)
     result = {"rule_id": rule.id, "metric": rule.metric, "value": value, "threshold": rule.threshold,
               "fired": False, "skipped": None, "truncated": snapshot["truncated"]}
     if value is None or value <= rule.threshold:
@@ -215,6 +231,8 @@ def evaluate_rule(rule, now=None, send=True):
         result["fired"] = True
         return result
     text = f"[LLMOps] {rule.name}: {rule.metric}={value} > {rule.threshold} ({rule.period_hours}h)"
+    if snapshot["truncated"]:
+        text += " ※ 표본 상한 도달: 실제 값은 더 클 수 있음"
     event = LlmopsAlertEvent(rule=rule, metric_value=value)
     try:
         event.status_code = send_webhook(rule.webhook_url, text)
@@ -317,6 +335,15 @@ def _keywords(text):
     return [token for token in TOKEN.findall(text or "") if token not in STOP]
 
 
+def _cluster(label, rows):
+    return {
+        "label": label, "size": len(rows),
+        "trace_ids": [row["trace_id"] for row in rows],
+        "questions": [row["question"] for row in rows[:5]],
+        "href": "/admin/llmops?trace_ids=" + ",".join(row["trace_id"] for row in rows),
+    }
+
+
 def cluster_keywords(items):
     groups = defaultdict(list)
     freq = defaultdict(int)
@@ -331,12 +358,7 @@ def cluster_keywords(items):
         groups[label].append(item)
     clusters = []
     for label, rows in groups.items():
-        clusters.append({
-            "label": label, "size": len(rows),
-            "trace_ids": [row["trace_id"] for row in rows],
-            "questions": [row["question"] for row in rows[:5]],
-            "href": "/admin/llmops?trace_ids=" + ",".join(row["trace_id"] for row in rows),
-        })
+        clusters.append(_cluster(label, rows))
     clusters.sort(key=lambda row: (-row["size"], row["label"]))
     return clusters
 
@@ -382,12 +404,7 @@ def cluster_embed(items):
     clusters = []
     for group in groups:
         rows = group["rows"]
-        clusters.append({
-            "label": group["label"], "size": len(rows),
-            "trace_ids": [row["trace_id"] for row in rows],
-            "questions": [row["question"] for row in rows[:5]],
-            "href": "/admin/llmops?trace_ids=" + ",".join(row["trace_id"] for row in rows),
-        })
+        clusters.append(_cluster(group["label"], rows))
     clusters.sort(key=lambda row: (-row["size"], row["label"]))
     return clusters, len(items)
 

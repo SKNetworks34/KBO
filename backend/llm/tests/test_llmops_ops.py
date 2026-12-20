@@ -187,7 +187,7 @@ class LlmopsOpsServiceTests(TestCase):
 
         with patch("llm.service.langfuse_admin.httpx.get", side_effect=fake_get), \
                 patch("llm.service.llmops_ops.socket.getaddrinfo", return_value=[(0, 0, 0, "", ("8.8.8.8", 443))]), \
-                patch("llm.service.llmops_ops.httpx.post", return_value=Ok()) as post:
+                patch("llm.service.llmops_ops.send_webhook", return_value=200) as post:
             first = llmops_ops.evaluate_rule(rule)
             second = llmops_ops.evaluate_rule(rule)
         self.assertTrue(first["fired"])
@@ -197,7 +197,7 @@ class LlmopsOpsServiceTests(TestCase):
         rule.events.all().delete()
         with patch("llm.service.langfuse_admin.httpx.get", side_effect=fake_get), \
                 patch("llm.service.llmops_ops.socket.getaddrinfo", return_value=[(0, 0, 0, "", ("8.8.8.8", 443))]), \
-                patch("llm.service.llmops_ops.httpx.post", return_value=Boom()):
+                patch("llm.service.llmops_ops.send_webhook", side_effect=llmops_ops.OpsError("webhook HTTP 500", 502)):
             failed = llmops_ops.evaluate_rule(rule)
         self.assertFalse(failed["fired"])
         event = LlmopsAlertEvent.objects.get()
@@ -232,6 +232,70 @@ class LlmopsOpsServiceTests(TestCase):
             call_command("llmops_alerts")
 
 
+class WebhookPinTests(TestCase):
+    def _send(self, infos, url="https://hooks.example.com/x"):
+        calls = {}
+
+        class Client:
+            def __init__(self, **kw):
+                calls["init"] = kw
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def post(self, target, **kw):
+                calls["url"], calls["kw"] = target, kw
+                return type("R", (), {"status_code": 200})()
+
+        with patch("llm.service.llmops_ops.socket.getaddrinfo", return_value=infos) as resolver, \
+                patch("llm.service.llmops_ops.httpx.Client", Client):
+            status = llmops_ops.send_webhook(url, "hi")
+        return status, resolver, calls
+
+    def test_connects_to_validated_ip_once(self):
+        status, resolver, calls = self._send([(0, 0, 0, "", ("8.8.8.8", 443))])
+        self.assertEqual(status, 200)
+        self.assertEqual(resolver.call_count, 1)
+        self.assertEqual(calls["url"], "https://8.8.8.8/x")
+        self.assertEqual(calls["kw"]["headers"]["Host"], "hooks.example.com")
+        self.assertEqual(calls["kw"]["extensions"]["sni_hostname"], "hooks.example.com")
+        self.assertFalse(calls["init"]["follow_redirects"])
+
+    def test_private_resolution_is_rejected(self):
+        with self.assertRaises(llmops_ops.OpsError):
+            self._send([(0, 0, 0, "", ("8.8.8.8", 443)), (0, 0, 0, "", ("10.0.0.5", 443))])
+
+    def test_bad_idna_is_ops_error(self):
+        for url in ("https://a..b/", "https://" + "a" * 70 + ".com/"):
+            with self.assertRaises(llmops_ops.OpsError, msg=url):
+                llmops_ops.validate_webhook(url)
+
+    def test_rule_dict_masks_webhook_and_blank_keeps_existing(self):
+        rule = LlmopsAlertRule.objects.create(
+            name="r", metric="hourly_cost", period_hours=1, threshold=1,
+            webhook_url="https://hooks.example.com/services/SECRET", cooldown_minutes=5,
+        )
+        shown = llmops_ops.rule_dict(rule)["webhook_url"]
+        self.assertEqual(shown, "https://hooks.example.com/…")
+        parsed = llmops_ops.parse_rule({"webhook_url": ""}, rule)
+        self.assertEqual(parsed["webhook_url"], rule.webhook_url)
+
+    def test_truncated_marks_alert_text(self):
+        rule = LlmopsAlertRule.objects.create(
+            name="r", metric="hourly_cost", period_hours=1, threshold=0.01,
+            webhook_url="https://hooks.example.com/x", cooldown_minutes=5,
+        )
+        snap = {"hourly_cost": 5, "truncated": True}
+        sent = []
+        with patch("llm.service.llmops_ops.window_metrics", return_value=snap), \
+                patch("llm.service.llmops_ops.send_webhook", side_effect=lambda u, t: sent.append(t) or 200):
+            llmops_ops.evaluate_rule(rule)
+        self.assertIn("표본 상한 도달", sent[0])
+
+
 class PiiMaskTests(TestCase):
     def test_patterns_and_safe_text(self):
         masked = langfuse_tracing.mask_pii(data={
@@ -250,6 +314,35 @@ class PiiMaskTests(TestCase):
         self.assertEqual(masked["nested"][1], 42)
         self.assertEqual(masked["nested"][2], "hello")
         self.assertEqual(masked["nested"][0], "[PHONE]")
+
+    def test_objects_are_serialized_then_masked(self):
+        from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+        from pydantic import BaseModel
+
+        class Box(BaseModel):
+            note: str
+
+        secret = "010-1234-5678 a@b.com 900101-1234567"
+        masked = langfuse_tracing.mask_pii(data={
+            "messages": [HumanMessage(secret), AIMessage(secret), ToolMessage(secret, tool_call_id="c1")],
+            "box": Box(note=secret),
+            "deep": {"x": [{"y": Box(note=secret)}]},
+            "keep": "점수 3:2 2026-12-21 15,000원",
+        })
+        dumped = json.dumps(masked, ensure_ascii=False)
+        for raw in ("010-1234-5678", "a@b.com", "900101-1234567"):
+            self.assertNotIn(raw, dumped)
+        self.assertEqual(dumped.count("[PHONE]"), 5)
+        self.assertEqual(masked["keep"], "점수 3:2 2026-12-21 15,000원")
+
+    def test_unserializable_object_is_replaced(self):
+        class Bad:
+            def __repr__(self):
+                return "010-1234-5678"
+
+        with patch("llm.service.langfuse_tracing.json.dumps", side_effect=TypeError("x")):
+            masked = langfuse_tracing.mask_pii(data={"o": Bad()})
+        self.assertNotIn("010-1234-5678", json.dumps(masked))
 
     def test_mask_noop_without_keys(self):
         _clear_langfuse_env()

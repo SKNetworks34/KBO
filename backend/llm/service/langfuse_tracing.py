@@ -1,6 +1,7 @@
 """Optional Langfuse self-host tracing/scoring. Missing keys = no-op; send failures never raise."""
 import hashlib
 import hmac
+import json
 import logging
 import os
 import re
@@ -31,14 +32,27 @@ def _mask_value(value):
         return [_mask_value(item) for item in value]
     if isinstance(value, tuple):
         return tuple(_mask_value(item) for item in value)
-    return value
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    # Unknown object (LangChain messages, pydantic...): let Langfuse's own serializer make it JSON-safe, then mask.
+    try:
+        from langfuse._utils.serializer import EventSerializer
+        plain = json.loads(json.dumps(value, cls=EventSerializer))
+    except Exception:
+        return "[UNSERIALIZABLE]"
+    return _mask_value(plain) if isinstance(plain, (str, dict, list)) else plain
+
+
+_mask_installed = False
 
 
 def _ensure_mask():
-    if not configured():
+    global _mask_installed
+    if _mask_installed or not configured():
         return
     from langfuse import Langfuse
     Langfuse(mask=mask_pii)
+    _mask_installed = True
 
 
 def configured():
