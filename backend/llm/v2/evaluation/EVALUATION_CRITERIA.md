@@ -1,5 +1,12 @@
 # DeepEval 평가 기준 v1.0
 
+## 2026-12-20 Langfuse 세션·사용자 연결·사람 검수 큐·검수 데이터셋
+
+- 목적/범위: v2 한 턴 trace에 채팅 `session_id`와 해시된 `user_id`(`member:`/`guest:`)·tag `chain:v2`를 붙이고, 실패/취소 턴에서도 이미 받은 JEV 판정을 `jev_decision` 이벤트로 남긴다. 👎 + `trace_id`만 어노테이션 큐 `feedback-review`에 넣고, 사람이 `review_verdict`를 매긴 trace만 데이터셋 `kbo-feedback-reviewed`에 넣는다. 답변 텍스트·라우팅·도구 결과는 바꾸지 않는다.
+- 기대: 원본 회원 id·guest_id·이메일은 Langfuse에 보내지 않는다. 키 없으면 추적·큐·데이터셋 명령은 기존과 같이 no-op. 큐 추가는 멱등. 데이터셋 item에는 질문 스냅샷과 metadata만 넣고 `expected_output`은 넣지 않으며, 검수 안 된 사례는 자동 승격하지 않는다.
+- A/B 유료 평가: 대상 아님(답변 동작 변경 없음). 실험·LLM 채점은 크레딧 충전 후 다음 단계. 무료 단위 테스트(`llm.tests.test_llmops`, `llm.tests.test_feedback`)만 CI에 포함한다.
+- 합격/실패: 모델 호출 없이 Langfuse 클라이언트 mock 기준으로 session/user/tags·원본 id 비노출·실패 턴 JEV·큐 down/trace_id/멱등/dry-run·데이터셋 verdict/expected_output 없음/멱등이 통과해야 한다.
+
 ## 2026-12-16 Langfuse 셀프호스트 추적·피드백 score·평가 후보 내보내기
 
 - 목적/범위: v2 채팅 한 턴을 로컬 Langfuse trace로 남기고, 완료 답변 `response_metadata.trace_id` 저장, 👍/👎를 score `user_feedback`으로 연결, 👎만 `export_feedback_candidates` JSONL(`status=needs-review`)로 내보낸다. 답변 텍스트·라우팅·도구 결과는 바꾸지 않는다.

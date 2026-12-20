@@ -77,3 +77,26 @@ docker compose -f docker-compose.langfuse.yml --env-file .env.langfuse down
 ```bash
 cd backend && python manage.py export_feedback_candidates --output /tmp/feedback-candidates.jsonl
 ```
+
+## 2차 루프: 사람 검수 큐 → 검수 데이터셋
+
+추적된 v2 턴에는 채팅 세션 UUID가 `session_id`, 회원/게스트는 해시된 `user_id`(`member:`/`guest:`), tag `chain:v2`가 붙는다. 원본 회원 id·guest_id·이메일은 보내지 않는다.
+
+1. 👎와 `trace_id`가 있는 피드백만 어노테이션 큐로 보낸다. 큐가 없으면 score config `review_verdict`(`correct`/`incorrect`/`unsafe`)와 함께 만든다. 이미 들어간 trace는 다시 넣지 않는다.
+
+```bash
+cd backend && python manage.py queue_feedback_reviews --dry-run
+cd backend && python manage.py queue_feedback_reviews
+# 큐 이름 변경: --queue feedback-review
+```
+
+2. 검수는 Langfuse UI의 어노테이션 큐에서 사람이 한다. 앱이나 명령이 답을 채점하거나 정답을 만들지 않는다.
+
+3. 사람이 `review_verdict`를 매긴 trace만 데이터셋에 넣는다. input은 질문 스냅샷, metadata는 verdict·reason·trace_id·version이다. `expected_output`은 넣지 않는다. item id는 trace_id 기반이라 재실행해도 같은 항목을 upsert한다. 검수 안 된 항목은 넣지 않는다.
+
+```bash
+cd backend && python manage.py sync_review_dataset
+# 이름 변경: --queue feedback-review --dataset kbo-feedback-reviewed
+```
+
+수정 전후 실험(`run_experiment`)과 LLM 채점은 크레딧 충전 후 다음 단계다.
