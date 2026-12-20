@@ -191,6 +191,21 @@ class HighlightVideo(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
 
+class LlmopsEvalConfig(models.Model):
+    """LLMOps 평가 설정·일 사용량·실험 요약. key 예: auto_queue, spend:judge:2026-12-21."""
+    key = models.CharField(max_length=80, unique=True)
+    value = models.JSONField(default=dict)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class LlmopsReviewLock(models.Model):
+    """어노테이션 큐 항목의 짧은 검수 잠금. 만료되면 다른 관리자가 가져갈 수 있다."""
+    item_id = models.CharField(max_length=128, unique=True)
+    queue_id = models.CharField(max_length=128)
+    reviewer = models.CharField(max_length=64)
+    expires_at = models.DateTimeField()
+
+
 class HighlightScene(models.Model):
     """하이라이트 영상 속 플레이 장면 하나. 시각·선수는 영상 분석 모델이 읽은 값이라 공식 기록이 아니다."""
     video = models.ForeignKey(HighlightVideo, on_delete=models.CASCADE, related_name="scenes")
