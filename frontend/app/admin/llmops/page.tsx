@@ -3,9 +3,8 @@
 import Link from "next/link";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { ApiError, apiRequest } from "@/lib/api/client";
-import { memberFetch } from "@/lib/member-auth-request";
-import { useMemberAuth } from "@/lib/member-auth";
+import { ApiError } from "@/lib/api/client";
+import { daysAgo, load, send, today } from "./api";
 import { TracePanel, type TraceDetail } from "./traces";
 import styles from "./page.module.css";
 
@@ -16,7 +15,7 @@ type Overview = {
   cache_tokens: number; cache_creation_tokens: number; cache_ratio: number; cost: number; latency_p50_ms: number | null; latency_p95_ms: number | null;
   errors: number; models: { model: string; cost: number; tokens: number; calls: number }[];
   jev_reject_rate: number | null; jev_total: number; jev_rejected: number;
-  jev_capabilities: { name: string; count: number; calls?: number; rejected?: number }[]; thumbs_up: number; thumbs_down: number;
+  jev_capabilities: { name: string; calls: number; rejected: number }[]; thumbs_up: number; thumbs_down: number;
   review_queue_pending: number; truncated: boolean; langfuse_url: string;
   agents?: { name: string; label: string; calls: number; cost: number; avg_latency_ms: number | null; p95_latency_ms: number | null }[];
   tools?: { name: string; label: string; calls: number; cost: number; avg_latency_ms: number | null; p95_latency_ms: number | null }[];
@@ -33,16 +32,8 @@ type SavedView = { name: string; query: string };
 const FILTERS = ["from", "to", "user", "session", "jev_allowed", "capability", "error", "model", "min_latency", "feedback", "prompt", "version", "trace_ids"] as const;
 const TEXT_FILTERS = ["user", "session", "min_latency", "prompt", "version", "trace_ids"] as const;
 const VIEWS_KEY = "kbo-llmops-trace-views";
-const today = () => new Date().toISOString().slice(0, 10);
-const daysAgo = (n: number) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
 const pct = (value: number | null) => value == null ? "—" : `${Math.round(value * 1000) / 10}%`;
 const countOf = (rows: Facet[] | undefined, value: string) => rows?.find(row => row.value === value)?.count;
-
-async function load<T>(path: string, signal: AbortSignal): Promise<T> {
-  const value = await apiRequest<T>(path, { cache: "no-store", signal }, memberFetch);
-  if (value == null) throw new ApiError("응답이 비어 있어요.", 502);
-  return value;
-}
 
 function Bars({ rows }: { rows: { name: string; count: number }[] }) {
   const max = Math.max(1, ...rows.map(row => row.count));
@@ -51,8 +42,6 @@ function Bars({ rows }: { rows: { name: string; count: number }[] }) {
 }
 
 function LlmopsAdminPage() {
-  const { status, user } = useMemberAuth();
-  const allowed = status === "authenticated" && user?.is_superuser === true;
   const search = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
@@ -72,7 +61,6 @@ function LlmopsAdminPage() {
   const [logs, setLogs] = useState<LogRow[] | null>(null);
   const [logCursor, setLogCursor] = useState<string | null>(null);
   const [truncated, setTruncated] = useState(false);
-  const [queue, setQueue] = useState(true);
   const [views, setViews] = useState<SavedView[]>([]);
   const [viewName, setViewName] = useState("");
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -112,16 +100,6 @@ function LlmopsAdminPage() {
   }, []);
 
   useEffect(() => {
-    if (!allowed) return;
-    const controller = new AbortController();
-    memberFetch("/api/v2/chat/admin/llmops/evals/queue-items/", { signal: controller.signal })
-      .then(response => { if (response.status === 404) setQueue(false); })
-      .catch(() => {});
-    return () => controller.abort();
-  }, [allowed]);
-
-  useEffect(() => {
-    if (!allowed) return;
     const controller = new AbortController();
     queueMicrotask(() => { if (!controller.signal.aborted) { setBusy(true); setError(""); setKind("idle"); } });
     const run = async () => {
@@ -149,7 +127,7 @@ function LlmopsAdminPage() {
     };
     void run();
     return () => controller.abort();
-  }, [allowed, tab, from, to, reload, query, filterQuery, search, fail]);
+  }, [tab, from, to, reload, query, filterQuery, search, fail]);
 
   useEffect(() => {
     queueMicrotask(() => setDrafts(Object.fromEntries(TEXT_FILTERS.map(key => [key, search.get(key) || ""]))));
@@ -198,20 +176,9 @@ function LlmopsAdminPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, [tab, traces]);
 
-  const addQueue = async (traceId: string, obsId?: string) => {
-    try {
-      await apiRequest("/api/v2/chat/admin/llmops/evals/queue-items/", {
-        method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ trace_id: traceId, observation_id: obsId || undefined }),
-      }, memberFetch);
-    } catch (cause) {
-      if (cause instanceof ApiError && cause.status === 404) { setQueue(false); return; }
-      fail(cause);
-    }
+  const addQueue = async (traceId: string) => {
+    try { await send("/api/admin/llmops/evals/queue-items/", "POST", { trace_id: traceId }); } catch (cause) { fail(cause); }
   };
-
-  if (status === "loading") return <main><p role="status">관리자 권한을 확인하고 있어요.</p></main>;
-  if (!allowed) return <main><h1>접근 권한이 없습니다</h1><p>최고 관리자만 LLMOps를 볼 수 있어요.</p><Link href="/admin">관리자 대시보드</Link></main>;
 
   const more = async (kind: "traces" | "logs") => {
     const cursor = kind === "traces" ? traceCursor : logCursor;
@@ -298,9 +265,9 @@ function LlmopsAdminPage() {
       </tbody></table></div>
       <h2>JEV 기능별 호출·거절</h2>
       <div className={styles.table}><table><thead><tr><th>기능</th><th>호출</th><th>거절</th></tr></thead><tbody>
-        {overview.jev_capabilities.map(row => <tr key={row.name}><td>{row.name}</td><td>{row.calls ?? row.count}</td><td>{row.rejected ?? 0}</td></tr>)}
+        {overview.jev_capabilities.map(row => <tr key={row.name}><td>{row.name}</td><td>{row.calls}</td><td>{row.rejected}</td></tr>)}
       </tbody></table></div>
-      <Bars rows={overview.jev_capabilities.map(row => ({ name: row.name, count: row.calls ?? row.count }))} />
+      <Bars rows={overview.jev_capabilities.map(row => ({ name: row.name, count: row.calls }))} />
       <h2>에이전트별 비용·지연</h2>
       <div className={styles.table}><table><thead><tr><th>에이전트</th><th>호출</th><th>비용</th><th>평균 지연</th><th>p95</th></tr></thead><tbody>
         {(overview.agents || []).map(row => <tr key={row.name}><td>{row.label}</td><td>{row.calls}</td><td>{row.cost}</td><td>{row.avg_latency_ms ?? "—"}</td><td>{row.p95_latency_ms ?? "—"}</td></tr>)}
@@ -323,7 +290,7 @@ function LlmopsAdminPage() {
           <div className={styles.muted}>{row.start_time} · {row.latency_ms ?? "—"}ms · 토큰 {row.tokens} · 캐시 {row.cache_tokens} · <span title={`입력 ${row.cost_input ?? 0} · 캐시 ${row.cost_cache ?? 0} · 출력 ${row.cost_output ?? 0} · 추론 ${row.cost_reasoning ?? 0}`}>비용 {row.cost}</span> · {row.models.join(", ") || "모델 없음"} · JEV {row.jev_allowed == null ? "없음" : row.jev_allowed ? "허용" : "거절"} · {row.error ? "오류" : "정상"} · {row.feedback === "up" ? "좋아요" : row.feedback === "down" ? "아쉬워요" : "평가 없음"}</div>
         </button></li>)}
       </ul>
-      {detail && <TracePanel detail={detail} queue={queue} onQueue={(id, obs) => void addQueue(id, obs)} onClose={() => { setPanel(false); setDetail(null); }} />}
+      {detail && <TracePanel detail={detail} onQueue={id => void addQueue(id)} onClose={() => { setPanel(false); setDetail(null); }} />}
     </div>}
     {tab === "traces" && traces && traceCursor && <button type="button" disabled={busy} onClick={() => void more("traces")}>더 보기</button>}
     {tab === "logs" && logs && kind !== "error" && kind !== "unconfigured" && <div className={styles.table}><table><thead><tr><th>시각</th><th>레벨</th><th>이름</th><th>메시지</th><th>추적</th></tr></thead><tbody>

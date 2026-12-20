@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { ApiError } from "@/lib/api/client";
-import { failText, load, send } from "./api";
+import { failText, load, send } from "../api";
 import styles from "./page.module.css";
 
 type Config = { enabled: boolean; daily_cap_usd: number; spent_usd: number; models: string[]; configured: boolean };

@@ -2,9 +2,8 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ApiError, apiRequest } from "@/lib/api/client";
-import { memberFetch } from "@/lib/member-auth-request";
-import { useMemberAuth } from "@/lib/member-auth";
+import { ApiError } from "@/lib/api/client";
+import { daysAgo, load, send, today } from "../api";
 import styles from "../page.module.css";
 
 type Rule = {
@@ -20,15 +19,7 @@ const METRICS = [
   ["thumbs_down_rate", "아쉬워요 비율"], ["jev_reject_rate", "JEV 거절률"],
 ] as const;
 const ANOMALY = [["cost", "비용"], ["p95_latency", "p95 지연"], ["error_rate", "오류율"], ["thumbs_down_rate", "아쉬워요 비율"]] as const;
-const today = () => new Date().toISOString().slice(0, 10);
-const daysAgo = (n: number) => new Date(Date.now() - n * 86400000).toISOString().slice(0, 10);
 const emptyForm = { name: "", metric: "hourly_cost", period_hours: "1", threshold: "1", webhook_url: "https://", cooldown_minutes: "60", enabled: true };
-
-async function load<T>(path: string, init: RequestInit = {}): Promise<T> {
-  const value = await apiRequest<T>(path, { cache: "no-store", ...init }, memberFetch);
-  if (value == null) throw new ApiError("응답이 비어 있어요.", 502);
-  return value;
-}
 
 function Chart({ days }: { days: Day[] }) {
   const max = Math.max(1, ...days.map(day => day.value || 0));
@@ -45,8 +36,6 @@ function Chart({ days }: { days: Day[] }) {
 }
 
 export default function LlmopsOpsPage() {
-  const { status, user } = useMemberAuth();
-  const allowed = status === "authenticated" && user?.is_superuser === true;
   const [from, setFrom] = useState(daysAgo(7));
   const [to, setTo] = useState(today());
   const [metric, setMetric] = useState("cost");
@@ -71,21 +60,20 @@ export default function LlmopsOpsPage() {
   }, []);
 
   useEffect(() => {
-    if (!allowed) return;
     const controller = new AbortController();
     queueMicrotask(() => { if (!controller.signal.aborted) { setBusy(true); setError(""); setKind("idle"); } });
     const run = async () => {
       try {
         const [ruleData, eventData] = await Promise.all([
-          load<{ results: Rule[] }>("/api/admin/llmops/ops/rules/", { signal: controller.signal }),
-          load<{ results: EventRow[] }>("/api/admin/llmops/ops/alerts/", { signal: controller.signal }),
+          load<{ results: Rule[] }>("/api/admin/llmops/ops/rules/", controller.signal),
+          load<{ results: EventRow[] }>("/api/admin/llmops/ops/alerts/", controller.signal),
         ]);
         if (controller.signal.aborted) return;
         setRules(ruleData.results); setEvents(eventData.results);
         try {
           const [anomaly, topics] = await Promise.all([
-            load<{ days: Day[] }>(`/api/admin/llmops/ops/anomalies/?${query}`, { signal: controller.signal }),
-            load<{ clusters: Cluster[]; method: string; count: number; cached: boolean }>(`/api/admin/llmops/ops/topics/?${new URLSearchParams({ from, to })}`, { signal: controller.signal }),
+            load<{ days: Day[] }>(`/api/admin/llmops/ops/anomalies/?${query}`, controller.signal),
+            load<{ clusters: Cluster[]; method: string; count: number; cached: boolean }>(`/api/admin/llmops/ops/topics/?${new URLSearchParams({ from, to })}`, controller.signal),
           ]);
           if (controller.signal.aborted) return;
           setDays(anomaly.days); setClusters(topics.clusters);
@@ -102,14 +90,14 @@ export default function LlmopsOpsPage() {
     };
     void run();
     return () => controller.abort();
-  }, [allowed, from, to, query, reload, fail]);
+  }, [from, to, query, reload, fail]);
 
   const save = async () => {
     setBusy(true); setError("");
     try {
       const body = { ...form, period_hours: Number(form.period_hours), threshold: Number(form.threshold), cooldown_minutes: Number(form.cooldown_minutes) };
       const path = editId ? `/api/admin/llmops/ops/rules/${editId}/` : "/api/admin/llmops/ops/rules/";
-      await load(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      await send(path, "POST", body);
       setForm(emptyForm); setEditId(null); setReload(value => value + 1);
     } catch (cause) { fail(cause); }
     finally { setBusy(false); }
@@ -118,7 +106,7 @@ export default function LlmopsOpsPage() {
   const remove = async (id: number) => {
     setBusy(true); setError("");
     try {
-      await load(`/api/admin/llmops/ops/rules/${id}/`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ action: "delete" }) });
+      await send(`/api/admin/llmops/ops/rules/${id}/`, "POST", { action: "delete" });
       setReload(value => value + 1);
     } catch (cause) { fail(cause); }
     finally { setBusy(false); }
@@ -127,20 +115,13 @@ export default function LlmopsOpsPage() {
   const refreshTopics = async () => {
     setBusy(true); setError("");
     try {
-      const topics = await load<{ clusters: Cluster[]; method: string; count: number }>(`/api/admin/llmops/ops/topics/?${new URLSearchParams({ from, to })}`, {
-        method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ from, to }),
-      });
+      const topics = await send<{ clusters: Cluster[]; method: string; count: number }>(`/api/admin/llmops/ops/topics/?${new URLSearchParams({ from, to })}`, "POST", { from, to });
       setClusters(topics.clusters); setTopicMeta(`${topics.method} · ${topics.count}건`); setKind("ok");
     } catch (cause) { fail(cause); }
     finally { setBusy(false); }
   };
 
-  if (status === "loading") return <main className={`container ${styles.page}`}><p role="status">관리자 권한을 확인하고 있어요.</p></main>;
-  if (!allowed) return <main className={`container ${styles.page}`}><h1>접근 권한이 없습니다</h1><p>최고 관리자만 LLMOps 운영 화면을 볼 수 있어요.</p><Link href="/admin">관리자 대시보드</Link></main>;
-
-  return <main className={`container ${styles.page}`}>
-    <Link href="/admin/llmops" className={styles.back}>← LLMOps</Link>
-    <header className={styles.header}><h1>운영</h1><p>알림 규칙, 발송 이력, 이상 구간, 문제 질문 군집을 관리합니다.</p></header>
+  return <main>
     <div className={styles.filters}>
       <label>시작 <input type="date" value={from} onChange={event => setFrom(event.target.value)} /></label>
       <label>종료 <input type="date" value={to} onChange={event => setTo(event.target.value)} /></label>

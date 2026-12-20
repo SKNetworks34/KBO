@@ -1,11 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense, useCallback, useEffect, useState } from "react";
+import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ApiError } from "@/lib/api/client";
-import { useMemberAuth } from "@/lib/member-auth";
-import { failText, load, send } from "../api";
+import { failText, load, send } from "../../api";
 import { lineDiff, type Line } from "../diff";
 import { Playground } from "../playground";
 import styles from "../page.module.css";
@@ -15,12 +14,10 @@ type Detail = { name: string; production_version: number | null; versions: Versi
 type Preview = { current_version: number | null; target_version: number; label: string; current_prompt: string; target_prompt: string; warning: string };
 
 function Diff({ lines }: { lines: Line[] }) {
-  return <table className={styles.diff}><tbody>{lines.map((line, index) => <tr key={index} className={styles[line.op as "delete" | "insert" | "replace"] || undefined}><td>{line.left}</td><td>{line.right}</td></tr>)}</tbody></table>;
+  return <table className={styles.diff}><tbody>{lines.map((line, index) => <tr key={index} className={styles[line.op as "delete" | "insert"] || undefined}><td>{line.left}</td><td>{line.right}</td></tr>)}</tbody></table>;
 }
 
 function DetailPage() {
-  const { status, user } = useMemberAuth();
-  const allowed = status === "authenticated" && user?.is_superuser === true;
   const name = useSearchParams().get("name") || "";
   const [data, setData] = useState<Detail | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
@@ -34,6 +31,7 @@ function DetailPage() {
   const [diffLines, setDiffLines] = useState<Line[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const previewSeq = useRef(0);
 
   const reload = useCallback(async () => {
     const next = await load<Detail>(`/api/admin/llmops/prompts/item/?name=${encodeURIComponent(name)}`);
@@ -43,9 +41,9 @@ function DetailPage() {
   }, [name]);
 
   useEffect(() => {
-    if (!allowed || !name) return;
+    if (!name) return;
     queueMicrotask(() => { void reload().catch(cause => setError(cause instanceof ApiError && cause.status === 503 ? "Langfuse가 설정되지 않았어요." : failText(cause))); });
-  }, [allowed, name, reload]);
+  }, [name, reload]);
 
   const current = data?.versions.find(row => row.version === selected) || data?.versions[0];
 
@@ -58,19 +56,20 @@ function DetailPage() {
 
   const openPromote = async (label: "production" | "staging") => {
     if (!current) return;
+    const seq = ++previewSeq.current;
     setBusy(true); setError("");
     try {
       const next = await load<Preview>(`/api/admin/llmops/prompts/item/preview/?name=${encodeURIComponent(name)}&version=${current.version}&label=${label}`);
-      setPreview(next);
+      if (seq === previewSeq.current) setPreview(next); // a newer version pick or preview wins
     } catch (cause) { setError(failText(cause)); }
     finally { setBusy(false); }
   };
 
   const confirmPromote = async () => {
-    if (!preview || !current) return;
+    if (!preview) return;
     setBusy(true); setError("");
     try {
-      await send("/api/admin/llmops/prompts/item/labels/", "POST", { name, version: current.version, labels: [preview.label] });
+      await send("/api/admin/llmops/prompts/item/labels/", "POST", { name, version: preview.target_version, labels: [preview.label] });
       setPreview(null); await reload();
     } catch (cause) { setError(failText(cause)); }
     finally { setBusy(false); }
@@ -90,15 +89,12 @@ function DetailPage() {
     finally { setBusy(false); }
   };
 
-  if (status === "loading") return <main className={`container ${styles.page}`}><p role="status">관리자 권한을 확인하고 있어요.</p></main>;
-  if (!allowed) return <main className={`container ${styles.page}`}><h1>접근 권한이 없습니다</h1><Link href="/admin">관리자 대시보드</Link></main>;
-
-  return <main className={`container ${styles.page}`}>
+  return <main>
     <Link href="/admin/llmops/prompts" className={styles.back}>← 프롬프트 목록</Link>
     <header className={styles.header}><h1>{name || "프롬프트"}</h1><p>버전 내용, 줄 단위 diff, 라벨 승격과 롤백.</p></header>
     {error && <p className={styles.error} role="alert">{error}</p>}
     {data && current && <div className={styles.split}>
-      <ul className={styles.versions}>{data.versions.map(row => <li key={row.version}><button type="button" aria-current={row.version === current.version} onClick={() => { setSelected(row.version); setEditing(false); setSaveDiff(null); }}>
+      <ul className={styles.versions}>{data.versions.map(row => <li key={row.version}><button type="button" aria-current={row.version === current.version} onClick={() => { previewSeq.current++; setSelected(row.version); setEditing(false); setSaveDiff(null); }}>
         v{row.version} {row.labels.join(", ")} · {row.calls}회
       </button></li>)}</ul>
       <section>
@@ -142,5 +138,5 @@ function DetailPage() {
 }
 
 export default function PromptDetailPage() {
-  return <Suspense fallback={<main className={`container ${styles.page}`}><p role="status">불러오는 중…</p></main>}><DetailPage /></Suspense>;
+  return <Suspense fallback={<p role="status">불러오는 중…</p>}><DetailPage /></Suspense>;
 }

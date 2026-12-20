@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { Suspense, type ReactNode } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
+import { useMemberAuth } from "@/lib/member-auth";
 import styles from "./page.module.css";
 
 const TABS = [
@@ -27,6 +28,11 @@ function LlmopsNav() {
 }
 
 export default function LlmopsLayout({ children }: { children: ReactNode }) {
+  const { status, user } = useMemberAuth();
+  if (status === "loading") return <div className={`container ${styles.page}`}><p role="status">관리자 권한을 확인하고 있어요.</p></div>;
+  if (status !== "authenticated" || user?.is_superuser !== true) {
+    return <div className={`container ${styles.page}`}><h1>접근 권한이 없습니다</h1><p>최고 관리자만 LLMOps를 볼 수 있어요.</p><Link href="/admin">관리자 대시보드</Link></div>;
+  }
   return <div className={`container ${styles.page}`}>
     <Link href="/admin" className={styles.back}>← 관리자 대시보드</Link>
     <header className={styles.header}><h1>LLMOps</h1><p>Langfuse에 쌓인 턴·호출·입출력·비용을 관리자 화면에서 확인합니다.</p></header>

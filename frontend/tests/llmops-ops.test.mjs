@@ -12,7 +12,6 @@ test("ops page covers alert CRUD, history, anomaly chart, and topic links", () =
   assert.match(page, /\/api\/admin\/llmops\/ops\/topics\//);
   assert.match(page, /cluster\.href/);
   assert.match(page, /\/admin\/llmops\?trace_ids=/);
-  assert.match(page, /is_superuser === true/);
   assert.match(page, /<svg /);
   assert.equal(page.includes("LANGFUSE_SECRET"), false);
 });

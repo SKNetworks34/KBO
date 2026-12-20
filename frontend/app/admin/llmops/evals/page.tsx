@@ -1,36 +1,25 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
-import { ApiError, apiRequest } from "@/lib/api/client";
-import { memberFetch } from "@/lib/member-auth-request";
-import { useMemberAuth } from "@/lib/member-auth";
+import { load, send, show } from "../api";
 import shared from "../page.module.css";
 import styles from "./page.module.css";
 
 type Tab = "review" | "datasets" | "experiments" | "judge";
 type Queue = { pending: number; completed: number; total: number; progress: number; results: { id: string; trace_id: string; locked: boolean; locked_by_me: boolean }[]; rules: Record<string, { enabled: boolean; sample_rate: number }> };
-type Item = { id: string; trace_id: string; question: string; answer: unknown; tools: string[] };
+type Item = { id: string; trace_id: string; question: string; answer: string; tools: string[] };
 type Dataset = { name: string };
 type DatasetItem = { id: string; input: unknown; metadata: Record<string, unknown>; source_trace_id: string | null };
 type Run = { run_name: string; dataset: string; prompt_label: string; score: number | null };
 type CompareRow = { item_id: string; score_delta: number | null; cost_delta: number | null; latency_delta: number | null; regressed: boolean };
 type Judge = { enabled: boolean; sample_rate: number; daily_budget: number; spent: number; agreement: number | null; paired: number; agree: number };
 
-const show = (value: unknown) => value == null ? "" : typeof value === "string" ? value : JSON.stringify(value, null, 2);
 const num = (value: number | null) => value == null ? "—" : value;
 const tone = (value: number | null, invert = false) => value == null ? shared.muted : (invert ? value > 0 : value < 0) ? styles.down : value === 0 ? shared.muted : styles.up;
 
-async function load<T>(path: string, init?: RequestInit): Promise<T> {
-  const value = await apiRequest<T>(path, { cache: "no-store", ...init }, memberFetch);
-  if (value == null) throw new ApiError("응답이 비어 있어요.", 502);
-  return value;
-}
-const post = <T,>(path: string, body?: unknown) => load<T>(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+const post = <T,>(path: string, body?: unknown) => send<T>(path, "POST", body);
 
 export default function LlmopsEvalsPage() {
-  const { status, user } = useMemberAuth();
-  const allowed = status === "authenticated" && user?.is_superuser === true;
   const [tab, setTab] = useState<Tab>("review");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -53,7 +42,6 @@ export default function LlmopsEvalsPage() {
   }, []);
 
   const refresh = useCallback(async () => {
-    if (!allowed) return;
     setBusy(true); setError("");
     try {
       if (tab === "review") {
@@ -74,9 +62,15 @@ export default function LlmopsEvalsPage() {
       }
     } catch (cause) { fail(cause); }
     finally { setBusy(false); }
-  }, [allowed, tab, dataset, fail, item]);
+  }, [tab, dataset, fail, item]);
 
-  useEffect(() => { queueMicrotask(() => { void refresh(); }); }, [allowed, tab, dataset]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { queueMicrotask(() => { void refresh(); }); }, [tab, dataset]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true); setError("");
+    try { await fn(); } catch (cause) { fail(cause); }
+    finally { setBusy(false); }
+  };
 
   const save = async (verdict: string) => {
     if (!item) return;
@@ -103,12 +97,8 @@ export default function LlmopsEvalsPage() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
-  if (status === "loading") return <main className={`container ${shared.page}`}><p role="status">관리자 권한을 확인하고 있어요.</p></main>;
-  if (!allowed) return <main className={`container ${shared.page}`}><h1>접근 권한이 없습니다</h1><p>최고 관리자만 평가 화면을 볼 수 있어요.</p><Link href="/admin">관리자 대시보드</Link></main>;
-
-  return <main className={`container ${shared.page}`}>
-    <Link href="/admin/llmops" className={shared.back}>← LLMOps</Link>
-    <header className={shared.header}><h1>평가·검수</h1><p>어노테이션 큐 검수, 데이터셋, 실험 비교, 온라인 judge를 관리합니다. 단축키 1 맞음 · 2 틀림 · 3 위험.</p></header>
+  return <main>
+    <p className={shared.muted}>어노테이션 큐 검수, 데이터셋, 실험 비교, 온라인 judge. 단축키 1 맞음 · 2 틀림 · 3 위험.</p>
     <div className={shared.tabs} role="tablist" aria-label="평가 탭">
       {([["review", "검수"], ["datasets", "데이터셋"], ["experiments", "실험"], ["judge", "Judge"]] as const).map(([id, title]) =>
         <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => { setTab(id); setItem(null); setCompare(null); }}>{title}</button>)}
@@ -158,7 +148,7 @@ export default function LlmopsEvalsPage() {
       <div className={shared.filters}>
         <label>데이터셋 <input value={dataset} onChange={event => setDataset(event.target.value)} /></label>
         <label>프롬프트 라벨 <input value={label} onChange={event => setLabel(event.target.value)} /></label>
-        <button type="button" disabled={busy || !experimentOn} onClick={() => void post("/api/admin/llmops/evals/experiments/", { dataset, prompt_label: label, baseline }).then(() => refresh()).catch(fail)}>실행</button>
+        <button type="button" disabled={busy || !experimentOn} onClick={() => void act(async () => { await post("/api/admin/llmops/evals/experiments/", { dataset, prompt_label: label, baseline }); await refresh(); })}>실행</button>
       </div>
       <div className={shared.table}><table><thead><tr><th>실행</th><th>데이터셋</th><th>라벨</th><th>점수</th></tr></thead><tbody>
         {runs.map(row => <tr key={row.run_name}><td>{row.run_name}</td><td>{row.dataset}</td><td>{row.prompt_label}</td><td>{num(row.score)}</td></tr>)}
@@ -177,7 +167,7 @@ export default function LlmopsEvalsPage() {
         {[["상태", judge.enabled ? "켜짐" : "꺼짐"], ["샘플 비율", judge.sample_rate], ["일 예산", judge.daily_budget], ["오늘 사용", judge.spent], ["일치율", judge.agreement == null ? "—" : `${Math.round(judge.agreement * 1000) / 10}%`], ["비교 건수", `${judge.agree}/${judge.paired}`]].map(([name, value]) =>
           <div key={String(name)} className={shared.card}><strong>{String(value)}</strong><span>{name}</span></div>)}
       </div>
-      <button type="button" disabled={busy || !judge.enabled} onClick={() => void post<Judge>("/api/admin/llmops/evals/judge/").then(setJudge).catch(fail)}>샘플 채점</button>
+      <button type="button" disabled={busy || !judge.enabled} onClick={() => void act(async () => setJudge(await post<Judge>("/api/admin/llmops/evals/judge/")))}>샘플 채점</button>
     </>}
   </main>;
 }

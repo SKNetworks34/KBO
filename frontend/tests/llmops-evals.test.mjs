@@ -24,5 +24,6 @@ test("evals compare marks deltas and judge shows agreement", () => {
   assert.match(page, /styles.up/);
   assert.match(page, /styles.down/);
   assert.match(page, /일치율/);
-  assert.match(page, /is_superuser === true/);
+  assert.match(readFileSync(new URL("../app/admin/llmops/layout.tsx", import.meta.url), "utf8"), /is_superuser !== true/);
+  assert.match(page, /disabled=\{busy \|\| !experimentOn\}/);
 });

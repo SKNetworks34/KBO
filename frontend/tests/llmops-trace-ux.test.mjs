@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import ts from "typescript";
 
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -20,7 +21,8 @@ test("trace explorer keeps list, url filters, saved views, keyboard, and detail 
   for (const token of ["Tree", "Timeline", "대화", "Log", "검수 큐에 추가", "플레이그라운드로", "cost_input", "/admin/llmops/prompts?trace="]) {
     assert.match(traces, new RegExp(token.replace(/[?]/g, "\\?")));
   }
-  assert.match(page, /\/api\/v2\/chat\/admin\/llmops\/evals\/queue-items\//);
+  assert.match(page, /\/api\/admin\/llmops\/evals\/queue-items\//);
+  assert.doesNotMatch(page, /v2\/chat\/admin|observation_id/);
   assert.match(page, /더 보기/);
   assert.match(page, /next_cursor/);
   assert.match(page, /truncated/);
@@ -30,7 +32,18 @@ test("trace explorer keeps list, url filters, saved views, keyboard, and detail 
   assert.match(page, /상한 내 표본/);
   assert.match(page, /setTimeout\(\(\) => setParams/);
   assert.match(traces, /obsId=\{node\.id\}/);
+  assert.match(traces, /detail\.answer/);
   assert.match(traces, /rel="noopener noreferrer"/);
+});
+
+test("show pretty-prints JSON strings with Hangul intact and leaves plain text", () => {
+  const source = read("../app/admin/llmops/api.ts").replace(/^import .*$/gm, "").replace(/export async function load[\s\S]*?\n}\n\nexport async function send[\s\S]*?\n}\n/, "");
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText.replace(/export /g, "");
+  const { show } = new Function(compiled + "\nreturn { show };")();
+  assert.equal(show('{"q":"\\uc624\\ub298"}'), '{\n  "q": "오늘"\n}');
+  assert.equal(show("그냥 글"), "그냥 글");
+  assert.equal(show("123"), "123");
+  assert.equal(show(null), "");
 });
 
 test("overview shows kbo jev agent tool cache and course path tables", () => {

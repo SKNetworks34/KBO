@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { show } from "./api";
 import styles from "./page.module.css";
 
 export type Node = {
@@ -14,12 +15,11 @@ export type Node = {
 export type TraceDetail = {
   trace_id: string; question: string; latency_ms: number | null; tokens: number; cost: number;
   cost_input?: number; cost_cache?: number; cost_output?: number; cost_reasoning?: number;
-  cache_tokens: number; langfuse_url: string; tree: Node[];
+  cache_tokens: number; langfuse_url: string; tree: Node[]; answer?: string;
   scores: { id: string; name: string; value: unknown; comment?: string }[]; truncated?: boolean;
 };
 
 type View = "tree" | "timeline" | "transcript" | "log";
-const show = (value: unknown) => value == null ? "" : typeof value === "string" ? value : JSON.stringify(value, null, 2);
 const costTitle = (row: { cost_input?: number; cost_cache?: number; cost_output?: number; cost_reasoning?: number }) =>
   `입력 ${row.cost_input ?? 0} · 캐시 ${row.cost_cache ?? 0} · 출력 ${row.cost_output ?? 0} · 추론 ${row.cost_reasoning ?? 0}`;
 
@@ -32,14 +32,14 @@ function Cost({ row }: { row: { cost: number; cost_input?: number; cost_cache?: 
   return <span className={styles.cost} title={costTitle(row)}>비용 {row.cost}</span>;
 }
 
-function Actions({ traceId, obsId, queue, onQueue }: { traceId: string; obsId?: string; queue: boolean; onQueue: (traceId: string, obsId?: string) => void }) {
+function Actions({ traceId, obsId, onQueue }: { traceId: string; obsId?: string; onQueue: (traceId: string) => void }) {
   return <span className={styles.actions}>
-    {queue && <button type="button" onClick={() => onQueue(traceId, obsId)}>검수 큐에 추가</button>}
+    <button type="button" onClick={() => onQueue(traceId)}>검수 큐에 추가</button>
     <Link href={`/admin/llmops/prompts?trace=${encodeURIComponent(traceId)}${obsId ? `&obs=${encodeURIComponent(obsId)}` : ""}`}>플레이그라운드로</Link>
   </span>;
 }
 
-function Tree({ nodes, hot, traceId, queue, onQueue }: { nodes: Node[]; hot: Set<string>; traceId: string; queue: boolean; onQueue: (traceId: string, obsId?: string) => void }) {
+function Tree({ nodes, hot, traceId, onQueue }: { nodes: Node[]; hot: Set<string>; traceId: string; onQueue: (traceId: string) => void }) {
   return <ul className={styles.tree}>{nodes.map(node => <li key={node.id}>
     <details className={hot.has(node.id) ? styles.hot : undefined}>
       <summary>
@@ -51,12 +51,12 @@ function Tree({ nodes, hot, traceId, queue, onQueue }: { nodes: Node[]; hot: Set
           <Cost row={node} />
         </span>
       </summary>
-      <Actions traceId={traceId} obsId={node.id} queue={queue} onQueue={onQueue} />
+      <Actions traceId={traceId} obsId={node.id} onQueue={onQueue} />
       <p className={styles.muted}>{node.start_time} → {node.end_time} · {node.model || "모델 없음"} · {node.level}{node.status_message ? ` · ${node.status_message}` : ""}{node.prompt_name ? ` · 프롬프트 ${node.prompt_name} v${node.prompt_version ?? "?"}` : ""}{node.truncated ? " · 입출력 잘림" : ""}</p>
       <strong>입력</strong><pre className={styles.io}>{show(node.input) || "없음"}</pre>
       <strong>출력</strong><pre className={styles.io}>{show(node.output) || "없음"}</pre>
     </details>
-    {!!node.children?.length && <Tree nodes={node.children} hot={hot} traceId={traceId} queue={queue} onQueue={onQueue} />}
+    {!!node.children?.length && <Tree nodes={node.children} hot={hot} traceId={traceId} onQueue={onQueue} />}
   </li>)}</ul>;
 }
 
@@ -103,12 +103,12 @@ function Transcript({ detail, nodes }: { detail: TraceDetail; nodes: Node[] }) {
       return specialist ? <details key={tool.id} className={styles.card}><summary>{tool.name}</summary>{body}</details>
         : <article key={tool.id} className={styles.card}>{body}</article>;
     })}
-    <article className={styles.card}><strong>최종 답</strong><p>{textOf(root?.output) || textOf(lastGen?.output) || "답 없음"}</p></article>
+    <article className={styles.card}><strong>최종 답</strong><p>{detail.answer || textOf(root?.output) || textOf(lastGen?.output) || "답 없음"}</p></article>
   </div>;
 }
 
-export function TracePanel({ detail, queue, onQueue, onClose }: {
-  detail: TraceDetail; queue: boolean; onQueue: (traceId: string, obsId?: string) => void; onClose: () => void;
+export function TracePanel({ detail, onQueue, onClose }: {
+  detail: TraceDetail; onQueue: (traceId: string) => void; onClose: () => void;
 }) {
   const [view, setView] = useState<View>("tree");
   const nodes = useMemo(() => flatten(detail.tree), [detail]);
@@ -131,13 +131,13 @@ export function TracePanel({ detail, queue, onQueue, onClose }: {
     </div>
     <p className={styles.muted}>{detail.trace_id} · {detail.latency_ms ?? "—"}ms · 토큰 {detail.tokens} · <Cost row={detail} /></p>
     <p><a href={detail.langfuse_url} target="_blank" rel="noopener noreferrer">Langfuse에서 이 추적 열기</a></p>
-    <Actions traceId={detail.trace_id} queue={queue} onQueue={onQueue} />
+    <Actions traceId={detail.trace_id} onQueue={onQueue} />
     {!!detail.scores.length && <p>점수: {detail.scores.map(score => `${score.name}=${String(score.value)}`).join(", ")}</p>}
     <div className={styles.tabs} role="tablist" aria-label="상세 보기">
       {([["tree", "Tree"], ["timeline", "Timeline"], ["transcript", "대화"], ["log", "Log"]] as const).map(([id, label]) =>
         <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)}>{label}</button>)}
     </div>
-    {view === "tree" && <Tree nodes={detail.tree} hot={hot} traceId={detail.trace_id} queue={queue} onQueue={onQueue} />}
+    {view === "tree" && <Tree nodes={detail.tree} hot={hot} traceId={detail.trace_id} onQueue={onQueue} />}
     {view === "timeline" && <>
       {bottleneck && <p className={styles.muted}>병목 {bottleneck.name} · {bottleneck.latency_ms ?? "—"}ms</p>}
       <Timeline nodes={nodes} origin={origin} span={span} hot={new Set(bottleneck ? [bottleneck.id] : [])} />
