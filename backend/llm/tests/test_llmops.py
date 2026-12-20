@@ -503,7 +503,7 @@ class SyncReviewDatasetTests(TestCase):
             return _scores(rows)
 
         client.api.scores.get_many.side_effect = get_many
-        client.get_dataset.return_value = SimpleNamespace(name="kbo-feedback-reviewed")
+        client.api.datasets.get.return_value = SimpleNamespace(name="kbo-feedback-reviewed")
         return client
 
     def test_syncs_only_reviewed_traces_without_expected_output_and_is_idempotent(self):
@@ -519,9 +519,12 @@ class SyncReviewDatasetTests(TestCase):
             self.assertEqual(kwargs["metadata"]["reason"], "incomplete")
             self.assertEqual(kwargs["metadata"]["trace_id"], "t-reviewed")
             self.assertEqual(kwargs["metadata"]["version"], "v2")
-            self.assertTrue(kwargs.get("id"))
-            self.assertIn("t-reviewed", kwargs["id"])
+            self.assertEqual(kwargs.get("id"), "reviewed-kbo-feedback-reviewed-t-reviewed")
             self.assertIsNone(kwargs.get("expected_output"))
+            for call in client.api.scores.get_many.call_args_list:
+                self.assertEqual(call.kwargs.get("source"), "ANNOTATION")
+                self.assertEqual(call.kwargs.get("queue_id"), "q-1")
+                self.assertEqual(call.kwargs.get("name"), "review_verdict")
             first_id = kwargs["id"]
             call_command("sync_review_dataset")
             self.assertEqual(client.create_dataset_item.call_count, 2)
@@ -536,3 +539,15 @@ class SyncReviewDatasetTests(TestCase):
              patch.object(langfuse_tracing, "configured", return_value=True):
             call_command("sync_review_dataset")
         client.create_dataset_item.assert_not_called()
+
+    def test_get_many_requests_annotation_scores_for_queue_only(self):
+        client = self._client({"t-reviewed": "incorrect"})
+        with patch.object(langfuse_tracing, "client", return_value=client), \
+             patch.object(langfuse_tracing, "configured", return_value=True):
+            call_command("sync_review_dataset")
+        self.assertTrue(client.api.scores.get_many.called)
+        for call in client.api.scores.get_many.call_args_list:
+            self.assertEqual(call.kwargs.get("source"), "ANNOTATION")
+            self.assertEqual(call.kwargs.get("queue_id"), "q-1")
+            self.assertEqual(call.kwargs.get("name"), "review_verdict")
+            self.assertIn(call.kwargs.get("trace_id"), {"t-reviewed", "t-pending"})

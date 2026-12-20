@@ -80,6 +80,7 @@ def _frames(graph_input, run, session=None):
     jev_decision = None
     from llm.v2.agent.sub_agents import image_originals, redact_originals, ImageOutputStream
     originals, output_streams = image_originals(graph_input.get("messages", [])), {}
+    completed = False
     try:
         with closing(stream):
             for ns, mode, data in stream:
@@ -156,12 +157,12 @@ def _frames(graph_input, run, session=None):
                 yield PublicChatEvent.DELTA.value, {"text": text, **({"parent_id": stream_parent} if stream_parent else {})}
         if new_course and not course_failed:
             run["course_history_reset"] = True
-        tid = getattr(handler, "last_trace_id", None) if handler is not None else None
-        if isinstance(tid, str) and tid:
-            run["trace_id"] = tid
+        completed = True
     finally:
         # 실패/취소여도 이미 받은 JEV 판정은 남긴다. 키 없으면 handler가 없어 no-op.
         tid = getattr(handler, "last_trace_id", None) if handler is not None else None
+        if completed and isinstance(tid, str) and tid:
+            run["trace_id"] = tid
         if isinstance(tid, str) and tid:
             langfuse_tracing.record_jev(handler, jev_decision)
 

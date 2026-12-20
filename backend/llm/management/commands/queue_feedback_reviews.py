@@ -35,7 +35,7 @@ def _queued_trace_ids(lf, queue_id):
         for item in langfuse_tracing.paged(
             lambda page, limit: lf.api.annotation_queues.list_queue_items(queue_id, page=page, limit=limit)
         )
-        if str(getattr(item, "object_type", "TRACE")) in ("TRACE", "AnnotationQueueObjectType.TRACE")
+        if getattr(item, "object_type", "TRACE") == "TRACE"
     }
 
 

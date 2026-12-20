@@ -51,7 +51,7 @@ def callback_config(session=None):
             user_id = hashed_user_id(session)
             if user_id:
                 metadata["langfuse_user_id"] = user_id
-        return handler, {"callbacks": [handler], "metadata": metadata, "tags": ["chain:v2"]}
+        return handler, {"callbacks": [handler], "metadata": metadata}
     except Exception:
         log.exception("langfuse callback setup failed")
         return None, {}

@@ -16,10 +16,17 @@ def _queue(lf, name):
     return None
 
 
-def _verdict(lf, trace_id):
+def _verdict(lf, trace_id, queue_id):
     cursor = None
     while True:
-        resp = lf.api.scores.get_many(trace_id=trace_id, name=SCORE_NAME, limit=100, cursor=cursor)
+        resp = lf.api.scores.get_many(
+            trace_id=trace_id,
+            name=SCORE_NAME,
+            source="ANNOTATION",
+            queue_id=queue_id,
+            limit=100,
+            cursor=cursor,
+        )
         for score in getattr(resp, "data", None) or []:
             value = getattr(score, "value", None)
             if isinstance(value, str) and value:
@@ -30,9 +37,10 @@ def _verdict(lf, trace_id):
 
 
 def _ensure_dataset(lf, name):
+    from langfuse.api import NotFoundError
     try:
-        lf.get_dataset(name)
-    except Exception:
+        lf.api.datasets.get(name)
+    except NotFoundError:
         lf.create_dataset(name=name)
 
 
@@ -57,12 +65,12 @@ class Command(BaseCommand):
         for item in langfuse_tracing.paged(
             lambda page, limit: lf.api.annotation_queues.list_queue_items(queue.id, page=page, limit=limit)
         ):
-            if str(getattr(item, "object_type", "")) not in ("TRACE", "AnnotationQueueObjectType.TRACE"):
+            if getattr(item, "object_type", None) != "TRACE":
                 continue
             trace_id = getattr(item, "object_id", None)
             if not isinstance(trace_id, str) or not trace_id:
                 continue
-            verdict = _verdict(lf, trace_id)
+            verdict = _verdict(lf, trace_id, queue.id)
             if not verdict:
                 continue
             row = AnswerFeedback.objects.filter(metadata__trace_id=trace_id).order_by("-id").first()
@@ -71,7 +79,7 @@ class Command(BaseCommand):
             meta = row.metadata if isinstance(row.metadata, dict) else {}
             lf.create_dataset_item(
                 dataset_name=options["dataset"],
-                id=f"reviewed-{trace_id}",
+                id=f"reviewed-{options['dataset']}-{trace_id}",
                 input=row.question,
                 metadata={
                     "verdict": verdict,
