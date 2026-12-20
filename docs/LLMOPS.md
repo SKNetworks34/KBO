@@ -48,6 +48,14 @@ LANGFUSE_SECRET_KEY=
 LANGFUSE_HOST=http://127.0.0.1:3100
 ```
 
+위 주소는 backend를 호스트에서 직접 실행할 때만 맞다. backend를 Docker(`docker-compose.yml`)로 실행하면 컨테이너 안의 `127.0.0.1`은 backend 자신이고, Langfuse 포트는 호스트 loopback에만 열려 있어 닿지 않는다. 이때는 backend 컨테이너를 Langfuse 네트워크에 붙이고 서비스 이름으로 접근한다.
+
+```bash
+docker network connect kbo-llmops-langfuse_default <backend 컨테이너 이름>
+# 앱 .env
+LANGFUSE_HOST=http://langfuse-web:3000
+```
+
 세 값이 모두 있을 때만 추적이 켜진다. 없으면 기존과 동일하게 동작하며 `trace_id`도 저장하지 않는다.
 
 ## 끄기
