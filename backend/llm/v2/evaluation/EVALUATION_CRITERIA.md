@@ -1,5 +1,12 @@
 # DeepEval 평가 기준 v1.0
 
+## 2026-12-21 Langfuse 프롬프트 레지스트리·컨텍스트 추적 보강
+
+- 목적/범위: 시스템 프롬프트를 Langfuse production 라벨에서 읽고, 미설정·조회 실패 때는 코드 fallback 문자열을 그대로 쓴다. generation에 프롬프트 이름·버전을 연결하고, RAG·하이라이트 검색 후보를 span으로 남긴다. 프롬프트 문구 자체는 옮기기만 한다.
+- 기대: fallback 렌더 결과가 기존 문자열과 바이트 단위로 같다. 키가 없으면 검색 span은 no-op. 답변 텍스트·라우팅·도구 결과는 이 변경만으로는 바뀌지 않는다.
+- A/B 유료 평가: fallback이 기존과 동일 문자열이므로 답변 동작 변경이 없어 유료 A/B 대상이 아니다. 다만 Langfuse에서 프롬프트를 바꾸는 순간 동작이 바뀌므로, 그때는 이 문서의 평가 기준 절차(기준 기록 → 케이스 → A/B → 회귀)를 따른다.
+- 합격/실패: 모델 호출 없이 mock 기준으로 미설정 fallback·조회 오류 fallback·템플릿 렌더 동일·sync_prompts 멱등/dry-run/라벨 규칙·검색 span 키 없음 no-op이 통과해야 한다.
+
 ## 2026-12-20 Langfuse 세션·사용자 연결·사람 검수 큐·검수 데이터셋
 
 - 목적/범위: v2 한 턴 trace에 채팅 `session_id`와 해시된 `user_id`(`member:`/`guest:`)·tag `chain:v2`를 붙이고, 실패/취소 턴에서도 이미 받은 JEV 판정을 `jev_decision` 이벤트로 남긴다. 👎 + `trace_id`만 어노테이션 큐 `feedback-review`에 넣고, 사람이 `review_verdict`를 매긴 trace만 데이터셋 `kbo-feedback-reviewed`에 넣는다. 답변 텍스트·라우팅·도구 결과는 바꾸지 않는다.

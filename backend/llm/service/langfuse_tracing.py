@@ -34,17 +34,42 @@ def hashed_user_id(session):
     return f"{kind}:{digest}"
 
 
+PREVIEW_CHARS = 2000
+
+
+def _link_prompt(handler, run_id, metadata):
+    """SDK 5.3.0 registers langfuse_prompt only on a parent chain. Attach it on the generation too."""
+    prompt = (metadata or {}).get("langfuse_prompt")
+    generation = handler._runs.get(run_id) if prompt is not None else None
+    if generation is not None and hasattr(generation, "update"):
+        try:
+            generation.update(prompt=prompt)
+        except Exception:
+            log.exception("langfuse prompt link failed")
+
+
 def callback_config(session=None):
     """Return (handler|None, langchain config fragment). Empty when disabled or setup fails.
 
     Langfuse 5.3.0 CallbackHandler reads langchain metadata keys
     langfuse_session_id / langfuse_user_id / langfuse_tags.
+    langfuse_prompt on the model invoke metadata is copied onto the generation.
     """
     if not configured():
         return None, {}
     try:
         from langfuse.langchain import CallbackHandler
+
         handler = CallbackHandler()
+
+        def _attach(start):
+            def wrapped(*args, **kwargs):
+                start(*args, **kwargs)
+                _link_prompt(handler, kwargs.get("run_id"), kwargs.get("metadata"))
+            return wrapped
+
+        handler.on_chat_model_start = _attach(handler.on_chat_model_start)
+        handler.on_llm_start = _attach(handler.on_llm_start)
         metadata = {"langfuse_tags": ["chain:v2"]}
         if session is not None:
             metadata["langfuse_session_id"] = str(session.id)
@@ -55,6 +80,68 @@ def callback_config(session=None):
     except Exception:
         log.exception("langfuse callback setup failed")
         return None, {}
+
+
+def preview_hits(rows, *, id_keys=("doc_id", "scene_id", "id"), score_keys=("dist", "score", "rrf")):
+    """Keep document id, score, and a short prefix. Cap the serialized preview."""
+    import json
+    hits = []
+    for row in rows or []:
+        if not isinstance(row, dict):
+            continue
+        meta = row.get("metadata") if isinstance(row.get("metadata"), dict) else {}
+        doc_id = next((row.get(k) or meta.get(k) for k in id_keys if row.get(k) or meta.get(k)), None)
+        score = next((row.get(k) if row.get(k) is not None else meta.get(k)
+                      for k in score_keys if row.get(k) is not None or meta.get(k) is not None), None)
+        body = row.get("content") or row.get("description") or row.get("text") or ""
+        hits.append({"id": doc_id, "score": score, "preview": str(body)[:200]})
+    text = json.dumps(hits, ensure_ascii=False, default=str)
+    return text[:PREVIEW_CHARS]
+
+
+def preview_highlight(result):
+    """Highlight tool JSON: scene id, score, description prefix."""
+    import json
+    if isinstance(result, tuple):
+        result = result[0]
+    if isinstance(result, str):
+        try:
+            result = json.loads(result)
+        except ValueError:
+            return str(result)[:PREVIEW_CHARS]
+    items = result.get("items") if isinstance(result, dict) else result
+    rows = []
+    for item in items or []:
+        if isinstance(item, dict):
+            rows.append({
+                "scene_id": item.get("scene_id"),
+                "score": item.get("score"),
+                "description": item.get("description") or "",
+            })
+        elif isinstance(item, (list, tuple)) and item:
+            rows.append({"scene_id": item[0], "score": item[1] if len(item) > 1 else None})
+    return preview_hits(rows, id_keys=("scene_id", "id"), score_keys=("score",))
+
+
+def trace_search(name, query, run, summarize):
+    """Record a retriever span. Missing keys run the search unchanged."""
+    if not configured():
+        return run()
+    try:
+        cm = client().start_as_current_observation(
+            name=name, as_type="retriever",
+            input={"query": str(query)[:PREVIEW_CHARS]},
+        )
+    except Exception:
+        log.exception("langfuse search span setup failed")
+        return run()
+    with cm as obs:
+        result = run()
+        try:
+            obs.update(output=summarize(result)[:PREVIEW_CHARS])
+        except Exception:
+            log.exception("langfuse search span update failed")
+        return result
 
 
 def client():
