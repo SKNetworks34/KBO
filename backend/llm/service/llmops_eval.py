@@ -423,7 +423,7 @@ def _usage_cost(usage):
     return round(total, 8) if usage else None
 
 
-def _run_turn(question, label):
+def _run_turn(question, label, charge):
     from langchain_core.callbacks import get_usage_metadata_callback
     from langchain_core.messages import HumanMessage
     from llm.v2.agent.chain import get_graph
@@ -434,7 +434,10 @@ def _run_turn(question, label):
     started = datetime.now(timezone.utc)
     try:
         with get_usage_metadata_callback() as usage:
-            result = get_graph().invoke({"messages": [HumanMessage(str(question or ""))]})
+            try:
+                result = get_graph().invoke({"messages": [HumanMessage(str(question or ""))]})
+            finally:
+                charge(_usage_cost(usage.usage_metadata))  # spend counts even when the turn raises
     finally:
         prompts.prompt_label.reset(tokens[0])
         evidence_memory.read_only.reset(tokens[1])
@@ -520,9 +523,8 @@ def run_experiment_job(dataset, prompt_label, user=None, baseline=None, base=Non
             question = getattr(item, "input", None)
             if isinstance(question, dict):
                 question = question.get("question") or question.get("input") or question
-            turn = _run_turn(question, prompt_label)
             # unpriced turns are charged at the reserved per-item amount, but reported as None
-            charged[0] += per if turn["cost"] is None else turn["cost"]
+            turn = _run_turn(question, prompt_label, lambda cost: charged.__setitem__(0, charged[0] + (per if cost is None else cost)))
             judged = _judged_turn(str(question or ""), turn["output"])
             turn["score"] = None if judged is None else 1.0 if judged["verdict"] == "correct" else 0.0
             return turn

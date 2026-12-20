@@ -64,6 +64,13 @@ class LlmopsEvalApiTests(TestCase):
         gen = {"id": "g", "type": "GENERATION", "name": "chat", "output": {"type": "ai", "content": "마지막 답"}, "children": []}
         self.assertEqual(llmops_eval._answer({"tree": [dict(root, children=[gen, jev])]}), "마지막 답")
 
+    def test_run_turn_charges_usage_even_when_turn_raises(self):
+        charged = []
+        with patch("llm.v2.agent.chain.get_graph", side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                llmops_eval._run_turn("q", "production", charged.append)
+        self.assertEqual(charged, [None])
+
     def test_queue_item_rejects_bad_trace_id(self):
         _enable()
         admin = self.member(self.admin)
