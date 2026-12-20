@@ -1,0 +1,181 @@
+"""LLMOps eval APIs: auth, review lock, auto-queue, dataset, experiment/judge gates."""
+import json
+import os
+from datetime import timedelta
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from django.test import TestCase, override_settings
+from django.utils import timezone
+from rest_framework.test import APIClient
+from rest_framework_simplejwt.tokens import AccessToken
+
+from llm.models import LlmopsEvalConfig, LlmopsReviewLock
+from llm.service import langfuse_admin, llmops_eval
+
+
+def _clear():
+    for key in ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_HOST", "LANGFUSE_PUBLIC_URL",
+                "LLMOPS_EXPERIMENT_ENABLED", "LLMOPS_JUDGE_ENABLED"):
+        os.environ.pop(key, None)
+
+
+def _enable():
+    os.environ["LANGFUSE_PUBLIC_KEY"] = "pk-test"
+    os.environ["LANGFUSE_SECRET_KEY"] = "sk-secret-test"
+    os.environ["LANGFUSE_HOST"] = "http://127.0.0.1:3100"
+
+
+def _page(rows):
+    return SimpleNamespace(data=rows, meta=SimpleNamespace(total_pages=1, cursor=None))
+
+
+@override_settings(ROOT_URLCONF="config.urls")
+class LlmopsEvalApiTests(TestCase):
+    def setUp(self):
+        _clear()
+        self.addCleanup(_clear)
+        User = get_user_model()
+        self.staff = User.objects.create_user(username="eval-staff", password="x", is_staff=True)
+        self.admin = User.objects.create_user(username="eval-admin", password="x", is_superuser=True)
+        self.other = User.objects.create_user(username="eval-admin-2", password="x", is_superuser=True)
+
+    def member(self, user):
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {AccessToken.for_user(user)}")
+        return client
+
+    def test_auth_and_unconfigured(self):
+        path = "/api/admin/llmops/evals/queue/"
+        for client in (APIClient(), self.member(self.staff)):
+            self.assertIn(client.get(path).status_code, (401, 403))
+        response = self.member(self.admin).get(path)
+        self.assertEqual(response.status_code, 503)
+        self.assertNotIn("sk-secret-test", json.dumps(response.data))
+
+    def test_queue_item_rejects_bad_trace_id(self):
+        _enable()
+        admin = self.member(self.admin)
+        bad = admin.post("/api/v2/chat/admin/llmops/evals/queue-items/", {"trace_id": "bad id"}, format="json")
+        self.assertEqual(bad.status_code, 400)
+        with patch.object(llmops_eval, "queue_trace", return_value={"queued": True, "added": True, "trace_id": "abc_1", "queue_id": "q1"}) as mocked:
+            ok = admin.post("/api/v2/chat/admin/llmops/evals/queue-items/", {"trace_id": "abc_1"}, format="json")
+        self.assertEqual(ok.status_code, 201)
+        mocked.assert_called()
+
+    def test_review_lock_blocks_other_admin(self):
+        _enable()
+        LlmopsReviewLock.objects.create(
+            item_id="item-1", queue_id="q1", reviewer=llmops_eval.reviewer_hash(self.admin),
+            expires_at=timezone.now() + timedelta(seconds=60),
+        )
+        queue = SimpleNamespace(id="q1", name="feedback-review", score_config_ids=["cfg"])
+        item = SimpleNamespace(id="item-1", object_id="t1", status="PENDING")
+        client = MagicMock()
+        client.api.annotation_queues.get_queue_item.return_value = item
+        with patch.object(llmops_eval, "_lf", return_value=client), \
+             patch.object(llmops_eval, "_queue_obj", return_value=queue), \
+             patch.object(langfuse_admin, "trace_detail", return_value={"question": "q", "tree": [], "latency_ms": 1, "feedback": None}):
+            response = self.member(self.other).post("/api/admin/llmops/evals/queue/item-1/")
+        self.assertEqual(response.status_code, 409)
+
+    def test_submit_writes_annotation_score_and_completes_item(self):
+        _enable()
+        reviewer = llmops_eval.reviewer_hash(self.admin)
+        LlmopsReviewLock.objects.create(item_id="item-1", queue_id="q1", reviewer=reviewer, expires_at=timezone.now() + timedelta(seconds=60))
+        queue = SimpleNamespace(id="q1", name="feedback-review", score_config_ids=["cfg-1"])
+        item = SimpleNamespace(id="item-1", object_id="t1", status="PENDING")
+        client = MagicMock()
+        client.api.annotation_queues.get_queue_item.return_value = item
+        client.api.annotation_queues.list_queue_items.return_value = _page([])
+        with patch.object(llmops_eval, "_lf", return_value=client), \
+             patch.object(llmops_eval, "_queue_obj", return_value=queue):
+            response = self.member(self.admin).post(
+                "/api/admin/llmops/evals/queue/item-1/review/", {"verdict": "incorrect", "memo": "근거 부족"}, format="json",
+            )
+        self.assertEqual(response.status_code, 200)
+        created = client.api.scores.create.call_args.kwargs["request"][0]
+        self.assertEqual(created.source, "ANNOTATION")
+        self.assertEqual(created.queue_id, "q1")
+        self.assertEqual(created.config_id, "cfg-1")
+        self.assertEqual(created.value, "incorrect")
+        client.api.annotation_queues.update_queue_item.assert_called()
+
+    def test_rules_roundtrip(self):
+        _enable()
+        admin = self.member(self.admin)
+        saved = admin.post("/api/admin/llmops/evals/rules/", {"rules": {"error": {"enabled": False, "sample_rate": 0.5}}}, format="json")
+        self.assertEqual(saved.status_code, 200)
+        self.assertFalse(saved.data["rules"]["error"]["enabled"])
+        self.assertEqual(saved.data["rules"]["error"]["sample_rate"], 0.5)
+
+    def test_auto_queue_dry_run_is_idempotent_and_samples(self):
+        _enable()
+        traces_obs = [
+            {"id": "a", "traceId": "t-down", "type": "CHAIN", "name": "LangGraph", "startTime": "2026-12-20T15:00:00.000Z",
+             "endTime": "2026-12-20T15:00:01.000Z", "parentObservationId": None, "level": "DEFAULT", "metadata": {},
+             "input": "q", "projectId": "kbo-chat"},
+        ]
+        scores = [{"name": "user_feedback", "value": 0, "subject": {"id": "t-down"}}]
+        lf = MagicMock()
+        queue = SimpleNamespace(id="q1", name="feedback-review")
+        with patch.object(langfuse_admin, "observations", return_value=(traces_obs, False)), \
+             patch.object(langfuse_admin, "scores", return_value=(scores, False)), \
+             patch.object(llmops_eval, "_lf", return_value=lf), \
+             patch.object(llmops_eval, "_queue_obj", return_value=queue), \
+             patch.object(llmops_eval, "_queued_trace_ids", return_value=set()):
+            dry = llmops_eval.auto_queue(dry_run=True)
+            self.assertGreaterEqual(dry["unique"], 1)
+            lf.api.annotation_queues.create_queue_item.assert_not_called()
+            first = llmops_eval.auto_queue(dry_run=False)
+            self.assertEqual(first["added"], 1)
+            with patch.object(llmops_eval, "_queued_trace_ids", return_value={"t-down"}):
+                second = llmops_eval.auto_queue(dry_run=False)
+            self.assertEqual(second["added"], 0)
+
+    def test_experiment_and_judge_default_off(self):
+        _enable()
+        admin = self.member(self.admin)
+        exp = admin.post("/api/admin/llmops/evals/experiments/", {"dataset": "kbo-feedback-reviewed", "prompt_label": "production"}, format="json")
+        self.assertEqual(exp.status_code, 409)
+        judge = admin.post("/api/admin/llmops/evals/judge/", {}, format="json")
+        self.assertEqual(judge.status_code, 409)
+
+    def test_compare_sorts_regressions_first(self):
+        LlmopsEvalConfig.objects.create(key="experiment:base", value={
+            "score": 1, "cost": 0.1, "latency_ms": 10,
+            "items": [{"item_id": "a", "score": 1, "cost": 0.1, "latency_ms": 10}, {"item_id": "b", "score": 1, "cost": 0.1, "latency_ms": 10}],
+        })
+        LlmopsEvalConfig.objects.create(key="experiment:cand", value={
+            "score": 0.5, "cost": 0.2, "latency_ms": 20,
+            "items": [{"item_id": "a", "score": 0, "cost": 0.2, "latency_ms": 30}, {"item_id": "b", "score": 1, "cost": 0.1, "latency_ms": 10}],
+        })
+        data = llmops_eval.compare_experiments("base", "cand")
+        self.assertEqual(data["results"][0]["item_id"], "a")
+        self.assertLess(data["results"][0]["score_delta"], 0)
+
+    def test_experiment_command_exits_when_score_drops(self):
+        _enable()
+        os.environ["LLMOPS_EXPERIMENT_ENABLED"] = "true"
+        os.environ["LLMOPS_EXPERIMENT_DAILY_BUDGET"] = "10"
+        LlmopsEvalConfig.objects.create(key="experiment:base", value={"score": 1.0, "items": []})
+        with patch.object(llmops_eval, "run_experiment_job", return_value={"score": 0.2, "run_name": "cand"}):
+            with self.assertRaises(SystemExit) as raised:
+                call_command("llmops_experiment", "--dataset", "kbo-feedback-reviewed", "--baseline", "base")
+        self.assertEqual(raised.exception.code, 1)
+
+    def test_judge_status_agreement(self):
+        _enable()
+        scores = [
+            {"name": "review_verdict", "value": "correct", "subject": {"id": "t1"}},
+            {"name": "judge_verdict", "value": "correct", "subject": {"id": "t1"}},
+            {"name": "review_verdict", "value": "incorrect", "subject": {"id": "t2"}},
+            {"name": "judge_verdict", "value": "correct", "subject": {"id": "t2"}},
+        ]
+        with patch.object(langfuse_admin, "scores", return_value=(scores, False)):
+            data = llmops_eval.judge_status()
+        self.assertEqual(data["paired"], 2)
+        self.assertEqual(data["agree"], 1)
+        self.assertEqual(data["agreement"], 0.5)
