@@ -27,6 +27,7 @@ class _Resp:
     def __init__(self, status, payload):
         self.status_code = status
         self._payload = payload
+        self.content = b"{}" if payload is not None else b""
 
     def json(self):
         if isinstance(self._payload, Exception):
@@ -325,11 +326,24 @@ class LlmopsAdminApiTests(TestCase):
 
 
 class LlmopsAdminServiceTests(TestCase):
+    def test_final_answer_fallback_skips_jev_classifier_generation(self):
+        real = {"type": "GENERATION", "name": "ChatAnthropic", "output": "진짜 답", "children": []}
+        jev = {"type": "GENERATION", "name": "jev_decision", "output": "allow", "children": [{"type": "GENERATION", "name": "inner", "output": "nested"}]}
+        self.assertEqual(langfuse_admin.final_answer([{"type": "CHAIN", "output": None, "children": [real, jev]}]), "진짜 답")
+        self.assertEqual(langfuse_admin.final_answer([{"type": "CHAIN", "output": None, "children": [jev]}]), "")
+
+    def test_empty_body_success_is_empty_payload(self):
+        _enable()
+        self.addCleanup(_clear_langfuse_env)
+        with patch("llm.service.langfuse_admin.httpx.get", return_value=_Resp(200, None)):
+            self.assertEqual(langfuse_admin.request("GET", "/api/public/x"), {})
+
     def test_host_policy_and_cursor_through_empty_page(self):
         _enable()
         self.addCleanup(_clear_langfuse_env)
         for host, ok in (("http://langfuse-web:3000", True), ("http://10.0.0.5:3000", True), ("https://lf.example.com", True),
-                         ("http://lf.example.com", False), ("http://8.8.8.8:3000", False)):
+                         ("http://lf.example.com", False), ("http://8.8.8.8:3000", False),
+                         ("http://134744072:3000", False), ("http://0x08080808", False), ("http://evil。com", False)):
             os.environ["LANGFUSE_HOST"] = host
             self.assertIs(langfuse_admin.configured(), ok, host)
         os.environ["LANGFUSE_HOST"] = "http://127.0.0.1:3100"

@@ -162,11 +162,11 @@ def request(method, path, params=None, json=None, missing=None, error=None):
         raise error(missing, 404)
     if response.status_code >= 400:
         raise error(f"Langfuse HTTP {response.status_code}")
+    if not response.content:
+        return {}
     try:
         payload = response.json()
     except ValueError as exc:
-        if response.status_code == 204:
-            return {}
         raise error("Langfuse 응답을 읽지 못했습니다.") from exc
     if not isinstance(payload, dict):
         raise error("Langfuse 응답 형식이 올바르지 않습니다.")
@@ -432,6 +432,8 @@ def final_answer(tree):
     stack, found = list(reversed(tree or [])), ""
     while stack:
         node = stack.pop()
+        if node.get("name") == "jev_decision":
+            continue  # JEV classifier output is not the answer
         if str(node.get("type") or "").upper() == "GENERATION":
             out = _parse_jsonish(node.get("output"))
             found = (_text(out.get("content")) if isinstance(out, dict) else out if isinstance(out, str) else "") or found
