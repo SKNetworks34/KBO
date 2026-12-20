@@ -217,6 +217,14 @@ test("auth failure has a working retry and guests have login entry", () => {
   assert.ok(nodes(dashboard({ status: "anonymous" })).some(n => n.props.href === "/login?next=admin"));
 });
 
+test("llmops page paginates lists, shows truncation, and opens Langfuse with noopener", () => {
+  const page = readFileSync(new URL("../app/admin/llmops/page.tsx", import.meta.url), "utf8");
+  assert.match(page, /더 보기/);
+  assert.match(page, /next_cursor/);
+  assert.match(page, /truncated/);
+  assert.match(page, /rel="noopener noreferrer"/);
+  assert.equal(page.includes('rel="noreferrer"'), false);
+});
 test("feedback entry shares the primary menu styling and is exclusive to superusers", () => {
   for (const is_superuser of [false, true]) {
     const tree = nodes(dashboard({ status: "authenticated", user: { ...member, is_superuser } }));

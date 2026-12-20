@@ -2,18 +2,24 @@
 import json
 import math
 import os
+import re
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 
 OBS_FIELDS = "core,basic,time,io,metadata,model,usage,prompt,metrics,trace_context"
+LIST_FIELDS = "core,basic,time,metadata,model,usage,trace_context"
+ROOT_IO_FIELDS = "core,basic,io"
 SCORE_FIELDS = "core,details,subject,annotation"
 PAGE_SIZE = 100
+LIST_PAGE = 20
 MAX_PAGES = 20  # ponytail: 2000 observations; raise when traces regularly exceed this
+IO_LIMIT = 20000
 CACHE_HIT_KEYS = ("input_cache_read", "input_cached_tokens", "cache_read_input_tokens", "cache_read")
 TIMEOUT = 10.0
+TRACE_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
 
 class LangfuseAdminError(Exception):
@@ -22,8 +28,32 @@ class LangfuseAdminError(Exception):
         self.status = status
 
 
+def _http_url(value):
+    if not isinstance(value, str) or not value:
+        return False
+    if any(ord(ch) < 32 or ord(ch) == 127 or ch in " \t\\@" or ch.isspace() for ch in value):
+        return False
+    parts = urlsplit(value)
+    return (
+        parts.scheme in ("http", "https")
+        and bool(parts.netloc)
+        and not parts.username
+        and not parts.password
+        and not parts.query
+        and not parts.fragment
+    )
+
+
 def configured():
-    return bool(os.environ.get("LANGFUSE_PUBLIC_KEY") and os.environ.get("LANGFUSE_SECRET_KEY") and os.environ.get("LANGFUSE_HOST"))
+    host = os.environ.get("LANGFUSE_HOST")
+    public = os.environ.get("LANGFUSE_PUBLIC_URL")
+    if not (os.environ.get("LANGFUSE_PUBLIC_KEY") and os.environ.get("LANGFUSE_SECRET_KEY") and host):
+        return False
+    if not _http_url(host):
+        return False
+    if public and not _http_url(public):
+        return False
+    return True
 
 
 def public_base():
@@ -58,6 +88,16 @@ def period(params):
 
 def _iso(value):
     return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+
+
+def _offset(params):
+    try:
+        offset = int(params.get("cursor") or 0)
+    except (TypeError, ValueError) as exc:
+        raise LangfuseAdminError("cursor가 올바르지 않습니다.", 400) from exc
+    if offset < 0:
+        raise LangfuseAdminError("cursor가 올바르지 않습니다.", 400)
+    return offset
 
 
 def _get(path, params=None):
@@ -140,7 +180,7 @@ def _paged_offset(path, params):
 def observations(start, end, extra=None, fields=OBS_FIELDS):
     params = {"limit": PAGE_SIZE, "fields": fields, "fromStartTime": _iso(start), "toStartTime": _iso(end)}
     if extra:
-        params.update({k: v for k, v in extra.items() if v not in (None, "")})
+        params.update({k: v for k, v in extra.items() if v is not None and (v != "" or k == "parentObservationId")})
     return _pages("/api/public/v2/observations", params)
 
 
@@ -164,13 +204,19 @@ def _usage(row):
         if key in details:
             cache = _num(details.get(key))
             break
-    inp = _num(details.get("input", row.get("inputUsage")))
-    out = _num(details.get("output", row.get("outputUsage")))
-    total = _num(details.get("total", row.get("totalUsage"))) or (inp + out + cache)
     created = _num(details.get("input_cache_creation"))
-    billed_in = inp + cache + created if details else _num(row.get("inputUsage"))
+    if details:
+        billed_in = _num(row.get("inputUsage")) or (_num(details.get("input")) + cache + created)
+        out = (_num(details.get("output")) + _num(details.get("output_reasoning"))) if (
+            "output" in details or "output_reasoning" in details
+        ) else _num(row.get("outputUsage"))
+        total = _num(details.get("total", row.get("totalUsage"))) or (billed_in + out)
+    else:
+        billed_in = _num(row.get("inputUsage"))
+        out = _num(row.get("outputUsage"))
+        total = _num(row.get("totalUsage")) or (billed_in + out)
     cost = _num((row.get("costDetails") or {}).get("total") if isinstance(row.get("costDetails"), dict) else row.get("totalCost"))
-    return {"input": billed_in or inp, "output": out, "total": total, "cache": cache, "cost": cost}
+    return {"input": billed_in, "output": out, "total": total, "cache": cache, "cost": cost}
 
 
 def _ms(start, end):
@@ -185,6 +231,17 @@ def _percentile(values, pct):
     ordered = sorted(values)
     rank = max(1, math.ceil(pct / 100 * len(ordered)))
     return ordered[min(len(ordered), rank) - 1]
+
+
+def _clip(value):
+    if value is None:
+        return None, False
+    if isinstance(value, str):
+        return (value[:IO_LIMIT], True) if len(value) > IO_LIMIT else (value, False)
+    text = json.dumps(value, ensure_ascii=False, default=str)
+    if len(text) <= IO_LIMIT:
+        return value, False
+    return text[:IO_LIMIT], True
 
 
 def _preview(raw):
@@ -324,17 +381,28 @@ def group_traces(rows, feedback=None):
 
 
 def _queue_pending():
-    queues, _ = _paged_offset("/api/public/annotation-queues", {"limit": PAGE_SIZE})
+    queues, truncated = _paged_offset("/api/public/annotation-queues", {"limit": PAGE_SIZE})
     pending = 0
     for queue in queues:
         qid = queue.get("id")
         if not qid:
             continue
-        items, truncated = _paged_offset(f"/api/public/annotation-queues/{qid}/items", {"limit": PAGE_SIZE, "status": "PENDING"})
+        items, cut = _paged_offset(f"/api/public/annotation-queues/{qid}/items", {"limit": PAGE_SIZE, "status": "PENDING"})
         pending += sum(1 for item in items if str(item.get("status") or "").upper() == "PENDING")
-        if truncated:
+        if cut:
+            truncated = True
             break
-    return pending
+    return pending, truncated
+
+
+def _attach_root_io(rows, start, end, extra=None):
+    roots, truncated = observations(start, end, {**(extra or {}), "parentObservationId": ""}, fields=ROOT_IO_FIELDS)
+    by_id = {row.get("id"): row for row in rows if row.get("id")}
+    for root in roots:
+        target = by_id.get(root.get("id"))
+        if target is not None:
+            target["input"] = root.get("input")
+    return truncated
 
 
 def overview(params):
@@ -373,8 +441,7 @@ def overview(params):
             cache_tokens = usage_map[key]
             break
     input_tokens = _num(row.get("sum_inputTokens"))
-    cache_base = input_tokens + cache_tokens
-    obs, truncated = observations(start, end, fields="core,basic,time,io,metadata,model,usage,trace_context")
+    obs, truncated = observations(start, end, fields=LIST_FIELDS)
     traces = group_traces(obs)
     latencies = [t["latency_ms"] for t in traces if t.get("latency_ms") is not None]
     jev_rows = [t for t in traces if t.get("jev_allowed") is not None]
@@ -393,6 +460,7 @@ def overview(params):
     up = int(_num(score_row.get("sum_value")))
     total_fb = int(_num(score_row.get("count_count")))
     project_id = _project_id(obs)
+    pending, queue_trunc = _queue_pending()
     return {
         "configured": True,
         "from": _iso(start),
@@ -403,7 +471,8 @@ def overview(params):
         "output_tokens": int(_num(row.get("sum_outputTokens"))),
         "total_tokens": int(_num(row.get("sum_totalTokens"))),
         "cache_tokens": int(cache_tokens),
-        "cache_ratio": round(cache_tokens / cache_base, 4) if cache_base else 0,
+        "cache_creation_tokens": int(usage_map.get("input_cache_creation") or 0),
+        "cache_ratio": round(cache_tokens / input_tokens, 4) if input_tokens else 0,
         "cost": round(_num(row.get("sum_totalCost")), 8),
         "latency_p50_ms": _percentile(latencies, 50),
         "latency_p95_ms": _percentile(latencies, 95),
@@ -419,9 +488,9 @@ def overview(params):
         "jev_capabilities": [{"name": name, "count": count} for name, count in sorted(caps.items(), key=lambda kv: (-kv[1], kv[0]))],
         "thumbs_up": up,
         "thumbs_down": max(0, total_fb - up),
-        "review_queue_pending": _queue_pending(),
-        "truncated": truncated,
-        "observation_pages_limit": MAX_PAGES,
+        "review_queue_pending": pending,
+        "review_queue_truncated": queue_trunc,
+        "truncated": truncated or queue_trunc,
         "project_id": project_id,
         "langfuse_url": public_base() if not project_id else f"{public_base()}/project/{quote(str(project_id))}",
     }
@@ -434,7 +503,8 @@ def list_traces(params):
         extra["userId"] = params.get("user")
     if params.get("session"):
         extra["sessionId"] = params.get("session")
-    obs, truncated = observations(start, end, extra, fields="core,basic,time,io,metadata,model,usage,trace_context")
+    obs, truncated = observations(start, end, extra, fields=LIST_FIELDS)
+    truncated = _attach_root_io(obs, start, end, extra) or truncated
     score_rows, score_trunc = scores(start, end)
     traces = group_traces(obs, _feedback_map(score_rows))
     level = (params.get("level") or "").upper()
@@ -443,19 +513,15 @@ def list_traces(params):
     if params.get("jev_allowed") not in (None, ""):
         wanted = _allowed(params.get("jev_allowed"))
         traces = [t for t in traces if t.get("jev_allowed") is wanted]
-    try:
-        offset = int(params.get("cursor") or 0)
-    except ValueError as exc:
-        raise LangfuseAdminError("cursor가 올바르지 않습니다.", 400) from exc
-    page = traces[offset:offset + 20]
-    nxt = offset + 20 if offset + 20 < len(traces) else None
+    offset = _offset(params)
+    page = traces[offset:offset + LIST_PAGE]
+    nxt = offset + LIST_PAGE if offset + LIST_PAGE < len(traces) else None
     return {
         "configured": True,
         "results": page,
         "count": len(traces),
         "next_cursor": None if nxt is None else str(nxt),
         "truncated": truncated or score_trunc,
-        "observation_pages_limit": MAX_PAGES,
     }
 
 
@@ -463,6 +529,9 @@ def _node(row):
     usage = _usage(row)
     start, end = _parse_time(row.get("startTime")), _parse_time(row.get("endTime") or row.get("startTime"))
     prompt = row.get("prompt") if isinstance(row.get("prompt"), dict) else {}
+    inp, cut_in = _clip(row.get("input"))
+    out, cut_out = _clip(row.get("output"))
+    meta, cut_meta = _clip(_meta(row))
     return {
         "id": row.get("id"),
         "parent_id": row.get("parentObservationId"),
@@ -480,18 +549,19 @@ def _node(row):
         "cost": round(usage["cost"], 8),
         "level": row.get("level"),
         "status_message": row.get("statusMessage"),
-        "input": row.get("input"),
-        "output": row.get("output"),
+        "input": inp,
+        "output": out,
         "prompt_name": row.get("promptName") or prompt.get("name"),
         "prompt_version": row.get("promptVersion") if row.get("promptVersion") is not None else prompt.get("version"),
-        "metadata": _meta(row),
+        "metadata": meta,
+        "truncated": cut_in or cut_out or cut_meta,
         "children": [],
     }
 
 
 def trace_detail(trace_id):
-    if not trace_id:
-        raise LangfuseAdminError("trace_id가 필요합니다.", 400)
+    if not TRACE_ID.match(trace_id or ""):
+        raise LangfuseAdminError("trace_id가 올바르지 않습니다.", 400)
     payload_rows, truncated = _pages("/api/public/v2/observations", {
         "limit": PAGE_SIZE, "fields": OBS_FIELDS, "traceId": trace_id,
     })
@@ -511,8 +581,6 @@ def trace_detail(trace_id):
             sort_tree(child["children"])
     sort_tree(roots)
     score_rows, _ = _pages("/api/public/v3/scores", {"limit": PAGE_SIZE, "fields": SCORE_FIELDS, "traceId": trace_id})
-    starts = [_parse_time(r.get("startTime")) for r in payload_rows if r.get("startTime")]
-    ends = [_parse_time(r.get("endTime") or r.get("startTime")) for r in payload_rows if r.get("startTime")]
     project_id = _project_id(payload_rows)
     summary = group_traces(payload_rows, _feedback_map(score_rows))[0]
     return {
@@ -523,10 +591,8 @@ def trace_detail(trace_id):
             "id": s.get("id"), "name": s.get("name"), "value": s.get("value"),
             "data_type": s.get("dataType"), "comment": s.get("comment"),
         } for s in score_rows],
-        "truncated": truncated,
-        "observation_pages_limit": MAX_PAGES,
+        "truncated": truncated or any(node.get("truncated") for node in nodes.values()),
         "langfuse_url": trace_url(project_id, trace_id),
-        "latency_ms": _ms(min(starts) if starts else None, max(ends) if ends else None),
     }
 
 
@@ -542,6 +608,9 @@ def logs(params):
         rows.extend(chunk)
         project_id = project_id or _project_id(chunk)
     rows.sort(key=lambda r: r.get("startTime") or "", reverse=True)
+    offset = _offset(params)
+    page = rows[offset:offset + LIST_PAGE]
+    nxt = offset + LIST_PAGE if offset + LIST_PAGE < len(rows) else None
     return {
         "configured": True,
         "results": [{
@@ -553,9 +622,21 @@ def logs(params):
             "status_message": r.get("statusMessage"),
             "start_time": r.get("startTime"),
             "langfuse_url": trace_url(r.get("projectId") or project_id, r.get("traceId")),
-        } for r in rows],
+        } for r in page],
+        "count": len(rows),
+        "next_cursor": None if nxt is None else str(nxt),
         "truncated": truncated,
-        "observation_pages_limit": MAX_PAGES,
+    }
+
+
+def _version_row(st, version, labels):
+    return {
+        "version": version,
+        "labels": labels,
+        "calls": st["calls"],
+        "avg_latency_ms": int(sum(st["latency"]) / len(st["latency"])) if st["latency"] else None,
+        "cost": round(st["cost"], 8),
+        "thumbs_down": st["thumbs_down"],
     }
 
 
@@ -566,6 +647,7 @@ def prompts(params):
     score_rows, trunc_s = scores(start, end)
     feedback = _feedback_map(score_rows)
     stats = defaultdict(lambda: {"calls": 0, "latency": [], "cost": 0.0, "thumbs_down": 0, "traces": set()})
+    empty = {"calls": 0, "latency": [], "cost": 0.0, "thumbs_down": 0}
     project_id = _project_id(obs)
     for row in obs:
         prompt = row.get("prompt") if isinstance(row.get("prompt"), dict) else {}
@@ -594,19 +676,13 @@ def prompts(params):
         versions = item.get("versions") or item.get("version") or []
         if isinstance(versions, int):
             versions = [versions]
-        version_rows = []
         labels = item.get("labels") or []
-        for version in versions or [None]:
-            st = stats.get((name, version), {"calls": 0, "latency": [], "cost": 0.0, "thumbs_down": 0})
-            version_rows.append({
-                "version": version,
-                "labels": labels,
-                "calls": st["calls"],
-                "avg_latency_ms": int(sum(st["latency"]) / len(st["latency"])) if st["latency"] else None,
-                "cost": round(st["cost"], 8),
-                "thumbs_down": st["thumbs_down"],
-            })
-        names.append({"name": name, "versions": version_rows, "labels": labels, "langfuse_url": prompt_url(project_id, name)})
+        names.append({
+            "name": name,
+            "versions": [_version_row(stats.get((name, version), empty), version, labels) for version in (versions or [None])],
+            "labels": labels,
+            "langfuse_url": prompt_url(project_id, name),
+        })
     for (name, version), st in stats.items():
         if name in seen:
             continue
@@ -614,16 +690,11 @@ def prompts(params):
             "name": name,
             "labels": [],
             "langfuse_url": prompt_url(project_id, name),
-            "versions": [{
-                "version": version, "labels": [], "calls": st["calls"],
-                "avg_latency_ms": int(sum(st["latency"]) / len(st["latency"])) if st["latency"] else None,
-                "cost": round(st["cost"], 8), "thumbs_down": st["thumbs_down"],
-            }],
+            "versions": [_version_row(st, version, [])],
         })
     return {
         "configured": True,
         "results": names,
         "truncated": trunc_p or trunc_o or trunc_s,
-        "observation_pages_limit": MAX_PAGES,
         "langfuse_url": public_base() if not project_id else f"{public_base()}/project/{quote(str(project_id))}/prompts",
     }

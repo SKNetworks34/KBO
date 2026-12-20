@@ -99,8 +99,10 @@ class LlmopsAdminApiTests(TestCase):
                     return _Resp(200, {"data": [
                         {"usageType": "input", "sum_usageByType": 60},
                         {"usageType": "input_cache_read", "sum_usageByType": 40},
+                        {"usageType": "input_cache_creation", "sum_usageByType": 7},
                         {"usageType": "output", "sum_usageByType": 10},
-                        {"usageType": "total", "sum_usageByType": 110},
+                        {"usageType": "output_reasoning", "sum_usageByType": 3},
+                        {"usageType": "total", "sum_usageByType": 120},
                     ]})
                 if view == "observations" and dims == ["providedModelName"]:
                     return _Resp(200, {"data": [{"providedModelName": "gpt-test", "sum_totalCost": 0.5, "sum_totalTokens": 110, "count_count": 2}]})
@@ -111,8 +113,8 @@ class LlmopsAdminApiTests(TestCase):
                 if view == "scores-numeric":
                     return _Resp(200, {"data": [{"name": "user_feedback", "count_count": 2, "sum_value": 1}]})
                 return _Resp(200, {"data": [{
-                    "count_count": 6, "uniq_traceId": 3, "sum_inputTokens": 60, "sum_outputTokens": 10,
-                    "sum_totalTokens": 110, "sum_totalCost": 0.5,
+                    "count_count": 6, "uniq_traceId": 3, "sum_inputTokens": 107, "sum_outputTokens": 13,
+                    "sum_totalTokens": 120, "sum_totalCost": 0.5,
                 }]})
             if url.endswith("/api/public/v2/observations"):
                 rows = observations
@@ -120,6 +122,8 @@ class LlmopsAdminApiTests(TestCase):
                     rows = [r for r in rows if r["traceId"] == params["traceId"]]
                 if params.get("level"):
                     rows = [r for r in rows if r.get("level") == params["level"]]
+                if params.get("parentObservationId") == "":
+                    rows = [r for r in rows if not r.get("parentObservationId")]
                 return _Resp(200, {"data": rows, "meta": {}})
             if url.endswith("/api/public/v3/scores"):
                 rows = scores
@@ -140,13 +144,13 @@ class LlmopsAdminApiTests(TestCase):
         return [
             _obs("a1", "t1", start="2026-12-20T15:00:00.000Z", end="2026-12-20T15:00:00.100Z"),
             _obs("a2", "t1", type="GENERATION", name="ChatOpenAI", parent="a1", model="gpt-test",
-                 usage={"input": 20, "output": 4, "total": 44, "input_cache_read": 20},
+                 usage={"input": 20, "output": 4, "output_reasoning": 1, "total": 45, "input_cache_read": 20, "input_cache_creation": 3},
                  cost={"total": 0.2}, start="2026-12-20T15:00:00.010Z", end="2026-12-20T15:00:00.090Z"),
             _obs("a3", "t1", type="EVENT", name="jev_decision", parent="a1", metadata={"allowed": True, "capabilities": ["standings"]},
                  start="2026-12-20T15:00:00.000Z", end="2026-12-20T15:00:00.000Z"),
             _obs("b1", "t2", start="2026-12-20T15:01:00.000Z", end="2026-12-20T15:01:00.200Z"),
             _obs("b2", "t2", type="GENERATION", name="ChatOpenAI", parent="b1", model="gpt-test",
-                 usage={"input": 20, "output": 3, "total": 43, "input_cache_read": 20},
+                 usage={"input": 20, "output": 3, "output_reasoning": 2, "total": 45, "input_cache_read": 20, "input_cache_creation": 4},
                  cost={"total": 0.2}, start="2026-12-20T15:01:00.010Z", end="2026-12-20T15:01:00.180Z"),
             _obs("b3", "t2", type="EVENT", name="jev_decision", parent="b1", metadata={"allowed": True, "capabilities": ["nearby_places"]},
                  start="2026-12-20T15:01:00.000Z", end="2026-12-20T15:01:00.000Z"),
@@ -168,8 +172,10 @@ class LlmopsAdminApiTests(TestCase):
         data = response.data
         self.assertEqual(data["traces"], 3)
         self.assertEqual(data["llm_calls"], 2)
+        self.assertEqual(data["input_tokens"], 107)
         self.assertEqual(data["cache_tokens"], 40)
-        self.assertEqual(data["cache_ratio"], 0.4)
+        self.assertEqual(data["cache_creation_tokens"], 7)
+        self.assertEqual(data["cache_ratio"], round(40 / 107, 4))
         self.assertEqual(data["latency_p95_ms"], 1000)
         self.assertEqual(data["jev_rejected"], 1)
         self.assertEqual(data["jev_reject_rate"], round(1 / 3, 4))
@@ -209,10 +215,67 @@ class LlmopsAdminApiTests(TestCase):
         self.assertTrue(any(row["level"] == "ERROR" for row in logs.data["results"]))
         self.assertEqual(listing.status_code, 200)
         self.assertEqual([row["trace_id"] for row in listing.data["results"]], ["t3"])
+        gen = next(child for child in detail.data["tree"][0]["children"] if child["name"] == "ChatOpenAI")
+        self.assertEqual(gen["input_tokens"], 43)
+        self.assertEqual(gen["output_tokens"], 5)
+        self.assertEqual(gen["cache_tokens"], 20)
+
+    def test_invalid_langfuse_urls_are_unconfigured(self):
+        admin = self.member(self.admin)
+        bad_hosts = [
+            "ftp://127.0.0.1:3100",
+            "http://user:pass@127.0.0.1:3100",
+            "http://127.0.0.1:3100?x=1",
+            "http://127.0.0.1:3100#frag",
+            "http://127.0.0.1:3100\\evil",
+            "http://127.0.0.1:3100/ path",
+            "\x01http://127.0.0.1:3100",
+            "http://127.0.0.1:3100\x1f",
+            "http://127.0.\x7f0.1:3100",
+            "http://127.0.0.1:3100\x7f",
+        ]
+        for host in bad_hosts:
+            _enable()
+            os.environ["LANGFUSE_HOST"] = host
+            response = admin.get(self.path)
+            self.assertEqual(response.status_code, 503, host)
+            self.assertEqual(response.data.get("configured"), False)
+        _enable()
+        os.environ["LANGFUSE_PUBLIC_URL"] = "http://localhost:3100?next=1"
+        response = admin.get(self.path)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.data.get("configured"), False)
+
+    def test_invalid_trace_id_is_400(self):
+        _enable()
+        admin = self.member(self.admin)
+        with patch("llm.service.langfuse_admin.httpx.get", side_effect=self._handler(self._sample())):
+            for trace_id in ("bad id", "a" * 129, "trace.x", "한글"):
+                response = admin.get(f"/api/admin/llmops/traces/{trace_id}/")
+                self.assertEqual(response.status_code, 400, trace_id)
+            ok = admin.get("/api/admin/llmops/traces/t1/")
+        self.assertEqual(ok.status_code, 200, ok.data)
+
+    def test_negative_cursor_is_400(self):
+        _enable()
+        admin = self.member(self.admin)
+        with patch("llm.service.langfuse_admin.httpx.get", side_effect=self._handler(self._sample())):
+            traces = admin.get("/api/admin/llmops/traces/", {"cursor": "-1"})
+            logs = admin.get("/api/admin/llmops/logs/", {"cursor": "-3"})
+        self.assertEqual(traces.status_code, 400)
+        self.assertEqual(logs.status_code, 400)
 
 
 class LlmopsAdminServiceTests(TestCase):
     def test_percentile_and_cache_keys(self):
         self.assertEqual(langfuse_admin._percentile([100, 200, 1000], 95), 1000)
-        usage = langfuse_admin._usage({"usageDetails": {"input": 10, "input_cached_tokens": 5, "output": 1, "total": 16}})
+        usage = langfuse_admin._usage({"usageDetails": {"input": 10, "input_cached_tokens": 5, "output": 1, "output_reasoning": 2, "total": 18}})
         self.assertEqual(usage["cache"], 5)
+        self.assertEqual(usage["output"], 3)
+        self.assertFalse(langfuse_admin._http_url("\x00http://127.0.0.1:3100"))
+        self.assertFalse(langfuse_admin._http_url("http://127.\x000.0.1:3100"))
+        self.assertFalse(langfuse_admin._http_url("http://127.0.0.1:3100\x00"))
+        self.assertTrue(langfuse_admin._http_url("http://127.0.0.1:3100"))
+        clipped, cut = langfuse_admin._clip("x" * 20001)
+        self.assertTrue(cut)
+        self.assertEqual(len(clipped), 20000)
