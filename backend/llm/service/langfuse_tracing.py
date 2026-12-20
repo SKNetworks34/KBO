@@ -1,4 +1,6 @@
 """Optional Langfuse self-host tracing/scoring. Missing keys = no-op; send failures never raise."""
+import hashlib
+import hmac
 import logging
 import os
 
@@ -13,14 +15,43 @@ def configured():
     )
 
 
-def callback_config():
-    """Return (handler|None, langchain config fragment). Empty when disabled or setup fails."""
+def hashed_user_id(session):
+    """Stable Langfuse user_id. Never returns raw member/guest ids or emails."""
+    if session is None:
+        return None
+    if getattr(session, "user_id", None):
+        kind, raw = "member", session.user_id
+    elif getattr(session, "guest", None):
+        kind, raw = "guest", session.guest
+    else:
+        return None
+    from django.conf import settings
+    digest = hmac.new(
+        str(settings.SECRET_KEY).encode("utf-8"),
+        str(raw).encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()[:16]
+    return f"{kind}:{digest}"
+
+
+def callback_config(session=None):
+    """Return (handler|None, langchain config fragment). Empty when disabled or setup fails.
+
+    Langfuse 5.3.0 CallbackHandler reads langchain metadata keys
+    langfuse_session_id / langfuse_user_id / langfuse_tags.
+    """
     if not configured():
         return None, {}
     try:
         from langfuse.langchain import CallbackHandler
         handler = CallbackHandler()
-        return handler, {"callbacks": [handler]}
+        metadata = {"langfuse_tags": ["chain:v2"]}
+        if session is not None:
+            metadata["langfuse_session_id"] = str(session.id)
+            user_id = hashed_user_id(session)
+            if user_id:
+                metadata["langfuse_user_id"] = user_id
+        return handler, {"callbacks": [handler], "metadata": metadata, "tags": ["chain:v2"]}
     except Exception:
         log.exception("langfuse callback setup failed")
         return None, {}
@@ -29,6 +60,19 @@ def callback_config():
 def client():
     from langfuse import get_client
     return get_client()
+
+
+def paged(fetch, limit=100):
+    """Yield `.data` rows from page-based Langfuse list APIs."""
+    page = 1
+    while True:
+        resp = fetch(page, limit)
+        rows = list(getattr(resp, "data", None) or [])
+        yield from rows
+        total_pages = getattr(getattr(resp, "meta", None), "total_pages", 1) or 1
+        if page >= total_pages or not rows:
+            return
+        page += 1
 
 
 def score_id(session_id, answer_id):
