@@ -1,5 +1,12 @@
 # DeepEval 평가 기준 v1.0
 
+## 2026-12-21 Langfuse 프롬프트 연결 TypeError·조회 지연·동기화 404 수정
+
+- 목적/범위: Langfuse가 production 프롬프트를 반환할 때 모델 턴이 TypeError로 실패하지 않게 하고, 미업로드·다운 시 매 호출 HTTP를 막으며, 슬래시가 있는 프롬프트 이름 GET이 JSON 404로 처리되게 한다. 검색 span 미리보기는 유효 JSON을 유지한다. 프롬프트 문구·라우팅·도구 결과는 바꾸지 않는다.
+- 기대: fake chat model의 invoke와 stream이 예외 없이 끝나고 generation에 프롬프트가 연결된다. 조회 실패 이름은 기존 cache TTL 동안 재조회하지 않고 TTL 뒤에만 다시 시도한다. fallback 문자열 sha256은 고정값과 같다.
+- A/B 유료 평가: 답변 텍스트·라우팅·도구 결과가 바뀌지 않으므로 유료 A/B 대상이 아니다. 실제 모델 호출은 하지 않는다.
+- 합격/실패: mock 기준으로 live 프롬프트 invoke/stream 예외 없음·프롬프트 연결, 실패 후 TTL 안 재호출 0회·TTL 뒤 재시도, fallback sha256, span JSON 유효가 통과해야 한다.
+
 ## 2026-12-21 Langfuse 프롬프트 레지스트리·컨텍스트 추적 보강
 
 - 목적/범위: 시스템 프롬프트를 Langfuse production 라벨에서 읽고, 미설정·조회 실패 때는 코드 fallback 문자열을 그대로 쓴다. generation에 프롬프트 이름·버전을 연결하고, RAG·하이라이트 검색 후보를 span으로 남긴다. 프롬프트 문구 자체는 옮기기만 한다.

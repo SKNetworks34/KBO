@@ -6,8 +6,13 @@ from unittest.mock import MagicMock, patch
 
 from django.core.management import call_command
 from django.test import SimpleTestCase
+from langchain.agents.middleware import ModelRequest
+from langchain_core.callbacks import BaseCallbackHandler
+from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from llm.service import langfuse_tracing, prompts
+from llm.v2.middleware.jev_guidelines import JevGuidelineMiddleware
 
 
 def _clear_langfuse_env():
@@ -67,6 +72,51 @@ class PromptRegistryTests(SimpleTestCase):
             elif name not in ("kbo/club", "kbo/nearby"):
                 self.assertEqual(prompts.get_prompt(name, fallback), fallback)
         self.assertEqual(len(catalog), 26)
+
+    def test_live_prompt_model_invoke_and_stream(self):
+        os.environ["LANGFUSE_PUBLIC_KEY"] = "pk-test"
+        os.environ["LANGFUSE_SECRET_KEY"] = "sk-test"
+        os.environ["LANGFUSE_HOST"] = "http://127.0.0.1:3100"
+        live = SimpleNamespace(is_fallback=False, name="kbo/main", version=2, compile=lambda **kw: "LIVE")
+        lf = MagicMock()
+        lf.get_prompt.return_value = live
+
+        class RecordingHandler(BaseCallbackHandler):
+            def __init__(self):
+                super().__init__()
+                self._runs = {}
+                self.linked = []
+
+            def on_chat_model_start(self, serialized, messages, *, run_id, **kwargs):
+                handler = self
+
+                def update(prompt=None, **kw):
+                    handler.linked.append(prompt)
+
+                self._runs[run_id] = SimpleNamespace(update=update)
+
+        recorder = RecordingHandler()
+        model = GenericFakeChatModel(messages=iter([AIMessage("invoke-ok"), AIMessage("stream-ok")]))
+        request = ModelRequest(
+            model=model, messages=[HumanMessage("hi")], system_message=SystemMessage("rules"),
+            tools=[], state={"decision": {"allowed": True, "capabilities": []}},
+        )
+
+        def run_bound(req):
+            settings = dict(req.model_settings or {})
+            bound = req.model.bind(**settings) if settings else req.model
+            handler, config = langfuse_tracing.callback_config()
+            invoke_out = bound.invoke(req.messages, config=config)
+            stream_out = list(bound.stream(req.messages, config=config))
+            return invoke_out, stream_out
+
+        with patch.object(langfuse_tracing, "client", return_value=lf), \
+                patch("langfuse.langchain.CallbackHandler", return_value=recorder):
+            invoke_out, stream_chunks = JevGuidelineMiddleware("RULES").wrap_model_call(request, run_bound)
+        self.assertEqual(invoke_out.content, "invoke-ok")
+        self.assertEqual("".join(chunk.content for chunk in stream_chunks), "stream-ok")
+        self.assertTrue(recorder.linked)
+        self.assertTrue(all(item is live for item in recorder.linked))
 
     def test_search_span_without_keys_is_noop(self):
         seen = []

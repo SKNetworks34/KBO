@@ -381,14 +381,13 @@ class JevGuidelineMiddleware(AgentMiddleware):
             return AIMessage(SCOPE_MESSAGE)
         destination = course_destination_text(request.state)
         from .attachment_context import ATTACHMENT_EVIDENCE_RULES
-        from llm.service.prompts import current_client, get_prompt
+        from llm.service.prompts import get_prompt
         persona = get_prompt("kbo/persona", PERSONA)
         content_rules = get_prompt("kbo/content-rules", CONTENT_RULES)
         grounding_rules = get_prompt("kbo/grounding-rules", GROUNDING_RULES)
         tone_rules = get_prompt("kbo/tone-rules", TONE_RULES)
         attachment_rules = get_prompt("kbo/attachment-evidence", ATTACHMENT_EVIDENCE_RULES)
         rules = get_prompt(self.prompt_name, self.rules)  # last fetch: generation links the role prompt
-        role_client = current_client()
         system = (
             f"{persona}\n\n{rules}\n\n{content_rules}\n\n{grounding_rules}\n\n{tone_rules}\n\n"
             f"{attachment_rules}\n\n"
@@ -410,12 +409,6 @@ class JevGuidelineMiddleware(AgentMiddleware):
                 if isinstance(message, HumanMessage) and isinstance(message.content, str):
                     messages[index] = message.model_copy(update={"content": f"{message.content}\n\n{destination}"})
                     break
-        settings = dict(request.model_settings or {})
-        client = role_client or current_client()
-        if client is not None:
-            metadata = dict(settings.get("metadata") or {})
-            metadata["langfuse_prompt"] = client
-            settings["metadata"] = metadata
         return handler(request.override(
-            system_message=SystemMessage(system), messages=messages, model_settings=settings,
+            system_message=SystemMessage(system), messages=messages,
         ))

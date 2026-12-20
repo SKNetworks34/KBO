@@ -40,6 +40,9 @@ PREVIEW_CHARS = 2000
 def _link_prompt(handler, run_id, metadata):
     """SDK 5.3.0 registers langfuse_prompt only on a parent chain. Attach it on the generation too."""
     prompt = (metadata or {}).get("langfuse_prompt")
+    if prompt is None:
+        from llm.service.prompts import current_client
+        prompt = current_client()
     generation = handler._runs.get(run_id) if prompt is not None else None
     if generation is not None and hasattr(generation, "update"):
         try:
