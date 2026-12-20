@@ -55,10 +55,12 @@ def _http_url(value):
 
 def _private_host(host):
     """Loopback/private IP or an internal single-label name (compose service); never a public hostname."""
+    if not host.isascii():
+        return False  # httpx normalises fullwidth dots etc. to a different host
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
-        return host == "localhost" or "." not in host
+        return host == "localhost" or re.fullmatch(r"[a-z][a-z0-9-]*", host) is not None
     return ip.is_loopback or ip.is_private
 
 
