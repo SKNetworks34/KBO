@@ -8,12 +8,14 @@ import styles from "./page.module.css";
 type Config = { enabled: boolean; daily_cap_usd: number; spent_usd: number; models: string[]; configured: boolean };
 type Replay = { messages: { role: string; content: unknown }[]; model: string | null; prompt_name: string | null; prompt_version: number | string | null };
 type Run = { version: number | string | null; output: string; input_tokens: number; output_tokens: number; latency_ms: number; cost: number; compiled?: string };
+type Detail = { versions: { version: number }[] };
 
 export function Playground({ name, versions, initialVersion, trace, obs }: {
   name?: string; versions?: number[]; initialVersion?: number; trace?: string; obs?: string;
 }) {
   const [config, setConfig] = useState<Config | null>(null);
   const [replay, setReplay] = useState<Replay | null>(null);
+  const [loaded, setLoaded] = useState<number[] | null>(null);
   const [version, setVersion] = useState(initialVersion || versions?.[0] || 0);
   const [compare, setCompare] = useState("");
   const [model, setModel] = useState("");
@@ -23,6 +25,9 @@ export function Playground({ name, versions, initialVersion, trace, obs }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [results, setResults] = useState<Run[] | null>(null);
+  const list = versions?.length ? versions : (loaded || []);
+  const replayOnly = Boolean(trace && obs);
+  const canRun = Boolean(name && version) || replayOnly;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -31,6 +36,19 @@ export function Playground({ name, versions, initialVersion, trace, obs }: {
     }).catch(cause => { if (!controller.signal.aborted) setError(failText(cause)); });
     return () => controller.abort();
   }, []);
+
+  useEffect(() => {
+    if (!name || versions?.length) return;
+    const controller = new AbortController();
+    void load<Detail>(`/api/admin/llmops/prompts/item/?name=${encodeURIComponent(name)}`, controller.signal)
+      .then(data => {
+        const next = data.versions.map(row => row.version);
+        setLoaded(next);
+        setVersion(current => current || next[0] || 0);
+      })
+      .catch(cause => { if (!controller.signal.aborted) setError(failText(cause)); });
+    return () => controller.abort();
+  }, [name, versions]);
 
   useEffect(() => {
     if (!trace || !obs) return;
@@ -69,12 +87,13 @@ export function Playground({ name, versions, initialVersion, trace, obs }: {
     {config && <p className={styles.muted}>모델 {config.models.join(", ") || "없음"} · 오늘 사용 {config.spent_usd} / 상한 {config.daily_cap_usd || "없음"} USD</p>}
     {replay && <pre className={styles.pre}>{JSON.stringify(replay.messages, null, 2)}</pre>}
     <div className={styles.filters}>
-      {!!versions?.length && <label>버전 <select value={version} onChange={event => setVersion(Number(event.target.value))}>{versions.map(item => <option key={item} value={item}>{item}</option>)}</select></label>}
-      {!!versions?.length && <label>비교 버전 <select value={compare} onChange={event => setCompare(event.target.value)}><option value="">없음</option>{versions.map(item => <option key={item} value={item}>{item}</option>)}</select></label>}
+      {!!list.length && <label>버전 <select value={version} onChange={event => setVersion(Number(event.target.value))}>{list.map(item => <option key={item} value={item}>{item}</option>)}</select></label>}
+      {!!list.length && <label>비교 버전 <select value={compare} onChange={event => setCompare(event.target.value)}><option value="">없음</option>{list.map(item => <option key={item} value={item}>{item}</option>)}</select></label>}
       <label>모델 <select value={model} onChange={event => setModel(event.target.value)}>{(config?.models || []).map(item => <option key={item}>{item}</option>)}</select></label>
       {!replay && <label>입력 <input value={input} onChange={event => setInput(event.target.value)} /></label>}
-      <button type="button" disabled={busy || !config?.enabled} onClick={() => void run()}>1회 실행</button>
+      <button type="button" disabled={busy || !config?.enabled || !canRun} onClick={() => void run()}>1회 실행</button>
     </div>
+    {!canRun && <p className={styles.warn}>프롬프트 이름이나 추적·observation이 없어 실행할 수 없습니다. 목록에서 버전을 고르거나 추적에서 여세요.</p>}
     {!replay && <label className={styles.stack}>변수 (한 줄에 name=value)<textarea value={varText} onChange={event => { setVarText(event.target.value); setVars({}); }} /></label>}
     {error && <p className={styles.error} role="alert">{error}</p>}
     {results && <div className={results.length > 1 ? styles.compare : undefined}>{results.map(row => <article key={String(row.version)}>

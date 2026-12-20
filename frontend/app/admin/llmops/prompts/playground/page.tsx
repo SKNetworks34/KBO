@@ -15,7 +15,7 @@ function PlaygroundPage() {
   if (!allowed) return <main className={`container ${styles.page}`}><h1>접근 권한이 없습니다</h1><Link href="/admin">관리자 대시보드</Link></main>;
   return <main className={`container ${styles.page}`}>
     <Link href="/admin/llmops/prompts" className={styles.back}>← 프롬프트 목록</Link>
-    <Playground trace={search.get("trace") || undefined} obs={search.get("obs") || undefined} name={search.get("name") || undefined} />
+    <Playground trace={search.get("trace") || undefined} obs={search.get("obs") || undefined} name={search.get("name") || undefined} initialVersion={Number(search.get("version")) || undefined} />
   </main>;
 }
 

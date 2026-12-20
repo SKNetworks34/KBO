@@ -36,7 +36,7 @@ class LlmopsPromptPreviewView(LlmopsPromptsView):
 
 
 class LlmopsPromptLabelsView(LlmopsPromptsView):
-    def patch(self, request):
+    def post(self, request):
         return self.handle(lambda: llmops_prompts.set_labels(request.user, request.data))
 
 

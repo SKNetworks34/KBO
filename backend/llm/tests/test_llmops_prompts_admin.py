@@ -1,13 +1,17 @@
 """Admin prompt catalog, labels, versions, and gated playground. Langfuse and models are mocked."""
 import json
 import os
+from datetime import datetime, timezone
+from decimal import Decimal
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.core.cache import cache
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import AccessToken
+
+from llm.models import LlmopsDailySpend
+from llm.service import llmops_budget
 
 
 def _clear_env():
@@ -66,6 +70,8 @@ def _handler(fail=None, seen=None):
         if "/api/public/v2/prompts/" in url and method == "GET":
             if params.get("label") == "production":
                 return _Resp(200, PROMPTS[1])
+            if params.get("label"):
+                return _Resp(404, {"message": "missing"})
             version = int(params.get("version") or 1)
             row = PROMPTS.get(version)
             return _Resp(200, row) if row else _Resp(404, {"message": "missing"})
@@ -95,9 +101,9 @@ def _handler(fail=None, seen=None):
 class LlmopsPromptsAdminTests(TestCase):
     def setUp(self):
         _clear_env()
-        cache.clear()
+        LlmopsDailySpend.objects.all().delete()
         self.addCleanup(_clear_env)
-        self.addCleanup(cache.clear)
+        self.addCleanup(lambda: LlmopsDailySpend.objects.all().delete())
         User = get_user_model()
         self.staff = User.objects.create_user(username="prompt-staff", password="x", is_staff=True)
         self.admin = User.objects.create_user(username="prompt-admin", password="x", is_superuser=True)
@@ -132,9 +138,21 @@ class LlmopsPromptsAdminTests(TestCase):
         self.assertEqual(version["labels"], ["production"])
         self.assertEqual(detail.status_code, 200, detail.data)
         self.assertEqual(detail.data["production_version"], 1)
-        self.assertTrue(any(line["op"] != "equal" for line in detail.data["diff"]["lines"]))
+        self.assertEqual(detail.data["versions"][0]["prompt"], "hello\nnew")
         dumped = json.dumps(listing.data) + json.dumps(detail.data)
         self.assertNotIn("sk-secret-test", dumped)
+
+    def test_catalog_fetches_production_and_staging_labels_only(self):
+        _enable()
+        seen = []
+        handler = _handler(seen=seen)
+        with patch("llm.service.langfuse_admin.httpx.get", side_effect=handler.get), \
+             patch("llm.service.llmops_prompts.httpx.request", side_effect=handler):
+            listing = self.member(self.admin).get("/api/admin/llmops/prompts/catalog/")
+        self.assertEqual(listing.status_code, 200, listing.data)
+        prompt_gets = [row for row in seen if row[0] == "GET" and "/api/public/v2/prompts/" in row[1]]
+        self.assertEqual(sorted(row[2].get("label") for row in prompt_gets), ["production", "staging"])
+        self.assertFalse(any("version" in (row[2] or {}) for row in prompt_gets))
 
     def test_http_error_is_not_zeroed(self):
         _enable()
@@ -151,7 +169,7 @@ class LlmopsPromptsAdminTests(TestCase):
         seen = []
         handler = _handler(seen=seen)
         with patch("llm.service.llmops_prompts.httpx.request", side_effect=handler):
-            response = self.member(self.admin).patch(
+            response = self.member(self.admin).post(
                 "/api/admin/llmops/prompts/item/labels/",
                 {"name": "kbo/main", "version": 1, "labels": ["production"]},
                 format="json",
@@ -180,6 +198,8 @@ class LlmopsPromptsAdminTests(TestCase):
         self.assertEqual(preview.status_code, 200, preview.data)
         self.assertIn("EVALUATION_CRITERIA.md", preview.data["warning"])
         self.assertEqual(preview.data["current_version"], 1)
+        self.assertEqual(preview.data["current_prompt"], "hello\nold")
+        self.assertEqual(preview.data["target_prompt"], "hello\nnew")
         self.assertEqual(created.status_code, 200, created.data)
         post = next(row for row in seen if row[0] == "POST")
         self.assertEqual(post[3]["labels"], [])
@@ -220,9 +240,51 @@ class LlmopsPromptsAdminTests(TestCase):
         self.assertEqual(ran.status_code, 200, ran.data)
         self.assertTrue(ran.data["replay"])
         self.assertEqual(bad_model.status_code, 400)
-        cache.set("llmops-playground-spend:" + __import__("datetime").datetime.now(__import__("datetime").timezone.utc).date().isoformat(), 1)
+        LlmopsDailySpend.objects.update_or_create(
+            day=datetime.now(timezone.utc).date(), scope="playground",
+            defaults={"reserved_usd": 0, "spent_usd": Decimal("1")},
+        )
         with patch("llm.service.llmops_prompts.httpx.request", side_effect=handler):
             capped = admin.post("/api/admin/llmops/prompts/playground/run/", {
                 "name": "kbo/main", "version": 1, "model": "gpt-6-luna",
             }, format="json")
         self.assertEqual(capped.status_code, 429)
+
+    def test_budget_second_reserve_over_cap_is_rejected(self):
+        first = llmops_budget.reserve("playground", 0.6, 1.0)
+        self.assertIsNotNone(first)
+        with self.assertRaises(llmops_budget.BudgetExceeded):
+            llmops_budget.reserve("playground", 0.6, 1.0)
+        row = LlmopsDailySpend.objects.get(scope="playground")
+        self.assertEqual(row.reserved_usd, Decimal("0.6"))
+
+    def test_budget_settle_replaces_reservation_with_actual(self):
+        token = llmops_budget.reserve("playground", 0.5, 1.0)
+        llmops_budget.settle(token, 0.2)
+        row = LlmopsDailySpend.objects.get(scope="playground")
+        self.assertEqual(row.reserved_usd, Decimal("0"))
+        self.assertEqual(row.spent_usd, Decimal("0.2"))
+        self.assertEqual(llmops_budget.spent("playground"), 0.2)
+
+    def test_budget_exception_releases_reservation(self):
+        token = llmops_budget.reserve("playground", 0.4, 1.0)
+        try:
+            raise RuntimeError("boom")
+        except RuntimeError:
+            llmops_budget.settle(token, 0)
+        row = LlmopsDailySpend.objects.get(scope="playground")
+        self.assertEqual(row.reserved_usd, Decimal("0"))
+        self.assertEqual(row.spent_usd, Decimal("0"))
+
+    def test_failed_label_write_is_audited(self):
+        _enable()
+        handler = _handler(fail=500)
+        with patch("llm.service.llmops_prompts.httpx.request", side_effect=handler), \
+             self.assertLogs("llm.service.llmops_prompts", level="INFO") as captured:
+            response = self.member(self.admin).post(
+                "/api/admin/llmops/prompts/item/labels/",
+                {"name": "kbo/main", "version": 1, "labels": ["production"]},
+                format="json",
+            )
+        self.assertEqual(response.status_code, 502)
+        self.assertTrue(any("result=fail" in line and "action=labels" in line for line in captured.output))

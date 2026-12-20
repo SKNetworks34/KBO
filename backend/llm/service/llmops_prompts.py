@@ -1,28 +1,25 @@
 """Admin prompt registry, labels, versions, and gated playground."""
-import difflib
 import logging
 import os
 import re
 import time
-from datetime import datetime, timezone
 from urllib.parse import quote
 
 import httpx
 from django.conf import settings
-from django.core.cache import cache
 
 from llm.service import langfuse_admin as lf
+from llm.service import llmops_budget
 
 log = logging.getLogger(__name__)
 
 NAME = re.compile(r"^kbo/[A-Za-z0-9][A-Za-z0-9._/-]{0,200}$")
 LABELS = ("production", "staging")
 VAR = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_]*)\s*\}\}")
-# ponytail: LocMemCache daily spend; Redis if workers do not share memory
-SPEND_TTL = 60 * 60 * 36
 DEFAULT_RATE = {"input": 5.0, "output": 15.0}
 RATES = {"gpt-6-luna": {"input": 0.10, "output": 0.50}}
 PLAY_TIMEOUT = 30.0
+PLAY_SCOPE = "playground"
 
 
 class PromptError(lf.LangfuseAdminError):
@@ -100,30 +97,6 @@ def _updated(row):
     return row.get("updatedAt") or row.get("createdAt") or row.get("lastUpdatedAt") or ""
 
 
-def line_diff(left, right):
-    a, b = (left or "").splitlines(), (right or "").splitlines()
-    rows = []
-    for tag, i1, i2, j1, j2 in difflib.SequenceMatcher(a=a, b=b).get_opcodes():
-        if tag == "equal":
-            for i, j in zip(range(i1, i2), range(j1, j2)):
-                rows.append({"op": "equal", "left": a[i], "right": b[j]})
-        elif tag == "delete":
-            for i in range(i1, i2):
-                rows.append({"op": "delete", "left": a[i], "right": ""})
-        elif tag == "insert":
-            for j in range(j1, j2):
-                rows.append({"op": "insert", "left": "", "right": b[j]})
-        else:
-            left_lines, right_lines = a[i1:i2], b[j1:j2]
-            for k in range(max(len(left_lines), len(right_lines))):
-                rows.append({
-                    "op": "replace",
-                    "left": left_lines[k] if k < len(left_lines) else "",
-                    "right": right_lines[k] if k < len(right_lines) else "",
-                })
-    return rows
-
-
 def _stats(params):
     start, end = lf.period(params)
     obs, trunc_o = lf.observations(start, end, fields="core,basic,time,model,usage,prompt,metrics,trace_context")
@@ -171,13 +144,23 @@ def catalog(params):
         versions = item.get("versions") or []
         if isinstance(versions, int):
             versions = [versions]
+        labels_by_ver, updated_by_ver = {}, {}
+        for label in LABELS:
+            try:
+                labeled = _get_prompt(name, label=label)
+            except PromptError as exc:
+                if exc.status != 404:
+                    raise
+                continue
+            ver = labeled.get("version")
+            labels_by_ver[ver] = _labels(labeled)
+            updated_by_ver[ver] = _updated(labeled)
         rows = []
         for version in versions:
-            detail = _get_prompt(name, version=version)
             rows.append({
                 "version": version,
-                "labels": _labels(detail),
-                "updated_at": _updated(detail) or item.get("lastUpdatedAt") or "",
+                "labels": labels_by_ver.get(version, []),
+                "updated_at": updated_by_ver.get(version) or item.get("lastUpdatedAt") or "",
                 **_version_metrics(stats.get((name, version))),
             })
         rows.sort(key=lambda row: row["version"] or 0, reverse=True)
@@ -220,21 +203,9 @@ def detail(params):
             **_version_metrics(stats.get((name, version))),
         })
     rows.sort(key=lambda row: row["version"] or 0, reverse=True)
-    left = params.get("left")
-    right = params.get("right")
-    diff = None
-    if left not in (None, "") and right not in (None, ""):
-        try:
-            left_v, right_v = int(left), int(right)
-        except (TypeError, ValueError) as exc:
-            raise PromptError("버전 번호가 올바르지 않습니다.", 400) from exc
-        by_ver = {row["version"]: row["prompt"] for row in rows}
-        if left_v not in by_ver or right_v not in by_ver:
-            raise PromptError("비교할 버전을 찾지 못했습니다.", 404)
-        diff = {"left": left_v, "right": right_v, "lines": line_diff(by_ver[left_v], by_ver[right_v])}
     return {
         "configured": True, "name": name, "production_version": production, "versions": rows,
-        "diff": diff, "truncated": trunc, "langfuse_url": lf.prompt_url(project_id, name),
+        "truncated": trunc, "langfuse_url": lf.prompt_url(project_id, name),
     }
 
 
@@ -260,50 +231,62 @@ def promote_preview(params):
         "configured": True, "name": name, "label": label,
         "current_version": None if current is None else current.get("version"),
         "target_version": version,
-        "diff": line_diff(current_text, target_text),
+        "current_prompt": current_text,
+        "target_prompt": target_text,
         "warning": "답변 동작 변경 — EVALUATION_CRITERIA.md 절차 필요",
     }
 
 
+def _audit(user, action, result, **fields):
+    extra = " ".join(f"{key}={value}" for key, value in fields.items())
+    log.info("llmops_prompts actor=%s action=%s result=%s %s",
+             getattr(user, "username", ""), action, result, extra)
+
+
 def set_labels(user, payload):
-    name = _name(payload.get("name"))
     try:
-        version = int(payload.get("version"))
-    except (TypeError, ValueError) as exc:
-        raise PromptError("버전 번호가 올바르지 않습니다.", 400) from exc
-    labels = payload.get("labels")
-    if not isinstance(labels, list) or not labels:
-        raise PromptError("보낼 라벨만 지정해 주세요.", 400)
-    cleaned = []
-    for item in labels:
-        label = str(item).strip()
-        if label not in LABELS:
-            raise PromptError("라벨은 production 또는 staging만 가능합니다.", 400)
-        if label not in cleaned:
-            cleaned.append(label)
-    body = {"newLabels": cleaned}
-    result = _request("PATCH", f"/api/public/v2/prompts/{_encoded(name)}/versions/{version}", json=body)
-    log.info("llmops_prompts actor=%s action=labels name=%s version=%s labels=%s",
-             getattr(user, "username", ""), name, version, ",".join(cleaned))
+        name = _name(payload.get("name"))
+        try:
+            version = int(payload.get("version"))
+        except (TypeError, ValueError) as exc:
+            raise PromptError("버전 번호가 올바르지 않습니다.", 400) from exc
+        labels = payload.get("labels")
+        if not isinstance(labels, list) or not labels:
+            raise PromptError("보낼 라벨만 지정해 주세요.", 400)
+        cleaned = []
+        for item in labels:
+            label = str(item).strip()
+            if label not in LABELS:
+                raise PromptError("라벨은 production 또는 staging만 가능합니다.", 400)
+            if label not in cleaned:
+                cleaned.append(label)
+        result = _request("PATCH", f"/api/public/v2/prompts/{_encoded(name)}/versions/{version}", json={"newLabels": cleaned})
+    except PromptError as exc:
+        _audit(user, "labels", "fail", name=payload.get("name"), version=payload.get("version"), status=exc.status)
+        raise
+    _audit(user, "labels", "ok", name=name, version=version, labels=",".join(cleaned))
     return {"configured": True, "name": name, "version": version, "labels": _labels(result) or cleaned}
 
 
 def create_version(user, payload):
-    name = _name(payload.get("name"))
-    prompt = payload.get("prompt")
-    message = (payload.get("commit_message") or "").strip()
-    if not isinstance(prompt, str) or not prompt.strip():
-        raise PromptError("프롬프트 내용이 필요합니다.", 400)
-    if not message:
-        raise PromptError("커밋 메시지가 필요합니다.", 400)
-    if payload.get("labels"):
-        raise PromptError("새 버전에는 라벨을 붙이지 않습니다.", 400)
-    created = _request("POST", "/api/public/v2/prompts", json={
-        "name": name, "prompt": prompt, "type": "text", "labels": [], "commitMessage": message,
-    })
+    try:
+        name = _name(payload.get("name"))
+        prompt = payload.get("prompt")
+        message = (payload.get("commit_message") or "").strip()
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise PromptError("프롬프트 내용이 필요합니다.", 400)
+        if not message:
+            raise PromptError("커밋 메시지가 필요합니다.", 400)
+        if payload.get("labels"):
+            raise PromptError("새 버전에는 라벨을 붙이지 않습니다.", 400)
+        created = _request("POST", "/api/public/v2/prompts", json={
+            "name": name, "prompt": prompt, "type": "text", "labels": [], "commitMessage": message,
+        })
+    except PromptError as exc:
+        _audit(user, "create", "fail", name=payload.get("name"), status=exc.status)
+        raise
     version = created.get("version")
-    log.info("llmops_prompts actor=%s action=create name=%s version=%s",
-             getattr(user, "username", ""), name, version)
+    _audit(user, "create", "ok", name=name, version=version)
     return {"configured": True, "name": name, "version": version, "labels": _labels(created), "prompt": _text(created)}
 
 
@@ -332,16 +315,12 @@ def _cap():
     return cap if cap > 0 else 0.0
 
 
-def _spend_key():
-    return "llmops-playground-spend:" + datetime.now(timezone.utc).date().isoformat()
-
-
 def playground_config():
     return {
         "configured": lf.configured(),
         "enabled": _enabled(),
         "daily_cap_usd": _cap(),
-        "spent_usd": float(cache.get(_spend_key()) or 0),
+        "spent_usd": llmops_budget.spent(PLAY_SCOPE),
         "models": app_models(),
     }
 
@@ -427,80 +406,109 @@ def _guard_run():
     cap = _cap()
     if cap <= 0:
         raise PromptError("플레이그라운드 일 비용 상한이 없습니다.", 403)
-    spent = float(cache.get(_spend_key()) or 0)
-    if spent >= cap:
-        raise PromptError("플레이그라운드 일 비용 상한에 도달했습니다.", 429)
-    return cap, spent
+    return cap
 
 
-def _charge(cost):
-    key = _spend_key()
-    cache.set(key, float(cache.get(key) or 0) + float(cost or 0), SPEND_TTL)
+def _max_cost(model, messages):
+    rate = next((v for k, v in RATES.items() if (model or "").startswith(k)), DEFAULT_RATE)
+    text = "".join(str(item.get("content") or "") for item in messages)
+    incoming = max(1, (len(text) + 3) // 4)
+    outgoing = int(getattr(settings, "USAGE_MAX_CALL_OUTPUT_TOKENS", 4000))
+    return round((incoming * rate["input"] + outgoing * rate["output"]) / 1_000_000, 8)
 
 
 def _run_once(model, messages):
     try:
         return _invoke(model, messages)
-    except PromptError:
-        raise
     except Exception as exc:
         raise PromptError("모델 호출에 실패했습니다.") from exc
 
 
-def run_playground(user, payload):
-    _guard_run()
-    model = (payload.get("model") or "").strip()
-    if model not in app_models():
-        raise PromptError("앱 설정에 있는 모델만 실행할 수 있습니다.", 400)
-    compare = payload.get("compare_version")
-    results = []
-    if payload.get("trace") and payload.get("obs") and not payload.get("name"):
-        replay = replay_input(payload.get("trace"), payload.get("obs"))
-        messages = replay["messages"]
-        one = _run_once(model, messages)
-        _charge(one["cost"])
-        results.append({"version": replay.get("prompt_version"), **one})
-        log.info("llmops_prompts actor=%s action=playground-replay model=%s trace=%s obs=%s",
-                 getattr(user, "username", ""), model, payload.get("trace"), payload.get("obs"))
-        return {"configured": True, "results": results, "replay": True, "spent_usd": float(cache.get(_spend_key()) or 0)}
-    name = _name(payload.get("name"))
+def _run_reserved(model, messages, cap):
     try:
-        version = int(payload.get("version"))
-    except (TypeError, ValueError) as exc:
-        raise PromptError("버전 번호가 올바르지 않습니다.", 400) from exc
-    variables = payload.get("variables") if isinstance(payload.get("variables"), dict) else {}
-    user_text = payload.get("input") if isinstance(payload.get("input"), str) else ""
-    versions = [version]
-    if compare not in (None, ""):
-        try:
-            versions.append(int(compare))
-        except (TypeError, ValueError) as exc:
-            raise PromptError("비교 버전이 올바르지 않습니다.", 400) from exc
-    if payload.get("trace") and payload.get("obs"):
-        replay = replay_input(payload.get("trace"), payload.get("obs"))
-        base_messages = replay["messages"]
-    else:
-        replay = None
-        base_messages = None
-    for ver in versions:
-        prompt = _text(_get_prompt(name, version=ver))
-        compiled = compile_text(prompt, variables)
-        if base_messages:
-            messages = [{"role": "system", "content": compiled}] + [
-                m for m in base_messages if (m.get("role") or "") != "system"
-            ]
-        else:
-            messages = [{"role": "system", "content": compiled}]
-            if user_text:
-                messages.append({"role": "user", "content": user_text})
+        token = llmops_budget.reserve(PLAY_SCOPE, _max_cost(model, messages), cap)
+    except llmops_budget.BudgetExceeded as exc:
+        raise PromptError("플레이그라운드 일 비용 상한에 도달했습니다.", 429) from exc
+    actual = 0
+    try:
         one = _run_once(model, messages)
-        _charge(one["cost"])
-        results.append({"version": ver, "compiled": compiled, **one})
-        if float(cache.get(_spend_key()) or 0) >= _cap() and ver != versions[-1]:
-            raise PromptError("플레이그라운드 일 비용 상한에 도달했습니다.", 429)
-    log.info("llmops_prompts actor=%s action=playground name=%s versions=%s model=%s",
-             getattr(user, "username", ""), name, ",".join(str(v) for v in versions), model)
-    return {
-        "configured": True, "results": results, "replay": bool(replay),
-        "spent_usd": float(cache.get(_spend_key()) or 0),
-    }
+        actual = one["cost"]
+        return one
+    finally:
+        llmops_budget.settle(token, actual)
+
+
+def run_playground(user, payload):
+    try:
+        cap = _guard_run()
+        model = (payload.get("model") or "").strip()
+        if model not in app_models():
+            raise PromptError("앱 설정에 있는 모델만 실행할 수 있습니다.", 400)
+        compare = payload.get("compare_version")
+        results = []
+        if payload.get("trace") and payload.get("obs") and not payload.get("name"):
+            replay = replay_input(payload.get("trace"), payload.get("obs"))
+            one = _run_reserved(model, replay["messages"], cap)
+            results.append({"version": replay.get("prompt_version"), **one})
+            _audit(user, "playground-replay", "ok", model=model, trace=payload.get("trace"), obs=payload.get("obs"))
+            return {"configured": True, "results": results, "replay": True, "spent_usd": llmops_budget.spent(PLAY_SCOPE)}
+        name = _name(payload.get("name"))
+        try:
+            version = int(payload.get("version"))
+        except (TypeError, ValueError) as exc:
+            raise PromptError("버전 번호가 올바르지 않습니다.", 400) from exc
+        variables = payload.get("variables") if isinstance(payload.get("variables"), dict) else {}
+        user_text = payload.get("input") if isinstance(payload.get("input"), str) else ""
+        versions = [version]
+        if compare not in (None, ""):
+            try:
+                versions.append(int(compare))
+            except (TypeError, ValueError) as exc:
+                raise PromptError("비교 버전이 올바르지 않습니다.", 400) from exc
+        if payload.get("trace") and payload.get("obs"):
+            replay = replay_input(payload.get("trace"), payload.get("obs"))
+            base_messages = replay["messages"]
+        else:
+            replay = None
+            base_messages = None
+        pending = []
+        for ver in versions:
+            prompt = _text(_get_prompt(name, version=ver))
+            compiled = compile_text(prompt, variables)
+            if base_messages:
+                messages = [{"role": "system", "content": compiled}] + [
+                    m for m in base_messages if (m.get("role") or "") != "system"
+                ]
+            else:
+                messages = [{"role": "system", "content": compiled}]
+                if user_text:
+                    messages.append({"role": "user", "content": user_text})
+            pending.append((ver, compiled, messages, _max_cost(model, messages)))
+        tokens = []
+        try:
+            for _ver, _compiled, _messages, cost in pending:
+                try:
+                    tokens.append(llmops_budget.reserve(PLAY_SCOPE, cost, cap))
+                except llmops_budget.BudgetExceeded as exc:
+                    raise PromptError("플레이그라운드 일 비용 상한에 도달했습니다.", 429) from exc
+            for index, (ver, compiled, messages, _cost) in enumerate(pending):
+                actual = 0
+                try:
+                    one = _run_once(model, messages)
+                    actual = one["cost"]
+                    results.append({"version": ver, "compiled": compiled, **one})
+                finally:
+                    llmops_budget.settle(tokens[index], actual)
+                    tokens[index] = None
+        finally:
+            for token in tokens:
+                if token is not None:
+                    llmops_budget.settle(token, 0)
+        _audit(user, "playground", "ok", name=name, versions=",".join(str(v) for v in versions), model=model)
+        return {
+            "configured": True, "results": results, "replay": bool(replay),
+            "spent_usd": llmops_budget.spent(PLAY_SCOPE),
+        }
+    except PromptError as exc:
+        _audit(user, "playground", "fail", status=exc.status)
+        raise

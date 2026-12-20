@@ -11,8 +11,8 @@ import { Playground } from "../playground";
 import styles from "../page.module.css";
 
 type Version = { version: number; labels: string[]; updated_at: string; commit_message: string; prompt: string; variables: string[]; calls: number; avg_latency_ms: number | null; cost: number; thumbs_down: number };
-type Detail = { name: string; production_version: number | null; versions: Version[]; diff: { left: number; right: number; lines: Line[] } | null };
-type Preview = { current_version: number | null; target_version: number; label: string; diff: Line[]; warning: string };
+type Detail = { name: string; production_version: number | null; versions: Version[] };
+type Preview = { current_version: number | null; target_version: number; label: string; current_prompt: string; target_prompt: string; warning: string };
 
 function Diff({ lines }: { lines: Line[] }) {
   return <table className={styles.diff}><tbody>{lines.map((line, index) => <tr key={index} className={styles[line.op as "delete" | "insert" | "replace"] || undefined}><td>{line.left}</td><td>{line.right}</td></tr>)}</tbody></table>;
@@ -31,13 +31,12 @@ function DetailPage() {
   const [saveDiff, setSaveDiff] = useState<Line[] | null>(null);
   const [commit, setCommit] = useState("");
   const [preview, setPreview] = useState<Preview | null>(null);
+  const [diffLines, setDiffLines] = useState<Line[] | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const reload = useCallback(async (diffLeft?: string, diffRight?: string) => {
-    const params = new URLSearchParams({ name });
-    if (diffLeft && diffRight) { params.set("left", diffLeft); params.set("right", diffRight); }
-    const next = await load<Detail>(`/api/admin/llmops/prompts/item/?${params}`);
+  const reload = useCallback(async () => {
+    const next = await load<Detail>(`/api/admin/llmops/prompts/item/?name=${encodeURIComponent(name)}`);
     setData(next);
     setSelected(current => current ?? next.versions[0]?.version ?? null);
     return next;
@@ -50,10 +49,11 @@ function DetailPage() {
 
   const current = data?.versions.find(row => row.version === selected) || data?.versions[0];
 
-  const showDiff = async () => {
-    setBusy(true); setError("");
-    try { await reload(left, right); } catch (cause) { setError(failText(cause)); }
-    finally { setBusy(false); }
+  const showDiff = () => {
+    const leftRow = data?.versions.find(row => String(row.version) === left);
+    const rightRow = data?.versions.find(row => String(row.version) === right);
+    if (!leftRow || !rightRow) return;
+    setDiffLines(lineDiff(leftRow.prompt, rightRow.prompt));
   };
 
   const openPromote = async (label: "production" | "staging") => {
@@ -70,7 +70,7 @@ function DetailPage() {
     if (!preview || !current) return;
     setBusy(true); setError("");
     try {
-      await send("/api/admin/llmops/prompts/item/labels/", "PATCH", { name, version: current.version, labels: [preview.label] });
+      await send("/api/admin/llmops/prompts/item/labels/", "POST", { name, version: current.version, labels: [preview.label] });
       setPreview(null); await reload();
     } catch (cause) { setError(failText(cause)); }
     finally { setBusy(false); }
@@ -120,9 +120,9 @@ function DetailPage() {
         <div className={styles.filters}>
           <label>왼쪽 <select value={left} onChange={event => setLeft(event.target.value)}><option value="">선택</option>{data.versions.map(row => <option key={row.version} value={row.version}>{row.version}</option>)}</select></label>
           <label>오른쪽 <select value={right} onChange={event => setRight(event.target.value)}><option value="">선택</option>{data.versions.map(row => <option key={row.version} value={row.version}>{row.version}</option>)}</select></label>
-          <button type="button" disabled={!left || !right || busy} onClick={() => void showDiff()}>줄 단위 diff</button>
+          <button type="button" disabled={!left || !right || busy} onClick={showDiff}>줄 단위 diff</button>
         </div>
-        {data.diff && <Diff lines={data.diff.lines} />}
+        {diffLines && <Diff lines={diffLines} />}
         <Playground name={name} versions={data.versions.map(row => row.version)} initialVersion={current.version} />
       </section>
     </div>}
@@ -131,7 +131,7 @@ function DetailPage() {
         <h2 id="promote-title">{preview.label} 승격 확인</h2>
         <p className={styles.warn}>{preview.warning || "답변 동작 변경 — EVALUATION_CRITERIA.md 절차 필요"}</p>
         <p>현재 {preview.label} 버전 {preview.current_version ?? "없음"} → 바뀔 버전 {preview.target_version}</p>
-        <Diff lines={preview.diff} />
+        <Diff lines={lineDiff(preview.current_prompt, preview.target_prompt)} />
         <div className={styles.row}>
           <button type="button" disabled={busy} onClick={() => void confirmPromote()}>확정</button>
           <button type="button" onClick={() => setPreview(null)}>취소</button>
