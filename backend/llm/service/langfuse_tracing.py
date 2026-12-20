@@ -99,7 +99,18 @@ def preview_hits(rows, *, id_keys=("doc_id", "scene_id", "id"), score_keys=("dis
         body = row.get("content") or row.get("description") or row.get("text") or ""
         hits.append({"id": doc_id, "score": score, "preview": str(body)[:200]})
     text = json.dumps(hits, ensure_ascii=False, default=str)
-    return text[:PREVIEW_CHARS]
+    while hits and len(text) > PREVIEW_CHARS:
+        last = hits[-1]
+        preview = last.get("preview") or ""
+        overflow = len(text) - PREVIEW_CHARS
+        if len(preview) > overflow:
+            last["preview"] = preview[: len(preview) - overflow]
+        elif preview:
+            last["preview"] = ""
+        else:
+            hits.pop()
+        text = json.dumps(hits, ensure_ascii=False, default=str)
+    return text if len(text) <= PREVIEW_CHARS else "[]"
 
 
 def preview_highlight(result):
@@ -141,7 +152,7 @@ def trace_search(name, query, run, summarize):
     with cm as obs:
         result = run()
         try:
-            obs.update(output=summarize(result)[:PREVIEW_CHARS])
+            obs.update(output=summarize(result))
         except Exception:
             log.exception("langfuse search span update failed")
         return result

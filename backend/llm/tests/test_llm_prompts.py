@@ -1,5 +1,6 @@
 """Prompt registry fallback, sync_prompts rules, and search-span no-op. Langfuse is mocked."""
 import hashlib
+import json
 import os
 from io import StringIO
 from types import SimpleNamespace
@@ -153,6 +154,14 @@ class PromptRegistryTests(SimpleTestCase):
         self.assertEqual("".join(chunk.content for chunk in stream_chunks), "stream-ok")
         self.assertTrue(recorder.linked)
         self.assertTrue(all(item is live for item in recorder.linked))
+
+    def test_preview_hits_truncation_keeps_valid_json(self):
+        rows = [{"doc_id": f"d{i}", "score": 0.5, "content": "가" * 400} for i in range(12)]
+        text = langfuse_tracing.preview_hits(rows)
+        parsed = json.loads(text)
+        self.assertTrue(parsed)
+        self.assertLessEqual(len(text), langfuse_tracing.PREVIEW_CHARS)
+        self.assertTrue(all("preview" in item for item in parsed))
 
     def test_search_span_without_keys_is_noop(self):
         seen = []
