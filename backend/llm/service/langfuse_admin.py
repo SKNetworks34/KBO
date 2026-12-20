@@ -10,8 +10,16 @@ from urllib.parse import quote, urlsplit
 import httpx
 
 OBS_FIELDS = "core,basic,time,io,metadata,model,usage,prompt,metrics,trace_context"
-LIST_FIELDS = "core,basic,time,metadata,model,usage,trace_context"
+LIST_FIELDS = "core,basic,time,metadata,model,usage,prompt,trace_context"
 ROOT_IO_FIELDS = "core,basic,io"
+SPECIALIST_TOOLS = {
+    "ask_web_research": "웹 조사",
+    "ask_course": "코스",
+    "ask_baseball": "야구",
+    "ask_travel_research": "주변 조사",
+    "ask_highlight": "하이라이트",
+    "ask_place_data": "장소 확인",
+}
 SCORE_FIELDS = "core,details,subject,annotation"
 PAGE_SIZE = 100
 LIST_PAGE = 20
@@ -215,8 +223,16 @@ def _usage(row):
         billed_in = _num(row.get("inputUsage"))
         out = _num(row.get("outputUsage"))
         total = _num(row.get("totalUsage")) or (billed_in + out)
-    cost = _num((row.get("costDetails") or {}).get("total") if isinstance(row.get("costDetails"), dict) else row.get("totalCost"))
-    return {"input": billed_in, "output": out, "total": total, "cache": cache, "cost": cost}
+    details_cost = row.get("costDetails") if isinstance(row.get("costDetails"), dict) else {}
+    cost = _num(details_cost.get("total") if details_cost else row.get("totalCost"))
+    cost_in = _num(details_cost.get("input")) if details_cost else _num(row.get("inputCost"))
+    cost_cache = _num(details_cost.get("input_cache_read")) + _num(details_cost.get("input_cache_creation"))
+    cost_out = _num(details_cost.get("output")) if details_cost else _num(row.get("outputCost"))
+    cost_reason = _num(details_cost.get("output_reasoning"))
+    return {
+        "input": billed_in, "output": out, "total": total, "cache": cache, "cost": cost,
+        "cost_input": cost_in, "cost_cache": cost_cache, "cost_output": cost_out, "cost_reasoning": cost_reason,
+    }
 
 
 def _ms(start, end):
@@ -306,6 +322,90 @@ def prompt_url(project_id, name):
     return base
 
 
+def _parse_jsonish(value):
+    if isinstance(value, str):
+        try:
+            return json.loads(value)
+        except ValueError:
+            return value
+    return value
+
+
+_AI_TYPES = {"ai", "assistant", "aimessage"}
+
+
+def _ai_message(msg):
+    msg = _parse_jsonish(msg)
+    if not isinstance(msg, dict):
+        return None
+    kind = msg.get("type") or msg.get("role") or ""
+    ident = msg.get("id")
+    if not kind and isinstance(ident, (list, tuple)) and ident:
+        kind = ident[-1]
+    nested = msg.get("data") if isinstance(msg.get("data"), dict) else msg.get("kwargs") if isinstance(msg.get("kwargs"), dict) else {}
+    kind = kind or nested.get("type") or nested.get("role") or ""
+    return msg if str(kind).lower() in _AI_TYPES else None
+
+
+def _message_meta(msg):
+    msg = _parse_jsonish(msg)
+    if not isinstance(msg, dict):
+        return {}
+    for src in (msg, msg.get("data"), msg.get("kwargs")):
+        if isinstance(src, dict) and isinstance(src.get("response_metadata"), dict):
+            return src["response_metadata"]
+    return {}
+
+
+def _output_messages(output):
+    output = _parse_jsonish(output)
+    if isinstance(output, dict):
+        messages = output.get("messages")
+        return messages if isinstance(messages, list) else [output]
+    return output if isinstance(output, list) else []
+
+
+def _row_course_direct(row):
+    """Live traces keep course_direct on the last AI message response_metadata."""
+    if _allowed(_meta(row).get("course_direct")) is True:
+        return True
+    last = None
+    for item in _output_messages(row.get("output")):
+        if _ai_message(item):
+            last = item
+    return last is not None and _allowed(_message_meta(last).get("course_direct")) is True
+
+
+def _prompt_pair(row):
+    prompt = row.get("prompt") if isinstance(row.get("prompt"), dict) else {}
+    name = row.get("promptName") or prompt.get("name") or ""
+    version = row.get("promptVersion") if row.get("promptVersion") is not None else prompt.get("version")
+    return name, version
+
+
+def _by_id(rows):
+    return {row.get("id"): row for row in rows if row.get("id")}
+
+
+def _ancestors(row, index):
+    seen, current = set(), row
+    while current:
+        yield current
+        parent = current.get("parentObservationId")
+        if not parent or parent in seen:
+            return
+        seen.add(parent)
+        current = index.get(parent)
+
+
+def _specialist_name(row, index):
+    for item in _ancestors(row, index):
+        name = item.get("name")
+        if name in SPECIALIST_TOOLS:
+            return name
+    return None
+
+
 def _score_trace(score):
     subject = score.get("subject") if isinstance(score.get("subject"), dict) else {}
     return subject.get("id") or score.get("traceId")
@@ -335,8 +435,10 @@ def group_traces(rows, feedback=None):
         starts = [_parse_time(r.get("startTime")) for r in items if r.get("startTime")]
         ends = [_parse_time(r.get("endTime") or r.get("startTime")) for r in items if r.get("startTime")]
         start, end = (min(starts) if starts else None), (max(ends) if ends else None)
-        usage = {"input": 0.0, "output": 0.0, "total": 0.0, "cache": 0.0, "cost": 0.0}
+        usage = {"input": 0.0, "output": 0.0, "total": 0.0, "cache": 0.0, "cost": 0.0,
+                 "cost_input": 0.0, "cost_cache": 0.0, "cost_output": 0.0, "cost_reasoning": 0.0}
         models, error, jev, question = [], False, None, ""
+        capabilities, prompts, course_direct, course_request = [], [], False, None
         for row in items:
             if (row.get("type") or "").upper() == "GENERATION" or row.get("usageDetails"):
                 part = _usage(row)
@@ -348,6 +450,16 @@ def group_traces(rows, feedback=None):
                 error = True
             if row.get("name") == "jev_decision":
                 jev = _allowed(_meta(row).get("allowed"))
+                raw_caps = _meta(row).get("capabilities") or []
+                if isinstance(raw_caps, str):
+                    raw_caps = [raw_caps]
+                capabilities = [str(cap) for cap in raw_caps if cap]
+                course_request = _meta(row).get("course_request") or course_request
+            name, version = _prompt_pair(row)
+            if name:
+                prompts.append({"name": name, "version": version})
+            if _row_course_direct(row):
+                course_direct = True
             if not question and row.get("name") == "LangGraph":
                 question = _preview(row.get("input"))
         if not question:
@@ -365,9 +477,17 @@ def group_traces(rows, feedback=None):
             "input_tokens": int(usage["input"]),
             "output_tokens": int(usage["output"]),
             "cost": round(usage["cost"], 8),
+            "cost_input": round(usage["cost_input"], 8),
+            "cost_cache": round(usage["cost_cache"], 8),
+            "cost_output": round(usage["cost_output"], 8),
+            "cost_reasoning": round(usage["cost_reasoning"], 8),
             "cache_tokens": int(usage["cache"]),
             "models": models,
             "jev_allowed": jev,
+            "capabilities": capabilities,
+            "prompts": prompts,
+            "course_direct": course_direct,
+            "course_request": course_request,
             "error": error,
             "feedback": (feedback or {}).get(tid),
             "user_id": next((r.get("userId") for r in items if r.get("userId")), None),
@@ -402,6 +522,8 @@ def _attach_root_io(rows, start, end, extra=None):
         target = by_id.get(root.get("id"))
         if target is not None:
             target["input"] = root.get("input")
+            if root.get("output") is not None:
+                target["output"] = root.get("output")
     return truncated
 
 
@@ -442,20 +564,24 @@ def overview(params):
             break
     input_tokens = _num(row.get("sum_inputTokens"))
     obs, truncated = observations(start, end, fields=LIST_FIELDS)
+    truncated = _attach_root_io(obs, start, end) or truncated
     traces = group_traces(obs)
     latencies = [t["latency_ms"] for t in traces if t.get("latency_ms") is not None]
     jev_rows = [t for t in traces if t.get("jev_allowed") is not None]
     rejected = sum(1 for t in jev_rows if t["jev_allowed"] is False)
-    caps = defaultdict(int)
+    caps = defaultdict(lambda: {"calls": 0, "rejected": 0})
     for item in obs:
         if item.get("name") != "jev_decision":
             continue
         capabilities = _meta(item).get("capabilities") or []
         if isinstance(capabilities, str):
             capabilities = [capabilities]
-        for cap in capabilities:
-            if cap:
-                caps[str(cap)] += 1
+        names = [str(cap) for cap in capabilities if cap] or ["(없음)"]
+        allowed = _allowed(_meta(item).get("allowed"))
+        for cap in names:
+            caps[cap]["calls"] += 1
+            if allowed is False:
+                caps[cap]["rejected"] += 1
     score_row = next((item for item in thumbs if item.get("name") == "user_feedback"), thumbs[0] if thumbs else {})
     up = int(_num(score_row.get("sum_value")))
     total_fb = int(_num(score_row.get("count_count")))
@@ -485,7 +611,13 @@ def overview(params):
         "jev_total": len(jev_rows),
         "jev_rejected": rejected,
         "jev_reject_rate": round(rejected / len(jev_rows), 4) if jev_rows else None,
-        "jev_capabilities": [{"name": name, "count": count} for name, count in sorted(caps.items(), key=lambda kv: (-kv[1], kv[0]))],
+        "jev_capabilities": [
+            {"name": name, "count": st["calls"], "calls": st["calls"], "rejected": st["rejected"]}
+            for name, st in sorted(caps.items(), key=lambda kv: (-kv[1]["calls"], kv[0]))
+        ],
+        "agents": _agent_rows(obs),
+        "tools": _tool_rows(obs),
+        "course_paths": _course_paths(traces, obs),
         "thumbs_up": up,
         "thumbs_down": max(0, total_fb - up),
         "review_queue_pending": pending,
@@ -496,6 +628,233 @@ def overview(params):
     }
 
 
+def _span_stats():
+    return {"calls": 0, "cost": 0.0, "latency": []}
+
+
+def _add_span(bucket, row, cost=None):
+    bucket["calls"] += 1
+    bucket["cost"] += _usage(row)["cost"] if cost is None else cost
+    start, end = _parse_time(row.get("startTime")), _parse_time(row.get("endTime") or row.get("startTime"))
+    latency = _ms(start, end)
+    if latency is not None:
+        bucket["latency"].append(latency)
+
+
+def _stat_row(name, label, bucket):
+    lat = bucket["latency"]
+    return {
+        "name": name,
+        "label": label,
+        "calls": bucket["calls"],
+        "cost": round(bucket["cost"], 8),
+        "avg_latency_ms": int(sum(lat) / len(lat)) if lat else None,
+        "p95_latency_ms": _percentile(lat, 95),
+    }
+
+
+def _agent_rows(obs):
+    index = _by_id(obs)
+    buckets = {"supervisor": _span_stats()}
+    for key, label in SPECIALIST_TOOLS.items():
+        buckets[key] = _span_stats()
+    for row in obs:
+        kind = (row.get("type") or "").upper()
+        if kind == "TOOL" and row.get("name") in SPECIALIST_TOOLS:
+            _add_span(buckets[row["name"]], row, cost=0.0)
+            continue
+        if kind != "GENERATION":
+            continue
+        specialist = _specialist_name(row, index)
+        if specialist:
+            buckets[specialist]["cost"] += _usage(row)["cost"]
+            continue
+        _add_span(buckets["supervisor"], row)
+    rows = [_stat_row("supervisor", "슈퍼바이저", buckets["supervisor"])]
+    rows.extend(_stat_row(key, SPECIALIST_TOOLS[key], buckets[key]) for key in SPECIALIST_TOOLS)
+    return [row for row in rows if row["calls"]]
+
+
+def _tool_rows(obs):
+    index = _by_id(obs)
+    children = defaultdict(list)
+    for row in obs:
+        parent = row.get("parentObservationId")
+        if parent:
+            children[parent].append(row)
+    buckets = defaultdict(_span_stats)
+    for row in obs:
+        if (row.get("type") or "").upper() != "TOOL":
+            continue
+        name = row.get("name") or "(없음)"
+        cost = 0.0
+        stack = list(children.get(row.get("id"), []))
+        seen = set()
+        while stack:
+            child = stack.pop()
+            cid = child.get("id")
+            if cid in seen:
+                continue
+            seen.add(cid)
+            if (child.get("type") or "").upper() == "GENERATION":
+                cost += _usage(child)["cost"]
+            stack.extend(children.get(cid, []))
+        _add_span(buckets[name], row, cost=cost)
+    return [_stat_row(name, name, buckets[name]) for name in sorted(buckets, key=lambda n: (-buckets[n]["calls"], n))]
+
+
+def _course_paths(traces, obs):
+    course_ids = {row.get("traceId") for row in obs if row.get("name") == "ask_course"}
+    direct, general = [], []
+    for trace in traces:
+        latency = trace.get("latency_ms")
+        if latency is None:
+            continue
+        request = str(trace.get("course_request") or "").upper()
+        involved = trace.get("course_direct") or trace["trace_id"] in course_ids or request in ("NEW", "EDIT")
+        if not involved:
+            continue
+        (direct if trace.get("course_direct") else general).append(latency)
+    def pack(values):
+        return {
+            "count": len(values),
+            "p50_ms": _percentile(values, 50),
+            "p95_ms": _percentile(values, 95),
+            "avg_ms": int(sum(values) / len(values)) if values else None,
+        }
+    return {
+        "direct_key": "response_metadata.course_direct",
+        "request_key": "course_request",
+        "direct": pack(direct),
+        "general": pack(general),
+    }
+
+
+def _trace_ids(params):
+    raw = params.get("trace_ids") or ""
+    ids = [part.strip() for part in str(raw).split(",") if part.strip()]
+    for item in ids:
+        if not TRACE_ID.match(item):
+            raise LangfuseAdminError("trace_ids가 올바르지 않습니다.", 400)
+    return set(ids)
+
+
+def _min_latency(params):
+    raw = params.get("min_latency")
+    if raw in (None, ""):
+        return None
+    try:
+        value = int(raw)
+    except (TypeError, ValueError) as exc:
+        raise LangfuseAdminError("min_latency가 올바르지 않습니다.", 400) from exc
+    if value < 0:
+        raise LangfuseAdminError("min_latency가 올바르지 않습니다.", 400)
+    return value
+
+
+def _matches(trace, params, skip=None):
+    skip = skip or set()
+    if "level" not in skip:
+        level = (params.get("level") or "").upper()
+        error = params.get("error")
+        if level and not (trace.get("level") == level or (level == "ERROR" and trace.get("error"))):
+            return False
+        if error not in (None, "") and "error" not in skip:
+            wanted = _allowed(error)
+            if wanted is None and str(error).lower() in ("1", "true", "error"):
+                wanted = True
+            if wanted is True and not trace.get("error"):
+                return False
+            if wanted is False and trace.get("error"):
+                return False
+    if "jev_allowed" not in skip and params.get("jev_allowed") not in (None, ""):
+        if trace.get("jev_allowed") is not _allowed(params.get("jev_allowed")):
+            return False
+    if "capability" not in skip and params.get("capability"):
+        caps = trace.get("capabilities") or []
+        wanted = params.get("capability")
+        if wanted == "(없음)":
+            if caps:
+                return False
+        elif wanted not in caps:
+            return False
+    if "model" not in skip and params.get("model"):
+        models = trace.get("models") or []
+        wanted = params.get("model")
+        if wanted == "(없음)":
+            if models:
+                return False
+        elif wanted not in models:
+            return False
+    if "min_latency" not in skip:
+        minimum = _min_latency(params)
+        if minimum is not None and (trace.get("latency_ms") is None or trace["latency_ms"] < minimum):
+            return False
+    if "feedback" not in skip and params.get("feedback"):
+        wanted = str(params.get("feedback")).lower()
+        if wanted in ("down", "thumbs_down", "0") and trace.get("feedback") != "down":
+            return False
+        if wanted in ("up", "thumbs_up", "1") and trace.get("feedback") != "up":
+            return False
+    if "prompt" not in skip and params.get("prompt"):
+        names = [item.get("name") for item in trace.get("prompts") or []]
+        if params.get("prompt") not in names:
+            return False
+    if "version" not in skip and params.get("version") not in (None, ""):
+        versions = [str(item.get("version")) for item in trace.get("prompts") or [] if item.get("version") is not None]
+        if str(params.get("version")) not in versions:
+            return False
+        if params.get("prompt") and not any(
+            item.get("name") == params.get("prompt") and str(item.get("version")) == str(params.get("version"))
+            for item in trace.get("prompts") or []
+        ):
+            return False
+    if "trace_ids" not in skip:
+        wanted_ids = _trace_ids(params)
+        if wanted_ids and trace.get("trace_id") not in wanted_ids:
+            return False
+    return True
+
+
+def _count_map(values):
+    counts = defaultdict(int)
+    for value in values:
+        if value in (None, ""):
+            counts["(없음)"] += 1
+        else:
+            counts[str(value)] += 1
+    return [{"value": key, "count": counts[key]} for key in sorted(counts, key=lambda item: (-counts[item], item))]
+
+
+def _facets(traces, params):
+    def subset(skip):
+        return [trace for trace in traces if _matches(trace, params, skip)]
+    jev = subset({"jev_allowed"})
+    caps = subset({"capability"})
+    models = subset({"model"})
+    errors = subset({"level", "error"})
+    feedback = subset({"feedback"})
+    prompts = subset({"prompt", "version"})
+    cap_values, model_values, prompt_values = [], [], []
+    for trace in caps:
+        cap_values.extend(trace.get("capabilities") or ["(없음)"])
+    for trace in models:
+        model_values.extend(trace.get("models") or ["(없음)"])
+    for trace in prompts:
+        names = [item.get("name") for item in trace.get("prompts") or [] if item.get("name")]
+        prompt_values.extend(names or ["(없음)"])
+    return {
+        "jev_allowed": _count_map([
+            "true" if t.get("jev_allowed") is True else "false" if t.get("jev_allowed") is False else None for t in jev
+        ]),
+        "capability": _count_map(cap_values),
+        "model": _count_map(model_values),
+        "error": _count_map(["true" if t.get("error") else "false" for t in errors]),
+        "feedback": _count_map([t.get("feedback") for t in feedback]),
+        "prompt": _count_map(prompt_values),
+    }
+
+
 def list_traces(params):
     start, end = period(params)
     extra = {}
@@ -503,16 +862,14 @@ def list_traces(params):
         extra["userId"] = params.get("user")
     if params.get("session"):
         extra["sessionId"] = params.get("session")
+    _min_latency(params)
+    _trace_ids(params)
     obs, truncated = observations(start, end, extra, fields=LIST_FIELDS)
     truncated = _attach_root_io(obs, start, end, extra) or truncated
     score_rows, score_trunc = scores(start, end)
     traces = group_traces(obs, _feedback_map(score_rows))
-    level = (params.get("level") or "").upper()
-    if level:
-        traces = [t for t in traces if t.get("level") == level or (level == "ERROR" and t.get("error"))]
-    if params.get("jev_allowed") not in (None, ""):
-        wanted = _allowed(params.get("jev_allowed"))
-        traces = [t for t in traces if t.get("jev_allowed") is wanted]
+    facets = _facets(traces, params)
+    traces = [trace for trace in traces if _matches(trace, params)]
     offset = _offset(params)
     page = traces[offset:offset + LIST_PAGE]
     nxt = offset + LIST_PAGE if offset + LIST_PAGE < len(traces) else None
@@ -522,6 +879,7 @@ def list_traces(params):
         "count": len(traces),
         "next_cursor": None if nxt is None else str(nxt),
         "truncated": truncated or score_trunc,
+        "facets": facets,
     }
 
 
@@ -547,6 +905,10 @@ def _node(row):
         "total_tokens": int(usage["total"]),
         "cache_tokens": int(usage["cache"]),
         "cost": round(usage["cost"], 8),
+        "cost_input": round(usage["cost_input"], 8),
+        "cost_cache": round(usage["cost_cache"], 8),
+        "cost_output": round(usage["cost_output"], 8),
+        "cost_reasoning": round(usage["cost_reasoning"], 8),
         "level": row.get("level"),
         "status_message": row.get("statusMessage"),
         "input": inp,

@@ -265,6 +265,64 @@ class LlmopsAdminApiTests(TestCase):
         self.assertEqual(traces.status_code, 400)
         self.assertEqual(logs.status_code, 400)
 
+    def test_trace_filters_facets_and_invalid_ids(self):
+        _enable()
+        admin = self.member(self.admin)
+        sample = self._sample()
+        sample[1]["promptName"] = "kbo/chat"
+        sample[1]["promptVersion"] = 2
+        scores = [{"id": "s2", "name": "user_feedback", "value": 0, "subject": {"kind": "trace", "id": "t2"}}]
+        with patch("llm.service.langfuse_admin.httpx.get", side_effect=self._handler(sample, scores)):
+            by_cap = admin.get("/api/admin/llmops/traces/", {"capability": "standings"})
+            by_model = admin.get("/api/admin/llmops/traces/", {"model": "gpt-test"})
+            slow = admin.get("/api/admin/llmops/traces/", {"min_latency": "500"})
+            down = admin.get("/api/admin/llmops/traces/", {"feedback": "down"})
+            prompt = admin.get("/api/admin/llmops/traces/", {"prompt": "kbo/chat", "version": "2"})
+            ids = admin.get("/api/admin/llmops/traces/", {"trace_ids": "t1,t3"})
+            bad = admin.get("/api/admin/llmops/traces/", {"trace_ids": "bad.id"})
+            latency = admin.get("/api/admin/llmops/traces/", {"min_latency": "-1"})
+        self.assertEqual(by_cap.status_code, 200, by_cap.data)
+        self.assertEqual([row["trace_id"] for row in by_cap.data["results"]], ["t1"])
+        self.assertTrue(by_cap.data["facets"]["capability"])
+        self.assertEqual(sorted(row["trace_id"] for row in by_model.data["results"]), ["t1", "t2"])
+        self.assertEqual([row["trace_id"] for row in slow.data["results"]], ["t3"])
+        self.assertEqual([row["trace_id"] for row in down.data["results"]], ["t2"])
+        self.assertEqual([row["trace_id"] for row in prompt.data["results"]], ["t1"])
+        self.assertEqual(sorted(row["trace_id"] for row in ids.data["results"]), ["t1", "t3"])
+        self.assertEqual(bad.status_code, 400)
+        self.assertEqual(latency.status_code, 400)
+
+    def test_overview_kbo_agents_tools_and_course_paths(self):
+        _enable()
+        admin = self.member(self.admin)
+        sample = self._sample()
+        sample[0]["output"] = '{"messages":[{"type":"ai","response_metadata":{"course_direct":true}}]}'
+        sample.append(_obs("a4", "t1", type="TOOL", name="ask_course", parent="a1",
+                           start="2026-12-20T15:00:00.020Z", end="2026-12-20T15:00:00.080Z"))
+        sample.append(_obs("b4", "t2", type="TOOL", name="get_standings", parent="b1",
+                           start="2026-12-20T15:01:00.020Z", end="2026-12-20T15:01:00.040Z"))
+        with patch("llm.service.langfuse_admin.httpx.get", side_effect=self._handler(sample)):
+            response = admin.get(self.path, {"from": "2026-12-20", "to": "2026-12-21"})
+        self.assertEqual(response.status_code, 200, response.data)
+        data = response.data
+        caps = {row["name"]: row for row in data["jev_capabilities"]}
+        self.assertEqual(caps["standings"]["calls"], 1)
+        self.assertEqual(caps["(없음)"]["rejected"], 1)
+        agents = {row["name"]: row for row in data["agents"]}
+        self.assertGreaterEqual(agents["supervisor"]["calls"], 1)
+        self.assertEqual(agents["ask_course"]["calls"], 1)
+        tools = {row["name"]: row for row in data["tools"]}
+        self.assertEqual(tools["get_standings"]["calls"], 1)
+        self.assertEqual(data["course_paths"]["direct"]["count"], 1)
+        self.assertEqual(data["course_paths"]["direct_key"], "response_metadata.course_direct")
+        self.assertEqual(data["course_paths"]["request_key"], "course_request")
+        detail = None
+        with patch("llm.service.langfuse_admin.httpx.get", side_effect=self._handler(sample)):
+            detail = admin.get("/api/admin/llmops/traces/t1/")
+        gen = next(child for child in detail.data["tree"][0]["children"] if child["name"] == "ChatOpenAI")
+        self.assertIn("cost_input", gen)
+        self.assertIn("cost_reasoning", gen)
+
 
 class LlmopsAdminServiceTests(TestCase):
     def test_percentile_and_cache_keys(self):
@@ -279,3 +337,56 @@ class LlmopsAdminServiceTests(TestCase):
         clipped, cut = langfuse_admin._clip("x" * 20001)
         self.assertTrue(cut)
         self.assertEqual(len(clipped), 20000)
+        parts = langfuse_admin._usage({"costDetails": {
+            "input": 0.1, "input_cache_read": 0.02, "input_cache_creation": 0.03, "output": 0.4, "output_reasoning": 0.05, "total": 0.6,
+        }})
+        self.assertEqual(parts["cost_input"], 0.1)
+        self.assertEqual(parts["cost_cache"], 0.05)
+        self.assertEqual(parts["cost_output"], 0.4)
+        self.assertEqual(parts["cost_reasoning"], 0.05)
+        self.assertTrue(langfuse_admin._row_course_direct({
+            "output": {"messages": [{"type": "ai", "response_metadata": {"course_direct": True}}]},
+        }))
+
+    def test_specialist_agent_counts_tool_span_not_nested_generations(self):
+        rows = langfuse_admin._agent_rows([
+            {"id": "root", "type": "CHAIN", "name": "LangGraph",
+             "startTime": "2026-12-20T15:00:00.000Z", "endTime": "2026-12-20T15:00:01.000Z"},
+            {"id": "tool", "type": "TOOL", "name": "ask_course", "parentObservationId": "root",
+             "startTime": "2026-12-20T15:00:00.010Z", "endTime": "2026-12-20T15:00:00.090Z"},
+            {"id": "g1", "type": "GENERATION", "name": "ChatOpenAI", "parentObservationId": "tool",
+             "startTime": "2026-12-20T15:00:00.020Z", "endTime": "2026-12-20T15:00:00.040Z",
+             "costDetails": {"total": 0.11}},
+            {"id": "g2", "type": "GENERATION", "name": "ChatOpenAI", "parentObservationId": "tool",
+             "startTime": "2026-12-20T15:00:00.050Z", "endTime": "2026-12-20T15:00:00.080Z",
+             "costDetails": {"total": 0.22}},
+        ])
+        agents = {row["name"]: row for row in rows}
+        self.assertEqual(agents["ask_course"]["calls"], 1)
+        self.assertEqual(agents["ask_course"]["avg_latency_ms"], 80)
+        self.assertAlmostEqual(agents["ask_course"]["cost"], 0.33)
+
+    def test_course_direct_reads_last_ai_output_metadata_only(self):
+        self.assertFalse(langfuse_admin._row_course_direct({
+            "input": {"messages": [
+                {"type": "ai", "response_metadata": {"course_direct": True}},
+                {"type": "human", "content": "다음 코스"},
+            ]},
+            "output": {"messages": [
+                {"type": "human", "content": "다음 코스"},
+                {"type": "ai", "response_metadata": {"course_direct": False}},
+            ]},
+        }))
+        self.assertFalse(langfuse_admin._row_course_direct({
+            "output": {"messages": [
+                {"type": "ai", "response_metadata": {"course_direct": True}},
+                {"type": "human", "content": "다시"},
+                {"type": "ai", "response_metadata": {}},
+            ]},
+        }))
+        self.assertTrue(langfuse_admin._row_course_direct({
+            "output": {"messages": [
+                {"type": "human", "content": "코스"},
+                {"type": "ai", "response_metadata": {"course_direct": True}},
+            ]},
+        }))
