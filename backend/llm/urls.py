@@ -2,6 +2,9 @@ from django.urls import include, path, re_path
 
 from llm.views.message import ChatMessageView, ChatUsageView
 from llm.views.feedback import ChatFeedbackView, AdminFeedbackListView, AdminFeedbackDetailView
+from llm.views.llmops_admin import (
+    LlmopsLogsView, LlmopsOverviewView, LlmopsPromptsView, LlmopsTraceDetailView, LlmopsTraceListView,
+)
 from llm.views.sesstion import ChatRoomDetailView, ChatRoomListView
 
 """v1/v2 공통 채팅 URL. config/urls.py 는 plain path("api/", include("llm.urls")) 로 여기를
@@ -27,6 +30,11 @@ _session_patterns = [
 from llm.views.attachments import ChatAttachmentView, ChatAttachmentDetailView, ToolGroupsView
 
 urlpatterns = [
+    path("admin/llmops/overview/", LlmopsOverviewView.as_view(), name="admin-llmops-overview"),
+    path("admin/llmops/traces/", LlmopsTraceListView.as_view(), name="admin-llmops-traces"),
+    path("admin/llmops/traces/<str:trace_id>/", LlmopsTraceDetailView.as_view(), name="admin-llmops-trace-detail"),
+    path("admin/llmops/logs/", LlmopsLogsView.as_view(), name="admin-llmops-logs"),
+    path("admin/llmops/prompts/", LlmopsPromptsView.as_view(), name="admin-llmops-prompts"),
     path("v2/chat/tool-groups/", ToolGroupsView.as_view()),
     path("v2/chat/sessions/<uuid:session_id>/attachments/", ChatAttachmentView.as_view()),
     path("v2/chat/sessions/<uuid:session_id>/attachments/<uuid:attachment_id>/", ChatAttachmentDetailView.as_view()),

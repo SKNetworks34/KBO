@@ -206,7 +206,7 @@ test("each menu mounts only its panel; invalid tabs default to members", () => {
     const tree = nodes(dashboard({ status: "authenticated", user: member }, tab));
     assert.deepEqual(tree.filter(n => Object.values(panels).includes(n.type)).map(n => n.type), [panel]);
     assert.equal(tree.filter(n => n.props["aria-current"] === "page").length, 1);
-    assert.equal(tree.some(n => n.props.href === "/admin/feedback"), false);
+    assert.equal(tree.some(n => n.props.href === "/admin/feedback" || n.props.href === "/admin/llmops"), false);
   }
   assert.ok(nodes(dashboard({ status: "authenticated", user: { ...member, is_superuser: true } })).some(n => n.props.href === "/admin/feedback"));
 });
@@ -222,12 +222,16 @@ test("feedback entry shares the primary menu styling and is exclusive to superus
     const tree = nodes(dashboard({ status: "authenticated", user: { ...member, is_superuser } }));
     const menu = tree.find(n => n.type === "nav" && n.props["aria-label"] === "관리 메뉴");
     const links = nodes(menu).filter(n => n.props.href);
-    assert.equal(links.length, is_superuser ? 5 : 4);
+    assert.equal(links.length, is_superuser ? 6 : 4);
     const feedback = tree.filter(n => n.props.href === "/admin/feedback");
+    const llmops = tree.filter(n => n.props.href === "/admin/llmops");
     assert.equal(feedback.length, is_superuser ? 1 : 0);
+    assert.equal(llmops.length, is_superuser ? 1 : 0);
     if (is_superuser) {
-      assert.equal(links.at(-1), feedback[0]);
+      assert.equal(links.at(-2), feedback[0]);
+      assert.equal(links.at(-1), llmops[0]);
       assert.equal(feedback[0].props.className, links[0].props.className);
+      assert.equal(llmops[0].props.className, links[0].props.className);
     }
   }
 });

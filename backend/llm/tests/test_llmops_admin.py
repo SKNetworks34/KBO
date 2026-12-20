@@ -1,0 +1,218 @@
+"""Admin LLMOps Langfuse proxy: auth, 503, aggregation, HTTP errors, secret redaction."""
+import json
+import os
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.test import TestCase, override_settings
+from rest_framework.test import APIClient
+from rest_framework_simplejwt.tokens import AccessToken
+
+from llm.service import langfuse_admin
+
+
+def _clear_langfuse_env():
+    for key in ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_HOST", "LANGFUSE_PUBLIC_URL"):
+        os.environ.pop(key, None)
+
+
+def _enable():
+    os.environ["LANGFUSE_PUBLIC_KEY"] = "pk-test"
+    os.environ["LANGFUSE_SECRET_KEY"] = "sk-secret-test"
+    os.environ["LANGFUSE_HOST"] = "http://127.0.0.1:3100"
+    os.environ["LANGFUSE_PUBLIC_URL"] = "http://localhost:3100"
+
+
+class _Resp:
+    def __init__(self, status, payload):
+        self.status_code = status
+        self._payload = payload
+
+    def json(self):
+        if isinstance(self._payload, Exception):
+            raise self._payload
+        return self._payload
+
+
+def _obs(oid, trace, **extra):
+    row = {
+        "id": oid, "traceId": trace, "type": extra.get("type", "CHAIN"), "name": extra.get("name", "LangGraph"),
+        "startTime": extra.get("start", "2026-12-20T15:00:00.000Z"),
+        "endTime": extra.get("end", "2026-12-20T15:00:01.000Z"),
+        "parentObservationId": extra.get("parent"), "level": extra.get("level", "DEFAULT"),
+        "input": extra.get("input", '{"messages":[{"content":"오늘 순위?"}]}'),
+        "output": extra.get("output"), "model": extra.get("model"),
+        "usageDetails": extra.get("usage") or {}, "costDetails": extra.get("cost") or {},
+        "metadata": extra.get("metadata") or {}, "projectId": "kbo-chat",
+        "userId": "guest:abc", "sessionId": "sess-1", "promptName": extra.get("promptName", ""),
+        "promptVersion": extra.get("promptVersion"), "statusMessage": extra.get("status", ""),
+        "isRootObservation": extra.get("parent") is None,
+    }
+    return row
+
+
+@override_settings(ROOT_URLCONF="config.urls")
+class LlmopsAdminApiTests(TestCase):
+    def setUp(self):
+        _clear_langfuse_env()
+        self.addCleanup(_clear_langfuse_env)
+        User = get_user_model()
+        self.staff = User.objects.create_user(username="llmops-staff", password="x", is_staff=True)
+        self.admin = User.objects.create_user(username="llmops-admin", password="x", is_superuser=True)
+        self.path = "/api/admin/llmops/overview/"
+
+    def member(self, user):
+        client = APIClient()
+        client.credentials(HTTP_AUTHORIZATION=f"Bearer {AccessToken.for_user(user)}")
+        return client
+
+    def test_auth_and_unconfigured(self):
+        for client in (APIClient(), self.member(self.staff)):
+            self.assertIn(client.get(self.path).status_code, (401, 403))
+        admin = self.member(self.admin)
+        response = admin.get(self.path)
+        self.assertEqual(response.status_code, 503)
+        self.assertEqual(response.data.get("configured"), False)
+        self.assertNotIn("sk-secret-test", json.dumps(response.data))
+
+    def _handler(self, observations, scores=None, queues=None, metrics=None, fail=None):
+        scores = scores or []
+        queues = queues if queues is not None else [{"id": "q1", "name": "feedback-review"}]
+        metrics = metrics or {}
+
+        def fake_get(url, params=None, auth=None, timeout=None):
+            params = params or {}
+            if fail:
+                return _Resp(fail, {"message": "nope"})
+            if url.endswith("/api/public/v2/metrics"):
+                query = json.loads(params.get("query") or "{}")
+                key = (query.get("view"), tuple((m["measure"], m["aggregation"]) for m in query.get("metrics") or []),
+                       tuple(d.get("field") for d in query.get("dimensions") or []),
+                       tuple((f.get("column"), f.get("value")) for f in query.get("filters") or []))
+                if key in metrics:
+                    return _Resp(200, {"data": metrics[key]})
+                view = query.get("view")
+                measures = [m["measure"] for m in query.get("metrics") or []]
+                dims = [d.get("field") for d in query.get("dimensions") or []]
+                filters = query.get("filters") or []
+                if view == "observations" and "usageByType" in measures:
+                    return _Resp(200, {"data": [
+                        {"usageType": "input", "sum_usageByType": 60},
+                        {"usageType": "input_cache_read", "sum_usageByType": 40},
+                        {"usageType": "output", "sum_usageByType": 10},
+                        {"usageType": "total", "sum_usageByType": 110},
+                    ]})
+                if view == "observations" and dims == ["providedModelName"]:
+                    return _Resp(200, {"data": [{"providedModelName": "gpt-test", "sum_totalCost": 0.5, "sum_totalTokens": 110, "count_count": 2}]})
+                if view == "observations" and filters and filters[0].get("value") == "GENERATION":
+                    return _Resp(200, {"data": [{"count_count": 2}]})
+                if view == "observations" and filters and filters[0].get("value") == "ERROR":
+                    return _Resp(200, {"data": [{"count_count": 1}]})
+                if view == "scores-numeric":
+                    return _Resp(200, {"data": [{"name": "user_feedback", "count_count": 2, "sum_value": 1}]})
+                return _Resp(200, {"data": [{
+                    "count_count": 6, "uniq_traceId": 3, "sum_inputTokens": 60, "sum_outputTokens": 10,
+                    "sum_totalTokens": 110, "sum_totalCost": 0.5,
+                }]})
+            if url.endswith("/api/public/v2/observations"):
+                rows = observations
+                if params.get("traceId"):
+                    rows = [r for r in rows if r["traceId"] == params["traceId"]]
+                if params.get("level"):
+                    rows = [r for r in rows if r.get("level") == params["level"]]
+                return _Resp(200, {"data": rows, "meta": {}})
+            if url.endswith("/api/public/v3/scores"):
+                rows = scores
+                if params.get("traceId"):
+                    rows = [s for s in rows if (s.get("subject") or {}).get("id") == params["traceId"]]
+                return _Resp(200, {"data": rows, "meta": {}})
+            if url.endswith("/api/public/annotation-queues"):
+                return _Resp(200, {"data": queues, "meta": {"page": 1, "totalPages": 1}})
+            if "/annotation-queues/" in url and url.endswith("/items"):
+                return _Resp(200, {"data": [{"id": "i1", "status": "PENDING", "objectId": "t3"}], "meta": {"page": 1, "totalPages": 1}})
+            if url.endswith("/api/public/v2/prompts"):
+                return _Resp(200, {"data": [], "meta": {"page": 1, "totalPages": 0}})
+            return _Resp(404, {"message": url})
+
+        return fake_get
+
+    def _sample(self):
+        return [
+            _obs("a1", "t1", start="2026-12-20T15:00:00.000Z", end="2026-12-20T15:00:00.100Z"),
+            _obs("a2", "t1", type="GENERATION", name="ChatOpenAI", parent="a1", model="gpt-test",
+                 usage={"input": 20, "output": 4, "total": 44, "input_cache_read": 20},
+                 cost={"total": 0.2}, start="2026-12-20T15:00:00.010Z", end="2026-12-20T15:00:00.090Z"),
+            _obs("a3", "t1", type="EVENT", name="jev_decision", parent="a1", metadata={"allowed": True, "capabilities": ["standings"]},
+                 start="2026-12-20T15:00:00.000Z", end="2026-12-20T15:00:00.000Z"),
+            _obs("b1", "t2", start="2026-12-20T15:01:00.000Z", end="2026-12-20T15:01:00.200Z"),
+            _obs("b2", "t2", type="GENERATION", name="ChatOpenAI", parent="b1", model="gpt-test",
+                 usage={"input": 20, "output": 3, "total": 43, "input_cache_read": 20},
+                 cost={"total": 0.2}, start="2026-12-20T15:01:00.010Z", end="2026-12-20T15:01:00.180Z"),
+            _obs("b3", "t2", type="EVENT", name="jev_decision", parent="b1", metadata={"allowed": True, "capabilities": ["nearby_places"]},
+                 start="2026-12-20T15:01:00.000Z", end="2026-12-20T15:01:00.000Z"),
+            _obs("c1", "t3", start="2026-12-20T15:02:00.000Z", end="2026-12-20T15:02:01.000Z", level="ERROR"),
+            _obs("c2", "t3", type="EVENT", name="jev_decision", parent="c1", metadata={"allowed": False, "capabilities": []},
+                 start="2026-12-20T15:02:00.000Z", end="2026-12-20T15:02:00.000Z", level="ERROR", status="blocked"),
+        ]
+
+    def test_overview_aggregates_cache_p95_jev_and_hides_secret(self):
+        _enable()
+        admin = self.member(self.admin)
+        scores = [
+            {"id": "s1", "name": "user_feedback", "value": 1, "subject": {"kind": "trace", "id": "t1"}},
+            {"id": "s2", "name": "user_feedback", "value": 0, "subject": {"kind": "trace", "id": "t2"}},
+        ]
+        with patch("llm.service.langfuse_admin.httpx.get", side_effect=self._handler(self._sample(), scores)):
+            response = admin.get(self.path, {"from": "2026-12-20", "to": "2026-12-21"})
+        self.assertEqual(response.status_code, 200, response.data)
+        data = response.data
+        self.assertEqual(data["traces"], 3)
+        self.assertEqual(data["llm_calls"], 2)
+        self.assertEqual(data["cache_tokens"], 40)
+        self.assertEqual(data["cache_ratio"], 0.4)
+        self.assertEqual(data["latency_p95_ms"], 1000)
+        self.assertEqual(data["jev_rejected"], 1)
+        self.assertEqual(data["jev_reject_rate"], round(1 / 3, 4))
+        self.assertEqual(data["thumbs_up"], 1)
+        self.assertEqual(data["thumbs_down"], 1)
+        self.assertEqual(data["review_queue_pending"], 1)
+        dumped = json.dumps(data)
+        self.assertNotIn("sk-secret-test", dumped)
+        self.assertNotIn("pk-test", dumped)
+        self.assertTrue(data["langfuse_url"].startswith("http://localhost:3100"))
+
+    def test_http_error_is_not_zeroed(self):
+        _enable()
+        admin = self.member(self.admin)
+        with patch("llm.service.langfuse_admin.httpx.get", side_effect=self._handler([], fail=500)):
+            response = admin.get(self.path)
+        self.assertEqual(response.status_code, 502)
+        self.assertNotEqual(response.data.get("traces"), 0)
+        self.assertIn("Langfuse HTTP 500", response.data.get("detail", ""))
+
+    def test_trace_detail_and_logs(self):
+        _enable()
+        admin = self.member(self.admin)
+        sample = self._sample()
+        with patch("llm.service.langfuse_admin.httpx.get", side_effect=self._handler(sample, [
+            {"id": "s1", "name": "user_feedback", "value": 1, "dataType": "NUMERIC", "subject": {"kind": "trace", "id": "t1"}},
+        ])):
+            detail = admin.get("/api/admin/llmops/traces/t1/")
+            logs = admin.get("/api/admin/llmops/logs/")
+            listing = admin.get("/api/admin/llmops/traces/", {"jev_allowed": "false"})
+        self.assertEqual(detail.status_code, 200, detail.data)
+        self.assertEqual(detail.data["trace_id"], "t1")
+        self.assertTrue(detail.data["tree"])
+        self.assertIn("ChatOpenAI", [child["name"] for child in detail.data["tree"][0]["children"]])
+        self.assertIn("오늘 순위?", json.dumps(detail.data["tree"][0].get("input"), ensure_ascii=False))
+        self.assertEqual(logs.status_code, 200)
+        self.assertTrue(any(row["level"] == "ERROR" for row in logs.data["results"]))
+        self.assertEqual(listing.status_code, 200)
+        self.assertEqual([row["trace_id"] for row in listing.data["results"]], ["t3"])
+
+
+class LlmopsAdminServiceTests(TestCase):
+    def test_percentile_and_cache_keys(self):
+        self.assertEqual(langfuse_admin._percentile([100, 200, 1000], 95), 1000)
+        usage = langfuse_admin._usage({"usageDetails": {"input": 10, "input_cached_tokens": 5, "output": 1, "total": 16}})
+        self.assertEqual(usage["cache"], 5)
