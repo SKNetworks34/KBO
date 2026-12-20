@@ -106,6 +106,16 @@ def hybrid_venue_search(query: str, docs: list[dict], stadium, categories, flag)
 def retrieve_venue(query: str, slots: dict, mode: str | None = None, original: str | None = None,
                    qvec: list[float] | None = None) -> tuple[list[dict], str]:
     """검색어 변환 뒤 단계: 벡터(+키워드 RRF) → 결과가 3개 미만이면 키워드 부분일치 fallback. 반환 (문서, 방법)."""
+    from llm.service import langfuse_tracing
+    return langfuse_tracing.trace_search(
+        "knowledge.retrieve_venue", query,
+        lambda: _retrieve_venue(query, slots, mode, original, qvec),
+        lambda result: langfuse_tracing.preview_hits(result[0]),
+    )
+
+
+def _retrieve_venue(query: str, slots: dict, mode: str | None = None, original: str | None = None,
+                    qvec: list[float] | None = None) -> tuple[list[dict], str]:
     stadium, cats, flag = slots.get("stadium_code"), slots.get("categories"), slots.get("in_stadium_flag")
     docs = vector_search(query, stadium, cats, flag, qvec)
     method = "vector" if docs else "none"
@@ -247,6 +257,15 @@ def score_fusion(query, vec, dense, sparse, k, weight=None) -> list[dict]:
 
 def search_kbo_rows(query, stadium=None, categories=None, k=DOC_K, _search=None, _embed=None, mode=None) -> list[dict]:
     """Qdrant 하이브리드 검색(벡터+키워드 RRF, RAG_SEARCH_MODE). 카테고리로 0건이면 카테고리를 풀고 한 번 더."""
+    from llm.service import langfuse_tracing
+    return langfuse_tracing.trace_search(
+        "knowledge.search_kbo_rows", query,
+        lambda: _search_kbo_rows(query, stadium, categories, k, _search, _embed, mode),
+        langfuse_tracing.preview_hits,
+    )
+
+
+def _search_kbo_rows(query, stadium=None, categories=None, k=DOC_K, _search=None, _embed=None, mode=None) -> list[dict]:
     cats = [c.upper() for c in (categories or []) if c and c.upper() in CATEGORIES] or None
     if _search is None:
         from llm.v2.club.retrieval import embed
