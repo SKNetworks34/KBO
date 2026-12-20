@@ -1,10 +1,58 @@
 """Optional Langfuse self-host tracing/scoring. Missing keys = no-op; send failures never raise."""
 import hashlib
 import hmac
+import json
 import logging
 import os
+import re
 
 log = logging.getLogger(__name__)
+
+# Langfuse 5.3.0 MaskFunction: mask(*, data, **kwargs) -> JSON-serializable data.
+_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_RRN = re.compile(r"(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])-?[1-4]\d{6}(?!\d)")
+_PHONE = re.compile(
+    r"(?<!\d)(?:\+82[-\s]?|0)1[016789][-\s]?\d{3,4}[-\s]?\d{4}(?!\d)"
+    r"|(?<!\d)0\d{1,2}[-\s]\d{3,4}[-\s]\d{4}(?!\d)"
+)
+
+
+def mask_pii(*, data, **kwargs):
+    return _mask_value(data)
+
+
+def _mask_value(value):
+    if isinstance(value, str):
+        value = _EMAIL.sub("[EMAIL]", value)
+        value = _RRN.sub("[RRN]", value)
+        return _PHONE.sub("[PHONE]", value)
+    if isinstance(value, dict):
+        return {key: _mask_value(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_mask_value(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_mask_value(item) for item in value)
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    # Unknown object (LangChain messages, pydantic...): let Langfuse's own serializer make it JSON-safe, then mask.
+    try:
+        from langfuse._utils.serializer import EventSerializer
+        plain = json.loads(json.dumps(value, cls=EventSerializer))
+    except Exception:
+        return "[UNSERIALIZABLE]"
+    return _mask_value(plain) if isinstance(plain, (str, dict, list)) else plain
+
+
+_mask_installed = False
+
+
+def _ensure_mask():
+    global _mask_installed
+    if _mask_installed or not configured():
+        return
+    from langfuse import Langfuse
+    Langfuse(mask=mask_pii)
+    _mask_installed = True
 
 
 def configured():
@@ -63,6 +111,7 @@ def callback_config(session=None):
     try:
         from langfuse.langchain import CallbackHandler
 
+        _ensure_mask()
         handler = CallbackHandler()
 
         def _attach(start):
@@ -159,6 +208,7 @@ def trace_search(name, query, run, summarize):
 
 
 def client():
+    _ensure_mask()
     from langfuse import get_client
     return get_client()
 
