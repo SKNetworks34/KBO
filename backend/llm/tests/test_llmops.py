@@ -1,10 +1,15 @@
 """Langfuse MVP: 키 없을 때 no-op, 키 있을 때 trace/score/export (모델 호출 없음)."""
+import hashlib
+import hmac
 import json
 import os
 import tempfile
 import uuid
 from io import StringIO
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
+
+from django.conf import settings
 
 from django.contrib.auth import get_user_model
 from django.core.management import call_command
@@ -88,6 +93,128 @@ class LangfuseTracingTests(TestCase):
         meta = chat_runs.answer_metadata("v2", {"answer": "x", "trace_id": "t-1"})
         self.assertEqual(meta["chain_version"], "v2")
         self.assertEqual(meta["trace_id"], "t-1")
+
+    def _enable_keys(self):
+        os.environ["LANGFUSE_PUBLIC_KEY"] = "pk-test"
+        os.environ["LANGFUSE_SECRET_KEY"] = "sk-test"
+        os.environ["LANGFUSE_HOST"] = "http://127.0.0.1:3100"
+
+    def _expected_user_id(self, kind, raw):
+        digest = hmac.new(
+            settings.SECRET_KEY.encode("utf-8"), str(raw).encode("utf-8"), hashlib.sha256,
+        ).hexdigest()[:16]
+        return f"{kind}:{digest}"
+
+    def test_callback_config_includes_session_hashed_user_and_tags(self):
+        self._enable_keys()
+        owner = get_user_model().objects.create_user(
+            username="llmops-member", password="test-only-password", email="member@example.com",
+        )
+        session = ChatSession.objects.create(user=owner)
+        fake = MagicMock(name="CallbackHandler")
+        with patch("langfuse.langchain.CallbackHandler", return_value=fake):
+            handler, config = langfuse_tracing.callback_config(session)
+        self.assertIs(handler, fake)
+        meta = config.get("metadata") or {}
+        self.assertEqual(meta.get("langfuse_session_id"), str(session.id))
+        self.assertEqual(meta.get("langfuse_user_id"), self._expected_user_id("member", owner.id))
+        self.assertIn("chain:v2", meta.get("langfuse_tags") or [])
+        dumped = json.dumps(config, default=str)
+        self.assertNotEqual(meta.get("langfuse_user_id"), str(owner.id))
+        self.assertNotIn(owner.email, dumped)
+        self.assertNotIn(owner.username, dumped)
+        self.assertNotIn(f"member:{owner.id}", dumped)
+
+        guest = uuid.uuid4()
+        guest_session = ChatSession.objects.create(guest=guest)
+        with patch("langfuse.langchain.CallbackHandler", return_value=fake):
+            _, guest_config = langfuse_tracing.callback_config(guest_session)
+        guest_meta = guest_config.get("metadata") or {}
+        self.assertEqual(guest_meta.get("langfuse_session_id"), str(guest_session.id))
+        self.assertEqual(guest_meta.get("langfuse_user_id"), self._expected_user_id("guest", guest))
+        guest_dumped = json.dumps(guest_config, default=str)
+        self.assertNotIn(str(guest), guest_dumped)
+
+    def test_callback_config_omits_session_fields_without_keys(self):
+        owner = get_user_model().objects.create_user(username="llmops-nokeys", password="test-only-password")
+        session = ChatSession.objects.create(user=owner)
+        handler, config = langfuse_tracing.callback_config(session)
+        self.assertIsNone(handler)
+        self.assertEqual(config, {})
+
+    def test_frames_with_keys_put_session_user_tags_on_callback_config(self):
+        from llm.service import chat_v2
+
+        self._enable_keys()
+        owner = get_user_model().objects.create_user(username="llmops-frames", password="test-only-password")
+        session = ChatSession.objects.create(user=owner)
+        fake = MagicMock()
+        fake.last_trace_id = "trace-abc"
+        run = {"answer": "", "messages": []}
+        stream = MagicMock(side_effect=lambda *a, **k: self._empty_stream())
+        with patch("langfuse.langchain.CallbackHandler", return_value=fake), \
+             patch("llm.v2.agent.chain.get_graph", return_value=MagicMock(stream=stream)), \
+             patch.object(langfuse_tracing, "record_jev", MagicMock()):
+            list(chat_v2._frames({"messages": []}, run, session))
+        config = stream.call_args.kwargs.get("config") or {}
+        meta = config.get("metadata") or {}
+        self.assertEqual(meta.get("langfuse_session_id"), str(session.id))
+        self.assertEqual(meta.get("langfuse_user_id"), self._expected_user_id("member", owner.id))
+        self.assertIn("chain:v2", meta.get("langfuse_tags") or [])
+        dumped = json.dumps(config, default=str)
+        self.assertNotEqual(meta.get("langfuse_user_id"), str(owner.id))
+        self.assertNotIn(f"member:{owner.id}", dumped)
+
+    def test_failed_and_cancelled_turn_still_records_jev_event(self):
+        from llm.service import chat_v2
+
+        self._enable_keys()
+        fake = MagicMock()
+        fake.last_trace_id = "trace-fail"
+        decision = {"allowed": True, "capabilities": ["standings"], "course_request": "NONE"}
+        run = {"answer": "", "messages": []}
+
+        def failing_stream(*args, **kwargs):
+            yield ((), "updates", {"jev": {"decision": decision}})
+            raise RuntimeError("turn failed")
+
+        record = MagicMock()
+        with patch("langfuse.langchain.CallbackHandler", return_value=fake), \
+             patch("llm.v2.agent.chain.get_graph", return_value=MagicMock(stream=failing_stream)), \
+             patch.object(langfuse_tracing, "record_jev", record):
+            with self.assertRaises(RuntimeError):
+                list(chat_v2._frames({"messages": []}, run))
+        record.assert_called_with(fake, decision)
+
+        def cancellable_stream(*args, **kwargs):
+            yield ((), "updates", {"jev": {"decision": decision}})
+            yield ((), "messages", (__import__("langchain_core.messages", fromlist=["AIMessage"]).AIMessage("hi"), {"langgraph_node": "model"}))
+            yield ((), "messages", (__import__("langchain_core.messages", fromlist=["AIMessage"]).AIMessage(" more"), {"langgraph_node": "model"}))
+
+        record.reset_mock()
+        run = {"answer": "", "messages": []}
+        with patch("langfuse.langchain.CallbackHandler", return_value=fake), \
+             patch("llm.v2.agent.chain.get_graph", return_value=MagicMock(stream=cancellable_stream)), \
+             patch.object(langfuse_tracing, "record_jev", record):
+            frames = chat_v2._frames({"messages": []}, run)
+            next(frames)
+            frames.close()
+        record.assert_called_with(fake, decision)
+
+    def test_failed_turn_without_keys_skips_jev_event(self):
+        from llm.service import chat_v2
+
+        run = {"answer": "", "messages": []}
+
+        def failing_stream(*args, **kwargs):
+            yield ((), "updates", {"jev": {"decision": {"allowed": False}}})
+            raise RuntimeError("turn failed")
+
+        with patch("llm.v2.agent.chain.get_graph", return_value=MagicMock(stream=failing_stream)), \
+             patch.object(langfuse_tracing, "record_jev") as record:
+            with self.assertRaises(RuntimeError):
+                list(chat_v2._frames({"messages": []}, run))
+        record.assert_not_called()
 
 
 @override_settings(ROOT_URLCONF="config.urls")
@@ -239,3 +366,173 @@ class ExportFeedbackCandidatesTests(TestCase):
             self.assertNotIn("password", dumped.lower())
         finally:
             os.unlink(path)
+
+
+def _page(items, page=1, total_pages=1):
+    return SimpleNamespace(data=list(items), meta=SimpleNamespace(page=page, total_pages=total_pages, total_items=len(items)))
+
+
+def _scores(rows, cursor=None):
+    return SimpleNamespace(data=list(rows), meta=SimpleNamespace(cursor=cursor, limit=100))
+
+
+def _enable_langfuse():
+    os.environ["LANGFUSE_PUBLIC_KEY"] = "pk-test"
+    os.environ["LANGFUSE_SECRET_KEY"] = "sk-test"
+    os.environ["LANGFUSE_HOST"] = "http://127.0.0.1:3100"
+
+
+class QueueFeedbackReviewsTests(TestCase):
+    def setUp(self):
+        _clear_langfuse_env()
+        self.addCleanup(_clear_langfuse_env)
+        _enable_langfuse()
+        User = get_user_model()
+        self.owner = User.objects.create_user(username="queue-owner", password="test-only-password")
+        self.session = ChatSession.objects.create(user=self.owner)
+        AnswerFeedback.objects.create(
+            session=self.session, answer_id="a-up", message_id=1, rating="up",
+            question="qu", answer="au", metadata={"version": "v2", "trace_id": "t-up"},
+        )
+        AnswerFeedback.objects.create(
+            session=self.session, answer_id="a-down", message_id=2, rating="down",
+            reason="incorrect", question="qd", answer="ad",
+            metadata={"version": "v2", "trace_id": "t-down"},
+        )
+        AnswerFeedback.objects.create(
+            session=self.session, answer_id="a-down-missing", message_id=3, rating="down",
+            question="qm", answer="am", metadata={"version": "v2"},
+        )
+
+    def _client(self, queued=()):
+        client = MagicMock()
+        queue = SimpleNamespace(id="q-1", name="feedback-review")
+        client.api.annotation_queues.list_queues.return_value = _page([queue])
+        client.api.annotation_queues.list_queue_items.return_value = _page([
+            SimpleNamespace(object_id=tid, object_type="TRACE", status="PENDING") for tid in queued
+        ])
+        client.api.score_configs.get.return_value = _page([
+            SimpleNamespace(id="cfg-1", name="review_verdict"),
+        ])
+        return client
+
+    def test_queues_down_with_trace_id_only_and_is_idempotent(self):
+        client = self._client()
+        with patch.object(langfuse_tracing, "client", return_value=client), \
+             patch.object(langfuse_tracing, "configured", return_value=True):
+            call_command("queue_feedback_reviews")
+            created = client.api.annotation_queues.create_queue_item.call_args_list
+            self.assertEqual(len(created), 1)
+            kwargs = created[0].kwargs
+            self.assertEqual(kwargs.get("object_id") or created[0].args[1], "t-down")
+            object_type = kwargs.get("object_type")
+            self.assertIn(str(object_type), ("TRACE", "AnnotationQueueObjectType.TRACE"))
+            client.api.annotation_queues.create_queue_item.reset_mock()
+            client.api.annotation_queues.list_queue_items.return_value = _page([
+                SimpleNamespace(object_id="t-down", object_type="TRACE", status="PENDING"),
+            ])
+            call_command("queue_feedback_reviews")
+            client.api.annotation_queues.create_queue_item.assert_not_called()
+
+    def test_dry_run_does_not_create_queue_items(self):
+        client = self._client()
+        with patch.object(langfuse_tracing, "client", return_value=client), \
+             patch.object(langfuse_tracing, "configured", return_value=True):
+            out = StringIO()
+            call_command("queue_feedback_reviews", "--dry-run", stdout=out)
+        client.api.annotation_queues.create_queue.assert_not_called()
+        client.api.annotation_queues.create_queue_item.assert_not_called()
+        client.api.score_configs.create.assert_not_called()
+
+    def test_creates_queue_and_score_config_when_missing(self):
+        client = MagicMock()
+        client.api.annotation_queues.list_queues.return_value = _page([])
+        client.api.annotation_queues.create_queue.return_value = SimpleNamespace(id="q-new", name="feedback-review")
+        client.api.annotation_queues.list_queue_items.return_value = _page([])
+        client.api.score_configs.get.return_value = _page([])
+        client.api.score_configs.create.return_value = SimpleNamespace(id="cfg-new", name="review_verdict")
+        with patch.object(langfuse_tracing, "client", return_value=client), \
+             patch.object(langfuse_tracing, "configured", return_value=True):
+            call_command("queue_feedback_reviews")
+        client.api.score_configs.create.assert_called()
+        create_kwargs = client.api.score_configs.create.call_args.kwargs
+        self.assertEqual(create_kwargs.get("name"), "review_verdict")
+        labels = [getattr(c, "label", None) or (c.get("label") if isinstance(c, dict) else None)
+                  for c in (create_kwargs.get("categories") or [])]
+        self.assertEqual(sorted(labels), ["correct", "incorrect", "unsafe"])
+        client.api.annotation_queues.create_queue.assert_called()
+        self.assertEqual(client.api.annotation_queues.create_queue.call_args.kwargs.get("name"), "feedback-review")
+        client.api.annotation_queues.create_queue_item.assert_called()
+
+
+class SyncReviewDatasetTests(TestCase):
+    def setUp(self):
+        _clear_langfuse_env()
+        self.addCleanup(_clear_langfuse_env)
+        _enable_langfuse()
+        User = get_user_model()
+        self.owner = User.objects.create_user(username="dataset-owner", password="test-only-password")
+        self.session = ChatSession.objects.create(user=self.owner)
+        AnswerFeedback.objects.create(
+            session=self.session, answer_id="a-reviewed", message_id=1, rating="down",
+            reason="incomplete", question="reviewed question", answer="model answer",
+            metadata={"version": "v2", "trace_id": "t-reviewed"},
+        )
+        AnswerFeedback.objects.create(
+            session=self.session, answer_id="a-pending", message_id=2, rating="down",
+            reason="incorrect", question="pending question", answer="pending answer",
+            metadata={"version": "v2", "trace_id": "t-pending"},
+        )
+
+    def _client(self, verdicts):
+        client = MagicMock()
+        client.api.annotation_queues.list_queues.return_value = _page([
+            SimpleNamespace(id="q-1", name="feedback-review"),
+        ])
+        client.api.annotation_queues.list_queue_items.return_value = _page([
+            SimpleNamespace(object_id="t-reviewed", object_type="TRACE", status="COMPLETED"),
+            SimpleNamespace(object_id="t-pending", object_type="TRACE", status="PENDING"),
+        ])
+
+        def get_many(**kwargs):
+            tid = kwargs.get("trace_id")
+            verdict = verdicts.get(tid)
+            rows = []
+            if verdict:
+                rows.append(SimpleNamespace(name="review_verdict", value=verdict, data_type="CATEGORICAL"))
+            return _scores(rows)
+
+        client.api.scores.get_many.side_effect = get_many
+        client.get_dataset.return_value = SimpleNamespace(name="kbo-feedback-reviewed")
+        return client
+
+    def test_syncs_only_reviewed_traces_without_expected_output_and_is_idempotent(self):
+        client = self._client({"t-reviewed": "incorrect"})
+        with patch.object(langfuse_tracing, "client", return_value=client), \
+             patch.object(langfuse_tracing, "configured", return_value=True):
+            call_command("sync_review_dataset")
+            calls = client.create_dataset_item.call_args_list
+            self.assertEqual(len(calls), 1)
+            kwargs = calls[0].kwargs
+            self.assertEqual(kwargs["input"], "reviewed question")
+            self.assertEqual(kwargs["metadata"]["verdict"], "incorrect")
+            self.assertEqual(kwargs["metadata"]["reason"], "incomplete")
+            self.assertEqual(kwargs["metadata"]["trace_id"], "t-reviewed")
+            self.assertEqual(kwargs["metadata"]["version"], "v2")
+            self.assertTrue(kwargs.get("id"))
+            self.assertIn("t-reviewed", kwargs["id"])
+            self.assertIsNone(kwargs.get("expected_output"))
+            first_id = kwargs["id"]
+            call_command("sync_review_dataset")
+            self.assertEqual(client.create_dataset_item.call_count, 2)
+            self.assertEqual(client.create_dataset_item.call_args.kwargs["id"], first_id)
+            synced_ids = {c.kwargs.get("metadata", {}).get("trace_id") for c in client.create_dataset_item.call_args_list}
+            self.assertEqual(synced_ids, {"t-reviewed"})
+            self.assertNotIn("t-pending", synced_ids)
+
+    def test_skips_unreviewed_queue_items(self):
+        client = self._client({})
+        with patch.object(langfuse_tracing, "client", return_value=client), \
+             patch.object(langfuse_tracing, "configured", return_value=True):
+            call_command("sync_review_dataset")
+        client.create_dataset_item.assert_not_called()
