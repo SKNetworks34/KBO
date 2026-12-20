@@ -100,3 +100,22 @@ cd backend && python manage.py sync_review_dataset
 ```
 
 수정 전후 실험(`run_experiment`)과 LLM 채점은 크레딧 충전 후 다음 단계다.
+
+## 프롬프트 관리
+
+시스템 프롬프트는 코드 상수(fallback)를 유지한 채 Langfuse 이름 `kbo/<역할>`의 `production` 라벨을 읽는다. 키 없음·조회 실패·SDK fallback이면 코드 문자열을 그대로 쓰므로 답변 동작은 바뀌지 않는다. `kbo/club`의 `{today}`, `kbo/nearby`의 `{kinds}`/`{kind_label}`만 Langfuse 템플릿 `{{var}}`로 저장하고, 렌더 결과는 기존 `.format`/`.replace`와 같다.
+
+```bash
+cd backend && python manage.py sync_prompts --dry-run
+cd backend && python manage.py sync_prompts --label production
+```
+
+`--dry-run`은 올리거나 새 버전을 만들 이름만 출력한다. 저장된 최신 내용이 코드 fallback과 같으면 새 버전을 만들지 않는다. `--label`은 그 라벨만 붙인다. 이미 어떤 버전에 `production`이 있으면 이후 업로드는 `production`을 옮기지 않는다. 첫 업로드 때만 `production`이 붙는다. 롤백은 Langfuse UI에서 이전 버전에 `production`을 다시 붙인다. 런타임 캐시는 60초다.
+
+generation에는 역할 프롬프트 객체를 `langfuse_prompt` metadata로 넘겨 이름·버전을 연결한다. 한 호출에 공통 규칙과 역할 규칙이 같이 들어가도 generation에는 역할 프롬프트 하나를 연결한다.
+
+## 컨텍스트 추적 범위
+
+CallbackHandler가 generation 입력(실제 메시지)과 tool 인자·결과를 남긴다. RAG 검색(`club.retrieval.search`, `knowledge.search_kbo_rows`, `knowledge.retrieve_venue`, `place_rag.search`)과 하이라이트 검색(`highlight.search_scenes`, `highlight.search_rag`)은 retriever span에 질의와 문서/장면 id·점수·앞부분을 남긴다. span 출력은 2,000자로 자른다. 회원 이메일·전화는 넣지 않는다. 키가 없으면 span은 no-op이다.
+
+OpenAI 프롬프트 캐시 적중은 기존 CallbackHandler가 `usageDetails`의 `input_cache_read`·`input_cache_creation`으로 넣는다.
