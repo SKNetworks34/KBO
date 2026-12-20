@@ -13,21 +13,34 @@ import threading
 import time
 from contextvars import ContextVar
 
-_cancelled = ContextVar("chat_run_cancelled", default=lambda: False)
-
-
-def check_cancelled():
-    if _cancelled.get()():
-        raise Stopped
-
 from django.conf import settings
 from django.db import connections
+
+_cancelled = ContextVar("chat_run_cancelled", default=lambda: False)
 
 _lock = threading.Lock()
 _runs = {}  # session_id(str) -> set[Run]
 MAX_PENDING = 64  # worker 가 소비자보다 앞서 쌓을 수 있는 이벤트 수(백프레셔)
 _POLL = 0.1  # 막힌 put 이 취소/종료를 확인하는 간격
 _HEARTBEAT_SECONDS = 10
+
+
+def check_cancelled():
+    if _cancelled.get()():
+        raise Stopped
+
+
+def answer_metadata(label, run):
+    """Final AIMessage.response_metadata for a completed turn (optional Langfuse trace_id)."""
+    meta = {}
+    if label in ("v1", "v2"):
+        meta["chain_version"] = label
+    if run.get("course_history_reset"):
+        meta["course_history_reset"] = True
+    tid = run.get("trace_id")
+    if isinstance(tid, str) and tid:
+        meta["trace_id"] = tid
+    return meta
 
 
 class Stopped(Exception):
@@ -194,9 +207,7 @@ def stream_turn(thread, prefix, turns, human, produce, run, on_stop=None, label=
             answer = run["answer"]
             if not isinstance(answer, str) or not answer:
                 raise ValueError("agent returned no answer")
-            final = AIMessage(answer, id=str(uuid.uuid4()),
-                              response_metadata={**({"chain_version": label} if label in ("v1", "v2") else {}),
-                                                 **({"course_history_reset": True} if run.get("course_history_reset") else {})})
+            final = AIMessage(answer, id=str(uuid.uuid4()), response_metadata=answer_metadata(label, run))
             if owner.cancelled:  # 최종 저장(소유권) 전에 이긴 취소는 stopped
                 raise Stopped
         except GeneratorExit:

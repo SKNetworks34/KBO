@@ -30,5 +30,6 @@ langgraph==1.2.12
 langgraph-checkpoint==4.2.0
 langgraph-checkpoint-postgres==3.1.2
 psycopg-pool==3.3.3
+langfuse==5.3.0
 pandas
 numpy

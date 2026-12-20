@@ -5,6 +5,7 @@ from langchain_core.messages import AIMessage, HumanMessage
 from llm.models import AnswerFeedback
 from llm.serializer.feedback import public_feedback
 from llm.serializer.message import project_history
+from llm.service import langfuse_tracing
 from llm.service.chat_thread import ChatThread
 from llm.service.ownership import owned_session_queryset
 
@@ -31,12 +32,16 @@ def set_feedback(request, session_id, data):
         rows = AnswerFeedback.objects.filter(session=session, answer_id=answer_id)
         if data["rating"] is None:
             rows.delete()
+            sid, aid = session.id, answer_id
+            transaction.on_commit(lambda: langfuse_tracing.sync_feedback_score(
+                session_id=sid, answer_id=aid, trace_id=None, rating=None,
+            ))
             return None
         # Only persist metadata that actually exists on the stored final answer / turn.
         metadata = {}
         if answer.response_metadata.get("chain_version") in ("v1", "v2"):
             metadata["version"] = answer.response_metadata["chain_version"]
-        for key in ("model_name", "model", "run_id"):
+        for key in ("model_name", "model", "run_id", "trace_id"):
             value = answer.response_metadata.get(key)
             if isinstance(value, str) and value:
                 metadata[key] = value
@@ -49,4 +54,10 @@ def set_feedback(request, session_id, data):
             for key, value in changes.items():
                 setattr(row, key, value)
             row.save(update_fields=[*changes, "updated_at"])
+        sid, aid = session.id, answer_id
+        tid, rating = metadata.get("trace_id"), data["rating"]
+        reason, comment = data.get("reason") or "", data.get("comment") or ""
+        transaction.on_commit(lambda: langfuse_tracing.sync_feedback_score(
+            session_id=sid, answer_id=aid, trace_id=tid, rating=rating, reason=reason, comment=comment,
+        ))
         return public_feedback(row)
