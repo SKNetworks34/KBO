@@ -2,7 +2,6 @@
 import hashlib
 import hmac
 import logging
-import os
 import random
 from datetime import datetime, timedelta, timezone
 
