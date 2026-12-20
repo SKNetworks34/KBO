@@ -10,4 +10,4 @@ TOOLS = ("get_stadium", "search_places", "search_nearby_places", "search_tourism
 
 
 def build(model, tools_by_name):
-    return build_agent(model, [tools_by_name[n] for n in TOOLS], TRAVEL_RESEARCH_RULES)
+    return build_agent(model, [tools_by_name[n] for n in TOOLS], TRAVEL_RESEARCH_RULES, prompt_name="kbo/travel")

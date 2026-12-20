@@ -20,5 +20,6 @@ def build(model, tools_by_name):
     enabled = os.getenv("WEB_RESEARCH_ENABLED", "false").lower() == "true"
     tools = [t for t in direct_tools() if t.name == "jev_read_body"] if enabled else []
     return build_agent(research_model() if enabled else model, tools, RULES,
-                       extra_middleware=[ToolCallLimitMiddleware(run_limit=3)]
+                       extra_middleware=[ToolCallLimitMiddleware(run_limit=3)],
+                       prompt_name="kbo/web",
                        ).with_config(max_concurrency=1)

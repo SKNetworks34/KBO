@@ -5,7 +5,7 @@ import re
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel, Field
 
-from llm.v2.progress import config_kwargs
+from llm.service.prompts import call_kwargs, get_prompt
 from .editing import CREATION_RULES, EditPlan, InternalVenueRequest, Preference, RequestedVisit
 from llm.v2.nearby.lodging import Requirement
 
@@ -52,9 +52,9 @@ def interpret(question, stadium_code):
     # for evidence-dependent conditions, alternatives and accommodation rules.
     detailed = EXPLICIT_RESEARCH.search(question) or re.search(r"금연|흡연|반려|장애|인원|또는|혹은", question)
     response = llm(reasoning_effort="medium" if detailed else "low").with_structured_output(CreationPlan, method="json_schema").invoke([
-        SystemMessage(RULES),
+        SystemMessage(get_prompt("kbo/course-creation", RULES)),
         HumanMessage(json.dumps({"question": question, "stadiumCode": stadium_code}, ensure_ascii=False)),
-    ], **config_kwargs())
+    ], **call_kwargs())
     parsed = CreationPlan.model_validate(response).model_dump()
     from .catalog_conditions import course_scope
     for preference in parsed["request_preferences"]:

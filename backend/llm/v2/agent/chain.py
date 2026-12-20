@@ -74,6 +74,7 @@ def build_graph(model, tools_by_name):
     from ..middleware.attachment_context import jev_read_body
     tools = [*(tools_by_name[n] for n in TOOLS), *sub_agents.build(model, tools_by_name), present_planning_questions, jev_read_body]
     return build_agent(model, tools, MAIN_RULES, CAPABILITY_TOOLS, budget=MAIN_MODEL_CALL_BUDGET, run_jev=True,
+                       prompt_name="kbo/main",
                        fixed_tools=(*sub_agents.SPECIALISTS, present_planning_questions.name))
 
 

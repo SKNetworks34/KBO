@@ -16,12 +16,11 @@ import logging
 import time
 
 
-from llm.v2.progress import config_kwargs
-
 from llm.tools import knowledge
 from llm.v2.domain_tools import tools_for, visible_text
 from llm.v2.persona import FIXED
 from .prompts import SYSTEM
+from llm.service.prompts import call_kwargs, get_prompt
 
 log = logging.getLogger(__name__)
 
@@ -40,6 +39,7 @@ search_documents_tool = knowledge.search_documents_tool
 # ── LLM · Agent (서버 기동 후 1회 생성) ──────────────────────────────────────
 _llm = None
 _agent = None
+_agent_prompt = None
 
 def llm():
     global _llm
@@ -50,9 +50,11 @@ def llm():
     return _llm
 
 def agent():
-    global _agent
-    if _agent is None:
-        _agent = create_agent(model=llm(), tools=tools_for("venue"), system_prompt=SYSTEM)
+    global _agent, _agent_prompt
+    prompt = get_prompt("kbo/venue", SYSTEM)
+    if _agent is None or _agent_prompt != prompt:
+        _agent = create_agent(model=llm(), tools=tools_for("venue"), system_prompt=prompt)
+        _agent_prompt = prompt
     return _agent
 
 # ── 진입점 ──────────────────────────────────────────────────────────────────
@@ -90,7 +92,7 @@ def _answer(question, history=None, hint_stadium=None):
         t0 = time.perf_counter()
         result = agent().invoke(
             {"messages": messages},
-            **config_kwargs(recursion_limit=6),
+            **call_kwargs(recursion_limit=6),
         )
         timing["agent_ms"] = round((time.perf_counter() - t0) * 1000)
     finally:
