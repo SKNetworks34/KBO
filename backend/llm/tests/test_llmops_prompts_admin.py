@@ -125,8 +125,7 @@ class LlmopsPromptsAdminTests(TestCase):
         _enable()
         handler = _handler()
         admin = self.member(self.admin)
-        with patch("llm.service.langfuse_admin.httpx.get", side_effect=handler.get), \
-             patch("llm.service.langfuse_admin.httpx.request", side_effect=handler):
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=handler):
             listing = admin.get("/api/admin/llmops/prompts/catalog/", {"from": "2026-12-20", "to": "2026-12-21"})
             detail = admin.get("/api/admin/llmops/prompts/item/", {"name": "kbo/main", "left": "1", "right": "2"})
         self.assertEqual(listing.status_code, 200, listing.data)
@@ -146,8 +145,7 @@ class LlmopsPromptsAdminTests(TestCase):
         _enable()
         seen = []
         handler = _handler(seen=seen)
-        with patch("llm.service.langfuse_admin.httpx.get", side_effect=handler.get), \
-             patch("llm.service.langfuse_admin.httpx.request", side_effect=handler):
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=handler):
             listing = self.member(self.admin).get("/api/admin/llmops/prompts/catalog/")
         self.assertEqual(listing.status_code, 200, listing.data)
         prompt_gets = [row for row in seen if row[0] == "GET" and "/api/public/v2/prompts/" in row[1]]
@@ -157,8 +155,7 @@ class LlmopsPromptsAdminTests(TestCase):
     def test_http_error_is_not_zeroed(self):
         _enable()
         handler = _handler(fail=500)
-        with patch("llm.service.langfuse_admin.httpx.get", side_effect=handler.get), \
-             patch("llm.service.langfuse_admin.httpx.request", side_effect=handler):
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=handler):
             response = self.member(self.admin).get("/api/admin/llmops/prompts/catalog/")
         self.assertEqual(response.status_code, 502)
         self.assertNotEqual(response.data.get("results"), [])
@@ -168,8 +165,7 @@ class LlmopsPromptsAdminTests(TestCase):
         _enable()
         seen = []
         handler = _handler(seen=seen)
-        with patch("llm.service.langfuse_admin.httpx.get", side_effect=handler.get), \
-             patch("llm.service.langfuse_admin.httpx.request", side_effect=handler):
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=handler):
             response = self.member(self.admin).post(
                 "/api/admin/llmops/prompts/item/labels/",
                 {"name": "kbo/main", "version": 1, "labels": ["production"]},
@@ -186,8 +182,7 @@ class LlmopsPromptsAdminTests(TestCase):
         seen = []
         handler = _handler(seen=seen)
         admin = self.member(self.admin)
-        with patch("llm.service.langfuse_admin.httpx.get", side_effect=handler.get), \
-             patch("llm.service.langfuse_admin.httpx.request", side_effect=handler):
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=handler):
             preview = admin.get("/api/admin/llmops/prompts/item/preview/", {
                 "name": "kbo/main", "version": "2", "label": "production",
             })
@@ -211,8 +206,7 @@ class LlmopsPromptsAdminTests(TestCase):
         _enable()
         admin = self.member(self.admin)
         handler = _handler()
-        with patch("llm.service.langfuse_admin.httpx.get", side_effect=handler.get), \
-             patch("llm.service.langfuse_admin.httpx.request", side_effect=handler):
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=handler):
             off = admin.post("/api/admin/llmops/prompts/playground/run/", {
                 "name": "kbo/main", "version": 1, "model": "gpt-6-luna", "input": "hi",
             }, format="json")
@@ -220,8 +214,7 @@ class LlmopsPromptsAdminTests(TestCase):
         os.environ["LLMOPS_PLAYGROUND_ENABLED"] = "true"
         os.environ["LLMOPS_PLAYGROUND_DAILY_USD"] = "1"
         fake = {"output": "ok", "input_tokens": 3, "output_tokens": 2, "latency_ms": 12, "cost": 0.001}
-        with patch("llm.service.langfuse_admin.httpx.get", side_effect=handler.get), \
-             patch("llm.service.langfuse_admin.httpx.request", side_effect=handler), \
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=handler), \
              patch("llm.service.llmops_prompts._invoke", return_value=fake) as invoke:
             run = admin.post("/api/admin/llmops/prompts/playground/run/", {
                 "name": "kbo/main", "version": 1, "compare_version": 2, "model": "gpt-6-luna",
@@ -246,8 +239,7 @@ class LlmopsPromptsAdminTests(TestCase):
             day=datetime.now(timezone.utc).date(), scope="playground",
             defaults={"reserved_usd": 0, "spent_usd": Decimal("1")},
         )
-        with patch("llm.service.langfuse_admin.httpx.get", side_effect=handler.get), \
-             patch("llm.service.langfuse_admin.httpx.request", side_effect=handler):
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=handler):
             capped = admin.post("/api/admin/llmops/prompts/playground/run/", {
                 "name": "kbo/main", "version": 1, "model": "gpt-6-luna",
             }, format="json")

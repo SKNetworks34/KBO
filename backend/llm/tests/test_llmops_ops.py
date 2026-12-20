@@ -20,6 +20,10 @@ def _score(tid, value):
 
 
 @override_settings(ROOT_URLCONF="config.urls")
+def _via_request(fn):
+    return lambda method, url, **kw: fn(url, **kw)
+
+
 class LlmopsOpsApiTests(TestCase):
     def setUp(self):
         _clear_langfuse_env()
@@ -115,7 +119,7 @@ class LlmopsOpsApiTests(TestCase):
             if day == 8:
                 observations[-2]["level"] = "ERROR"
                 scores.append(_score(tid, 0))
-        with patch("llm.service.langfuse_admin.httpx.get", side_effect=self._handler(observations, scores)):
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(self._handler(observations, scores))):
             anomaly = admin.get("/api/admin/llmops/ops/anomalies/", {"from": "2026-12-17", "to": "2026-12-18", "metric": "cost", "multiplier": "2"})
             topics = admin.get("/api/admin/llmops/ops/topics/", {"from": "2026-12-18", "to": "2026-12-18", "limit": "10"})
         self.assertEqual(anomaly.status_code, 200, anomaly.data)
@@ -127,7 +131,7 @@ class LlmopsOpsApiTests(TestCase):
         self.assertTrue(topics.data["clusters"])
         self.assertTrue(topics.data["clusters"][0]["href"].startswith("/admin/llmops?trace_ids="))
         self.assertTrue(LlmopsTopicCache.objects.exists())
-        with patch("llm.service.langfuse_admin.httpx.get", side_effect=self._handler([], fail=500)):
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(self._handler([], fail=500))):
             failed = admin.get("/api/admin/llmops/ops/anomalies/", {"from": "2026-12-17", "to": "2026-12-18"})
         self.assertEqual(failed.status_code, 502)
         self.assertNotEqual(failed.data.get("days"), [])
@@ -185,7 +189,7 @@ class LlmopsOpsServiceTests(TestCase):
         class Boom:
             status_code = 500
 
-        with patch("llm.service.langfuse_admin.httpx.get", side_effect=fake_get), \
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(fake_get)), \
                 patch("llm.service.llmops_ops.socket.getaddrinfo", return_value=[(0, 0, 0, "", ("8.8.8.8", 443))]), \
                 patch("llm.service.llmops_ops.send_webhook", return_value=200) as post:
             first = llmops_ops.evaluate_rule(rule)
@@ -195,7 +199,7 @@ class LlmopsOpsServiceTests(TestCase):
         self.assertEqual(post.call_count, 1)
         self.assertEqual(LlmopsAlertEvent.objects.filter(ok=True).count(), 1)
         rule.events.all().delete()
-        with patch("llm.service.langfuse_admin.httpx.get", side_effect=fake_get), \
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(fake_get)), \
                 patch("llm.service.llmops_ops.socket.getaddrinfo", return_value=[(0, 0, 0, "", ("8.8.8.8", 443))]), \
                 patch("llm.service.llmops_ops.send_webhook", side_effect=llmops_ops.OpsError("webhook HTTP 500", 502)):
             failed = llmops_ops.evaluate_rule(rule)
@@ -219,7 +223,7 @@ class LlmopsOpsServiceTests(TestCase):
             return _Resp(404, {"message": url})
 
         os.environ.pop("LLMOPS_TOPICS_EMBED", None)
-        with patch("llm.service.langfuse_admin.httpx.get", side_effect=fake_get), \
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(fake_get)), \
                 patch("llm.v2.club.retrieval.embed_many", side_effect=AssertionError("embed")):
             payload = llmops_ops.topics({"from": "2026-12-20", "to": "2026-12-21", "embed": "1"}, refresh=True)
         self.assertEqual(payload["method"], "keyword")

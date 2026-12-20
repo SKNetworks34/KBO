@@ -35,6 +35,10 @@ class _Resp:
         return self._payload
 
 
+def _via_request(fn):
+    return lambda method, url, **kw: fn(url, **kw)
+
+
 def _obs(oid, trace, **extra):
     row = {
         "id": oid, "traceId": trace, "type": extra.get("type", "CHAIN"), "name": extra.get("name", "LangGraph"),
@@ -167,7 +171,7 @@ class LlmopsAdminApiTests(TestCase):
             {"id": "s1", "name": "user_feedback", "value": 1, "subject": {"kind": "trace", "id": "t1"}},
             {"id": "s2", "name": "user_feedback", "value": 0, "subject": {"kind": "trace", "id": "t2"}},
         ]
-        with patch("llm.service.langfuse_admin.httpx.get", side_effect=self._handler(self._sample(), scores)):
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(self._handler(self._sample(), scores))):
             response = admin.get(self.path, {"from": "2026-12-20", "to": "2026-12-21"})
         self.assertEqual(response.status_code, 200, response.data)
         data = response.data
@@ -191,7 +195,7 @@ class LlmopsAdminApiTests(TestCase):
     def test_http_error_is_not_zeroed(self):
         _enable()
         admin = self.member(self.admin)
-        with patch("llm.service.langfuse_admin.httpx.get", side_effect=self._handler([], fail=500)):
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(self._handler([], fail=500))):
             response = admin.get(self.path)
         self.assertEqual(response.status_code, 502)
         self.assertNotEqual(response.data.get("traces"), 0)
@@ -201,9 +205,9 @@ class LlmopsAdminApiTests(TestCase):
         _enable()
         admin = self.member(self.admin)
         sample = self._sample()
-        with patch("llm.service.langfuse_admin.httpx.get", side_effect=self._handler(sample, [
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(self._handler(sample, [
             {"id": "s1", "name": "user_feedback", "value": 1, "dataType": "NUMERIC", "subject": {"kind": "trace", "id": "t1"}},
-        ])):
+        ]))):
             detail = admin.get("/api/admin/llmops/traces/t1/")
             logs = admin.get("/api/admin/llmops/logs/")
             listing = admin.get("/api/admin/llmops/traces/", {"jev_allowed": "false"})
@@ -250,7 +254,7 @@ class LlmopsAdminApiTests(TestCase):
     def test_invalid_trace_id_is_400(self):
         _enable()
         admin = self.member(self.admin)
-        with patch("llm.service.langfuse_admin.httpx.get", side_effect=self._handler(self._sample())):
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(self._handler(self._sample()))):
             for trace_id in ("bad id", "a" * 129, "trace.x", "한글"):
                 response = admin.get(f"/api/admin/llmops/traces/{trace_id}/")
                 self.assertEqual(response.status_code, 400, trace_id)
@@ -260,7 +264,7 @@ class LlmopsAdminApiTests(TestCase):
     def test_negative_cursor_is_400(self):
         _enable()
         admin = self.member(self.admin)
-        with patch("llm.service.langfuse_admin.httpx.get", side_effect=self._handler(self._sample())):
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(self._handler(self._sample()))):
             traces = admin.get("/api/admin/llmops/traces/", {"cursor": "-1"})
             logs = admin.get("/api/admin/llmops/logs/", {"cursor": "-3"})
         self.assertEqual(traces.status_code, 400)
@@ -273,7 +277,7 @@ class LlmopsAdminApiTests(TestCase):
         sample[1]["promptName"] = "kbo/chat"
         sample[1]["promptVersion"] = 2
         scores = [{"id": "s2", "name": "user_feedback", "value": 0, "subject": {"kind": "trace", "id": "t2"}}]
-        with patch("llm.service.langfuse_admin.httpx.get", side_effect=self._handler(sample, scores)):
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(self._handler(sample, scores))):
             by_cap = admin.get("/api/admin/llmops/traces/", {"capability": "standings"})
             by_model = admin.get("/api/admin/llmops/traces/", {"model": "gpt-test"})
             slow = admin.get("/api/admin/llmops/traces/", {"min_latency": "500"})
@@ -302,7 +306,7 @@ class LlmopsAdminApiTests(TestCase):
                            start="2026-12-20T15:00:00.020Z", end="2026-12-20T15:00:00.080Z"))
         sample.append(_obs("b4", "t2", type="TOOL", name="get_standings", parent="b1",
                            start="2026-12-20T15:01:00.020Z", end="2026-12-20T15:01:00.040Z"))
-        with patch("llm.service.langfuse_admin.httpx.get", side_effect=self._handler(sample)):
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(self._handler(sample))):
             response = admin.get(self.path, {"from": "2026-12-20", "to": "2026-12-21"})
         self.assertEqual(response.status_code, 200, response.data)
         data = response.data
@@ -318,7 +322,7 @@ class LlmopsAdminApiTests(TestCase):
         self.assertEqual(data["course_paths"]["direct_key"], "response_metadata.course_direct")
         self.assertEqual(data["course_paths"]["request_key"], "course_request")
         detail = None
-        with patch("llm.service.langfuse_admin.httpx.get", side_effect=self._handler(sample)):
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(self._handler(sample))):
             detail = admin.get("/api/admin/llmops/traces/t1/")
         gen = next(child for child in detail.data["tree"][0]["children"] if child["name"] == "ChatOpenAI")
         self.assertIn("cost_input", gen)
@@ -335,7 +339,7 @@ class LlmopsAdminServiceTests(TestCase):
     def test_empty_body_success_is_empty_payload(self):
         _enable()
         self.addCleanup(_clear_langfuse_env)
-        with patch("llm.service.langfuse_admin.httpx.get", return_value=_Resp(200, None)):
+        with patch("llm.service.langfuse_admin.httpx.request", return_value=_Resp(200, None)):
             self.assertEqual(langfuse_admin.request("GET", "/api/public/x"), {})
 
     def test_host_policy_and_cursor_through_empty_page(self):

@@ -155,7 +155,7 @@ def request(method, path, params=None, json=None, missing=None, error=None):
         kw["json"] = json
     url = os.environ["LANGFUSE_HOST"].rstrip("/") + path
     try:
-        response = httpx.get(url, **kw) if method == "GET" else httpx.request(method, url, **kw)
+        response = httpx.request(method, url, **kw)
     except httpx.HTTPError as exc:
         raise error("Langfuse에 연결하지 못했습니다.") from exc
     if response.status_code == 404 and missing:

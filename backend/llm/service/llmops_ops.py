@@ -418,7 +418,6 @@ def topics(params, refresh=False):
             token = llmops_budget.reserve("topics_embed", len(items), EMBED_DAILY_CAP)  # units: embedded questions
         except llmops_budget.BudgetExceeded as exc:
             raise OpsError("임베딩 일 상한을 넘었습니다.", 429) from exc
-        embed_count = 0
         try:
             clusters, embed_count = cluster_embed(items) if items else ([], 0)
         finally:
