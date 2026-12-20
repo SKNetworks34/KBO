@@ -3,8 +3,42 @@ import hashlib
 import hmac
 import logging
 import os
+import re
 
 log = logging.getLogger(__name__)
+
+# Langfuse 5.3.0 MaskFunction: mask(*, data, **kwargs) -> JSON-serializable data.
+_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+_RRN = re.compile(r"(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])-?[1-4]\d{6}(?!\d)")
+_PHONE = re.compile(
+    r"(?<!\d)(?:\+82[-\s]?|0)1[016789][-\s]?\d{3,4}[-\s]?\d{4}(?!\d)"
+    r"|(?<!\d)0\d{1,2}[-\s]\d{3,4}[-\s]\d{4}(?!\d)"
+)
+
+
+def mask_pii(*, data, **kwargs):
+    return _mask_value(data)
+
+
+def _mask_value(value):
+    if isinstance(value, str):
+        value = _EMAIL.sub("[EMAIL]", value)
+        value = _RRN.sub("[RRN]", value)
+        return _PHONE.sub("[PHONE]", value)
+    if isinstance(value, dict):
+        return {key: _mask_value(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [_mask_value(item) for item in value]
+    if isinstance(value, tuple):
+        return tuple(_mask_value(item) for item in value)
+    return value
+
+
+def _ensure_mask():
+    if not configured():
+        return
+    from langfuse import Langfuse
+    Langfuse(mask=mask_pii)
 
 
 def configured():
@@ -63,6 +97,7 @@ def callback_config(session=None):
     try:
         from langfuse.langchain import CallbackHandler
 
+        _ensure_mask()
         handler = CallbackHandler()
 
         def _attach(start):
@@ -159,6 +194,7 @@ def trace_search(name, query, run, summarize):
 
 
 def client():
+    _ensure_mask()
     from langfuse import get_client
     return get_client()
 
