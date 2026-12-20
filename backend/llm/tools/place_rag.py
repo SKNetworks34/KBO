@@ -12,13 +12,27 @@ class PlaceRagInput(ToolInput):
 
 
 def search_place_knowledge(query="", stadium_code=None, kind=None, keyword_term="", place_id=None):
-    from travel.place_rag import retrieve
-    result = retrieve(query, stadium_code=stadium_code, kind=kind)
-    if keyword_term:
-        from travel.place_keyword_memory import retrieve_keyword_memory
-        result = {**result, "keyword_memory": retrieve_keyword_memory(
-            keyword_term, stadium_code=stadium_code, kind=kind, place_id=place_id)}
-    return result
+    from llm.service import langfuse_tracing
+
+    def run():
+        from travel.place_rag import retrieve
+        result = retrieve(query, stadium_code=stadium_code, kind=kind)
+        if keyword_term:
+            from travel.place_keyword_memory import retrieve_keyword_memory
+            result = {**result, "keyword_memory": retrieve_keyword_memory(
+                keyword_term, stadium_code=stadium_code, kind=kind, place_id=place_id)}
+        return result
+
+    def summarize(result):
+        rows = result.get("hits") or result.get("items") or result.get("places") or []
+        if isinstance(result, dict) and not rows:
+            rows = [{"id": result.get("place_id") or result.get("id"), "content": str(result)[:200]}]
+        return langfuse_tracing.preview_hits(rows if isinstance(rows, list) else [])
+
+    return langfuse_tracing.trace_search(
+        "place_rag.search", {"query": query, "stadium_code": stadium_code, "kind": kind},
+        run, summarize,
+    )
 
 
 def create_place_rag_tool():

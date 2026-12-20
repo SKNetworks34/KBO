@@ -9,4 +9,4 @@ TOOLS = ("search_courses", "get_course", "get_stadium", "search_places")
 
 
 def build(model, tools_by_name):
-    return build_agent(model, [tools_by_name[n] for n in TOOLS], PLACE_DATA_RULES)
+    return build_agent(model, [tools_by_name[n] for n in TOOLS], PLACE_DATA_RULES, prompt_name="kbo/place")

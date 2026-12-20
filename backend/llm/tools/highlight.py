@@ -112,6 +112,20 @@ def create_highlight_tools():
 
     def search_highlight_scenes(player_name=None, pitcher_name=None, team_code=None, opponent_team_code=None, event=None,
                                 date_from=None, date_to=None, limit=None):
+        from llm.service import langfuse_tracing
+        query = {"player_name": player_name, "pitcher_name": pitcher_name, "team_code": team_code,
+                 "opponent_team_code": opponent_team_code, "event": event,
+                 "date_from": str(date_from) if date_from else None, "date_to": str(date_to) if date_to else None,
+                 "limit": limit}
+        return langfuse_tracing.trace_search(
+            "highlight.search_scenes", query,
+            lambda: _search_highlight_scenes(player_name, pitcher_name, team_code, opponent_team_code,
+                                             event, date_from, date_to, limit),
+            langfuse_tracing.preview_highlight,
+        )
+
+    def _search_highlight_scenes(player_name=None, pitcher_name=None, team_code=None, opponent_team_code=None, event=None,
+                                 date_from=None, date_to=None, limit=None):
         """저장된 KBO 하이라이트 장면을 선수·팀·이벤트·날짜로 찾는다(최신 경기 우선).
 
         투수 칸은 분석 모델이 자주 비우고, 사용자가 기억하는 날짜는 틀리기도 한다. 그래서 결과가 없으면 투수 → 날짜
@@ -203,6 +217,19 @@ def create_highlight_tools():
 
     def search_highlight_rag(query, team_code=None, opponent_team_code=None, event=None, date_from=None, date_to=None,
                              limit=None, recent_first=False):
+        from llm.service import langfuse_tracing
+        payload = {"query": query, "team_code": team_code, "opponent_team_code": opponent_team_code,
+                   "event": event, "date_from": str(date_from) if date_from else None,
+                   "date_to": str(date_to) if date_to else None, "limit": limit, "recent_first": recent_first}
+        return langfuse_tracing.trace_search(
+            "highlight.search_rag", payload,
+            lambda: _search_highlight_rag(query, team_code, opponent_team_code, event, date_from, date_to,
+                                          limit, recent_first),
+            langfuse_tracing.preview_highlight,
+        )
+
+    def _search_highlight_rag(query, team_code=None, opponent_team_code=None, event=None, date_from=None, date_to=None,
+                              limit=None, recent_first=False):
         """하이라이트 RAG: 질문을 임베딩해 Qdrant 장면 설명 색인에서 의미가 가까운 장면을 찾는다(가까운 순).
         recent_first 이고 날짜가 없으면 분석된 경기 날짜를 최근부터 하루씩 찾아, 처음 장면이 나온 날의 결과를 돌려준다."""
         from llm import highlight_vectors

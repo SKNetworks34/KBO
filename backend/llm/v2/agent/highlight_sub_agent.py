@@ -115,4 +115,4 @@ def build(model, tools_by_name):
     from django.conf import settings
     if getattr(settings, "HIGHLIGHT_MULTIMODAL_CORPUS", ""):
         return MultimodalAgent()
-    return build_agent(model, [tools_by_name[n] for n in TOOLS], HIGHLIGHT_RULES)
+    return build_agent(model, [tools_by_name[n] for n in TOOLS], HIGHLIGHT_RULES, prompt_name="kbo/highlight")

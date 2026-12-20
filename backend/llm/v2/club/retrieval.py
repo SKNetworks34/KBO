@@ -42,10 +42,20 @@ def embed_many(texts: list[str]) -> list[list[float]]:
 def search(qvec, k=5, stadium=None, categories=None, ef_search=EF_SEARCH, must_text=None):
     """벡터 검색. 반환 (rows, ms). rows 는 dict 목록 (doc_id·stadium·category·status·evidence_type·updated_at·content·dist)"""
     from llm import vector_store
-    t0 = time.perf_counter()
-    rows = [vector_store.legacy_row(doc) for doc in vector_store.search(
-        qvec, k=k, stadium=stadium, categories=categories, must_text=must_text, ef_search=ef_search)]
-    return rows, (time.perf_counter() - t0) * 1000
+    from llm.service import langfuse_tracing
+
+    def run():
+        t0 = time.perf_counter()
+        rows = [vector_store.legacy_row(doc) for doc in vector_store.search(
+            qvec, k=k, stadium=stadium, categories=categories, must_text=must_text, ef_search=ef_search)]
+        return rows, (time.perf_counter() - t0) * 1000
+
+    return langfuse_tracing.trace_search(
+        "club.retrieval.search",
+        {"k": k, "stadium": stadium, "categories": categories, "must_text": must_text},
+        run,
+        lambda result: langfuse_tracing.preview_hits(result[0]),
+    )
 
 
 # ── 하이브리드: 벡터 후보를 키워드 일치로 다시 줄 세우기 ───────────────────────
