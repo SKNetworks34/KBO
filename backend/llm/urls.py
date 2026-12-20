@@ -12,6 +12,11 @@ from llm.views.llmops_prompts import (
     LlmopsPlaygroundRunView, LlmopsPlaygroundView, LlmopsPromptCatalogView, LlmopsPromptDetailView,
     LlmopsPromptLabelsView, LlmopsPromptPreviewView, LlmopsPromptReplayView, LlmopsPromptVersionView,
 )
+from llm.views.llmops_eval import (
+    LlmopsEvalCompareView, LlmopsEvalDatasetAddView, LlmopsEvalDatasetDetailView, LlmopsEvalDatasetsView,
+    LlmopsEvalExperimentsView, LlmopsEvalJudgeView, LlmopsEvalQueueAddView, LlmopsEvalQueueItemView,
+    LlmopsEvalQueueView, LlmopsEvalReviewView, LlmopsEvalRulesView,
+)
 from llm.views.sesstion import ChatRoomDetailView, ChatRoomListView
 
 """v1/v2 공통 채팅 URL. config/urls.py 는 plain path("api/", include("llm.urls")) 로 여기를
@@ -55,6 +60,18 @@ urlpatterns = [
     path("admin/llmops/prompts/playground/", LlmopsPlaygroundView.as_view(), name="admin-llmops-playground"),
     path("admin/llmops/prompts/playground/run/", LlmopsPlaygroundRunView.as_view(), name="admin-llmops-playground-run"),
     path("admin/llmops/prompts/replay/", LlmopsPromptReplayView.as_view(), name="admin-llmops-prompt-replay"),
+    path("admin/llmops/evals/queue/", LlmopsEvalQueueView.as_view(), name="admin-llmops-evals-queue"),
+    path("admin/llmops/evals/queue/<str:item_id>/", LlmopsEvalQueueItemView.as_view(), name="admin-llmops-evals-queue-item"),
+    path("admin/llmops/evals/queue/<str:item_id>/review/", LlmopsEvalReviewView.as_view(), name="admin-llmops-evals-review"),
+    path("admin/llmops/evals/rules/", LlmopsEvalRulesView.as_view(), name="admin-llmops-evals-rules"),
+    path("admin/llmops/evals/queue-items/", LlmopsEvalQueueAddView.as_view(), name="admin-llmops-evals-queue-items"),
+    path("admin/llmops/evals/datasets/", LlmopsEvalDatasetsView.as_view(), name="admin-llmops-evals-datasets"),
+    path("admin/llmops/evals/datasets/<str:name>/", LlmopsEvalDatasetDetailView.as_view(), name="admin-llmops-evals-dataset"),
+    path("admin/llmops/evals/dataset-items/", LlmopsEvalDatasetAddView.as_view(), name="admin-llmops-evals-dataset-items"),
+    path("admin/llmops/evals/experiments/", LlmopsEvalExperimentsView.as_view(), name="admin-llmops-evals-experiments"),
+    path("admin/llmops/evals/experiments/compare/", LlmopsEvalCompareView.as_view(), name="admin-llmops-evals-compare"),
+    path("admin/llmops/evals/judge/", LlmopsEvalJudgeView.as_view(), name="admin-llmops-evals-judge"),
+    path("v2/chat/admin/llmops/evals/queue-items/", LlmopsEvalQueueAddView.as_view(), name="v2-admin-llmops-evals-queue-items"),
     path("v2/chat/tool-groups/", ToolGroupsView.as_view()),
     path("v2/chat/sessions/<uuid:session_id>/attachments/", ChatAttachmentView.as_view()),
     path("v2/chat/sessions/<uuid:session_id>/attachments/<uuid:attachment_id>/", ChatAttachmentDetailView.as_view()),
