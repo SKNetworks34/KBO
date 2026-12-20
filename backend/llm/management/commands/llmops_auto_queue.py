@@ -14,5 +14,5 @@ class Command(BaseCommand):
         result = llmops_eval.auto_queue(dry_run=options["dry_run"], queue_name=options["queue"])
         prefix = "dry-run: " if options["dry_run"] else ""
         self.stdout.write(
-            f"{prefix}candidates {result['unique']} added {result['added']} p95 {result['p95_ms']}"
+            f"{prefix}candidates {result['unique']} added {result['added']} p95 {result['p95_ms']} truncated {result['truncated']}"
         )

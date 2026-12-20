@@ -7,11 +7,12 @@ import random
 from datetime import datetime, timedelta, timezone
 
 from django.conf import settings
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils import timezone as dj_tz
 
 from llm.models import AnswerFeedback, LlmopsEvalConfig, LlmopsReviewLock
-from llm.service import langfuse_admin, langfuse_tracing
+from llm.service import langfuse_admin, langfuse_tracing, llmops_budget, prompts
+from llm.service.llmops_prompts import RATES
 from llm.management.commands.queue_feedback_reviews import (
     CATEGORIES, DEFAULT_QUEUE, SCORE_CONFIG, _queue, _queued_trace_ids, _score_config_id,
 )
@@ -62,7 +63,8 @@ def _cfg(key, default):
 
 
 def rules():
-    stored = _cfg("auto_queue", DEFAULT_RULES).value
+    row = LlmopsEvalConfig.objects.filter(key="auto_queue").first()
+    stored = row.value if row else DEFAULT_RULES
     out = {}
     for name in RULES:
         item = stored.get(name) if isinstance(stored, dict) else None
@@ -117,15 +119,11 @@ def _window(days=7):
     return end - timedelta(days=days), end
 
 
-def _queue_obj(lf, name=DEFAULT_QUEUE):
-    return _queue(lf, name)
-
-
 def queue_trace(trace_id, user=None, queue_name=DEFAULT_QUEUE):
     if not langfuse_admin.TRACE_ID.match(trace_id or ""):
         raise LlmopsEvalError("trace_id가 올바르지 않습니다.", 400)
     lf = _lf()
-    queue = _queue_obj(lf, queue_name)
+    queue = _queue(lf, queue_name)
     existing = _queued_trace_ids(lf, queue.id)
     added = False
     if trace_id not in existing:
@@ -173,7 +171,7 @@ def auto_queue(dry_run=False, queue_name=DEFAULT_QUEUE):
     if dry_run:
         return result
     lf = _lf()
-    queue = _queue_obj(lf, queue_name)
+    queue = _queue(lf, queue_name)
     existing = _queued_trace_ids(lf, queue.id)
     added = 0
     for tid in ids:
@@ -187,7 +185,6 @@ def auto_queue(dry_run=False, queue_name=DEFAULT_QUEUE):
 
 
 def _items(lf, queue_id, status=None):
-    kwargs = {"page": 1, "limit": 100}
     rows = []
     page = 1
     while True:
@@ -207,9 +204,10 @@ def _item_status(item):
     return str(getattr(item, "status", "") or "").upper()
 
 
-def list_queue(params=None):
+def list_queue(user=None):
     lf = _lf()
-    queue = _queue_obj(lf)
+    queue = _queue(lf, DEFAULT_QUEUE)
+    me = reviewer_hash(user) if user is not None else None
     items = _items(lf, queue.id)
     pending = [i for i in items if _item_status(i) == "PENDING"]
     done = [i for i in items if _item_status(i) == "COMPLETED"]
@@ -220,7 +218,7 @@ def list_queue(params=None):
         lock = locks.get(item.id)
         return {
             "id": item.id, "trace_id": item.object_id, "status": _item_status(item),
-            "locked": bool(lock), "locked_by_me": False,
+            "locked": bool(lock), "locked_by_me": bool(lock and lock.reviewer == me),
         }
     return {
         "configured": True, "queue_id": queue.id, "queue": queue.name,
@@ -234,14 +232,17 @@ def list_queue(params=None):
 def _lock(item_id, queue_id, reviewer):
     now = dj_tz.now()
     expires = now + timedelta(seconds=LOCK_TTL)
-    with transaction.atomic():
-        LlmopsReviewLock.objects.filter(expires_at__lt=now).delete()
-        current = LlmopsReviewLock.objects.select_for_update().filter(item_id=item_id).first()
-        if current and current.reviewer != reviewer and current.expires_at > now:
-            raise LlmopsEvalError("다른 관리자가 이 항목을 검수 중입니다.", 409)
-        LlmopsReviewLock.objects.update_or_create(
-            item_id=item_id, defaults={"queue_id": queue_id, "reviewer": reviewer, "expires_at": expires},
-        )
+    try:
+        with transaction.atomic():
+            LlmopsReviewLock.objects.filter(expires_at__lt=now).delete()
+            current = LlmopsReviewLock.objects.select_for_update().filter(item_id=item_id).first()
+            if current and current.reviewer != reviewer and current.expires_at > now:
+                raise LlmopsEvalError("다른 관리자가 이 항목을 검수 중입니다.", 409)
+            LlmopsReviewLock.objects.update_or_create(
+                item_id=item_id, defaults={"queue_id": queue_id, "reviewer": reviewer, "expires_at": expires},
+            )
+    except IntegrityError as exc:
+        raise LlmopsEvalError("다른 관리자가 이 항목을 검수 중입니다.", 409) from exc
     return expires
 
 
@@ -268,9 +269,15 @@ def _answer(detail):
     return walk(detail.get("tree") or [])
 
 
+def _check_item_id(item_id):
+    if not langfuse_admin.TRACE_ID.match(item_id or ""):
+        raise LlmopsEvalError("item_id가 올바르지 않습니다.", 400)
+
+
 def open_item(item_id, user):
+    _check_item_id(item_id)
     lf = _lf()
-    queue = _queue_obj(lf)
+    queue = _queue(lf, DEFAULT_QUEUE)
     item = lf.api.annotation_queues.get_queue_item(queue.id, item_id)
     if _item_status(item) != "PENDING":
         raise LlmopsEvalError("대기 중인 항목이 아닙니다.", 409)
@@ -292,8 +299,9 @@ def submit_review(item_id, user, verdict, memo=""):
     memo = memo if isinstance(memo, str) else ""
     if len(memo) > 2000:
         raise LlmopsEvalError("메모가 너무 깁니다.", 400)
+    _check_item_id(item_id)
     lf = _lf()
-    queue = _queue_obj(lf)
+    queue = _queue(lf, DEFAULT_QUEUE)
     item = lf.api.annotation_queues.get_queue_item(queue.id, item_id)
     reviewer = reviewer_hash(user)
     lock = LlmopsReviewLock.objects.filter(item_id=item_id).first()
@@ -316,8 +324,8 @@ def submit_review(item_id, user, verdict, memo=""):
     lf.api.annotation_queues.update_queue_item(queue.id, item.id, status="COMPLETED")
     LlmopsReviewLock.objects.filter(item_id=item_id).delete()
     _audit("review", user, item_id=item_id, trace_id=item.object_id, verdict=verdict)
-    listing = list_queue()
-    nxt = listing["results"][0]["id"] if listing["results"] else None
+    listing = list_queue(user)
+    nxt = next((r["id"] for r in listing["results"] if not r["locked"] or r["locked_by_me"]), None)
     return {"saved": True, "next_id": nxt, "progress": listing["progress"], "pending": listing["pending"]}
 
 
@@ -377,7 +385,7 @@ def add_dataset_item(user, dataset, trace_id, item_id=None):
     if not dataset or "/" in dataset:
         raise LlmopsEvalError("데이터셋 이름이 올바르지 않습니다.", 400)
     lf = _lf()
-    queue = _queue_obj(lf)
+    queue = _queue(lf, DEFAULT_QUEUE)
     verdict = _verdict_for(lf, trace_id, queue.id)
     if not verdict:
         raise LlmopsEvalError("검수 판정이 있는 항목만 데이터셋에 넣을 수 있습니다.", 400)
@@ -400,20 +408,6 @@ def add_dataset_item(user, dataset, trace_id, item_id=None):
     return {"added": True, "dataset": dataset, "trace_id": trace_id, "verdict": verdict}
 
 
-def _spend_key(kind):
-    return f"spend:{kind}:{datetime.now(timezone.utc).date().isoformat()}"
-
-
-def _charge(kind, amount, budget):
-    row = _cfg(_spend_key(kind), {"used": 0.0})
-    used = float((row.value or {}).get("used") or 0)
-    if used + amount > budget:
-        raise LlmopsEvalError("일 비용 상한을 넘습니다.", 429)
-    row.value = {"used": round(used + amount, 8)}
-    row.save(update_fields=["value", "updated_at"])
-    return row.value["used"]
-
-
 def _prompt_for_label(lf, label):
     listed = list(langfuse_tracing.paged(lambda page, limit: lf.api.prompts.list(page=page, limit=limit, label=label)))
     names = [getattr(row, "name", None) for row in listed if getattr(row, "name", None)]
@@ -427,65 +421,146 @@ def _prompt_for_label(lf, label):
     return found
 
 
-def _run_turn(question):
+def _usage_cost(usage):
+    """USD from {model: usage_metadata}. None (never 0) when usage or a model's rate is unknown."""
+    total = 0.0
+    for model, meta in (usage or {}).items():
+        rate = next((v for k, v in RATES.items() if (model or "").startswith(k)), None)
+        if rate is None:
+            return None
+        total += (int(meta.get("input_tokens") or 0) * rate["input"] + int(meta.get("output_tokens") or 0) * rate["output"]) / 1_000_000
+    return round(total, 8) if usage else None
+
+
+def _run_turn(question, label):
+    from langchain_core.callbacks import get_usage_metadata_callback
     from langchain_core.messages import HumanMessage
     from llm.v2.agent.chain import get_graph
     from llm.v2.agent.common import final_text
+    from llm.v2.course import evidence_memory
+    # Experiments read the shared evidence cache but never write it (external tools still run: cost/quota).
+    tokens = (prompts.prompt_label.set(label or "production"), evidence_memory.read_only.set(True))
     started = datetime.now(timezone.utc)
-    result = get_graph().invoke({"messages": [HumanMessage(str(question or ""))]})
+    try:
+        with get_usage_metadata_callback() as usage:
+            result = get_graph().invoke({"messages": [HumanMessage(str(question or ""))]})
+    finally:
+        prompts.prompt_label.reset(tokens[0])
+        evidence_memory.read_only.reset(tokens[1])
     latency = int((datetime.now(timezone.utc) - started).total_seconds() * 1000)
     text = final_text(result) if isinstance(result, dict) else str(result or "")
-    return {"output": text, "latency_ms": latency, "cost": 0.0, "score": 1.0 if text else 0.0}
+    return {"output": text, "latency_ms": latency, "cost": _usage_cost(usage.usage_metadata)}
 
 
-def run_experiment_job(dataset, prompt_label, user=None, baseline=None):
+def _aggregate(rows):
+    scores = [r["score"] for r in rows if r.get("score") is not None]
+    latencies = [r["latency_ms"] for r in rows if r.get("latency_ms") is not None]
+    costs = [r.get("cost") for r in rows]
+    return {
+        "score": round(sum(scores) / len(scores), 4) if scores else None,
+        "cost": round(sum(costs), 8) if rows and None not in costs else None,
+        "latency_ms": int(sum(latencies) / len(latencies)) if latencies else None,
+    }
+
+
+def _remote_run(name):
+    """Baseline run read back from Langfuse experiments API (list_items), so it need not exist locally."""
+    lf = _lf()
+    start, end = _window(90)
+    items, cursor = [], None
+    while True:
+        try:
+            resp = lf.api.experiments.list_items(
+                from_start_time=start, to_start_time=end, experiment_name=name,
+                fields="core,io,scores", limit=100, cursor=cursor,
+            )
+        except Exception as exc:
+            raise LlmopsEvalError("기준선 실험을 읽지 못했습니다.") from exc
+        items.extend(getattr(resp, "data", None) or [])
+        cursor = getattr(getattr(resp, "meta", None), "cursor", None)
+        if not cursor:
+            break
+    if not items:
+        raise LlmopsEvalError("기준선 실험을 찾지 못했습니다.", 404)
+    rows = []
+    for item in items:
+        score = next((s.value for s in getattr(item, "scores", None) or []
+                      if s.name == "experiment_score" and isinstance(s.value, (int, float))), None)
+        out = item.output if isinstance(item.output, dict) else {}
+        rows.append({"item_id": item.experiment_item_id, "score": score, "cost": out.get("cost"), "latency_ms": out.get("latency_ms")})
+    return {"run_name": name, "items": rows, **_aggregate(rows)}
+
+
+def _run_summary(name):
+    row = LlmopsEvalConfig.objects.filter(key=f"experiment:{name}").first()
+    return row.value if row else _remote_run(name)
+
+
+def _judged_turn(question, answer):
+    """judge_verdict dict or None when judge is off or over its daily cap."""
+    if not _flag("LLMOPS_JUDGE_ENABLED"):
+        return None
+    try:
+        return _judge_reserved(question, answer)
+    except LlmopsEvalError:
+        return None
+
+
+def run_experiment_job(dataset, prompt_label, user=None, baseline=None, base=None):
     if not _flag("LLMOPS_EXPERIMENT_ENABLED"):
         raise LlmopsEvalError("실험 실행이 꺼져 있습니다.", 409)
+    if baseline and base is None:
+        base = _run_summary(baseline)  # before any spend: a missing baseline must fail for free
     budget = _float_env("LLMOPS_EXPERIMENT_DAILY_BUDGET", 0.0)
     per = _float_env("LLMOPS_EXPERIMENT_COST_PER_ITEM", 0.05)
     lf = _lf()
     ds = lf.get_dataset(dataset)
     items = list(getattr(ds, "items", None) or [])
-    _charge("experiment", per * max(1, len(items)), budget)
-    prompts = _prompt_for_label(lf, prompt_label) if prompt_label else []
-    run_name = f"{dataset}:{prompt_label or 'default'}:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+    try:
+        token = llmops_budget.reserve("experiment", per * max(1, len(items)), budget)
+    except llmops_budget.BudgetExceeded as exc:
+        raise LlmopsEvalError("일 비용 상한을 넘습니다.", 429) from exc
+    charged = [0.0]
+    try:
+        prompts_found = _prompt_for_label(lf, prompt_label) if prompt_label else []
+        run_name = f"{dataset}:{prompt_label or 'default'}:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
 
-    def task(*, item, **kwargs):
-        question = getattr(item, "input", None)
-        if isinstance(question, dict):
-            question = question.get("question") or question.get("input") or question
-        return _run_turn(question)
+        def task(*, item, **kwargs):
+            question = getattr(item, "input", None)
+            if isinstance(question, dict):
+                question = question.get("question") or question.get("input") or question
+            turn = _run_turn(question, prompt_label)
+            # unpriced turns are charged at the reserved per-item amount, but reported as None
+            charged[0] += per if turn["cost"] is None else turn["cost"]
+            judged = _judged_turn(str(question or ""), turn["output"])
+            turn["score"] = None if judged is None else 1.0 if judged["verdict"] == "correct" else 0.0
+            return turn
 
-    def score_output(*, output, **kwargs):
-        text = output.get("output") if isinstance(output, dict) else output
-        from langfuse import Evaluation
-        return Evaluation(name="experiment_score", value=1.0 if text else 0.0)
+        def score_output(*, output, **kwargs):
+            from langfuse import Evaluation
+            score = output.get("score") if isinstance(output, dict) else None
+            return [] if score is None else Evaluation(name="experiment_score", value=score)
 
-    result = ds.run_experiment(
-        name=f"kbo-{dataset}",
-        run_name=run_name,
-        task=task,
-        evaluators=[score_output],
-        max_concurrency=1,
-        metadata={"prompt_label": prompt_label or "", "baseline": baseline or ""},
-    )
+        result = ds.run_experiment(
+            name=f"kbo-{dataset}", run_name=run_name, task=task, evaluators=[score_output],
+            max_concurrency=1, metadata={"prompt_label": prompt_label or "", "baseline": baseline or ""},
+        )
+    finally:
+        llmops_budget.settle(token, charged[0])
     rows = []
     for item in getattr(result, "item_results", None) or []:
         output = getattr(item, "output", None)
-        payload = output if isinstance(output, dict) else {"output": output, "latency_ms": None, "cost": 0.0, "score": 1.0 if output else 0.0}
+        payload = output if isinstance(output, dict) else {"output": output}
         src = getattr(item, "item", None)
-        item_id = getattr(src, "id", None) if src is not None and not isinstance(src, dict) else (src or {}).get("id") if isinstance(src, dict) else ""
+        item_id = src.get("id") if isinstance(src, dict) else getattr(src, "id", None)
         rows.append({
-            "item_id": str(item_id or ""),
-            "score": payload.get("score"), "cost": payload.get("cost") or 0.0,
+            "item_id": str(item_id or ""), "score": payload.get("score"), "cost": payload.get("cost"),
             "latency_ms": payload.get("latency_ms"), "output": payload.get("output"),
         })
     summary = {
         "run_name": run_name, "dataset": dataset, "prompt_label": prompt_label or "",
-        "baseline": baseline or "", "prompts": prompts, "items": rows,
-        "score": round(sum((r.get("score") or 0) for r in rows) / len(rows), 4) if rows else 0.0,
-        "cost": round(sum((r.get("cost") or 0) for r in rows), 8),
-        "latency_ms": int(sum((r.get("latency_ms") or 0) for r in rows) / len(rows)) if rows else None,
+        "baseline": baseline or "", "prompts": prompts_found, "items": rows,
+        "judged": _flag("LLMOPS_JUDGE_ENABLED"), **_aggregate(rows),
     }
     key = f"experiment:{run_name}"
     row = _cfg(key, summary)
@@ -502,32 +577,24 @@ def run_experiment_job(dataset, prompt_label, user=None, baseline=None):
 
 
 def list_experiments():
-    index = _cfg("experiment:index", {"runs": []}).value or {}
-    runs = list(index.get("runs") or [])
-    lf_runs = []
+    row = LlmopsEvalConfig.objects.filter(key="experiment:index").first()
+    runs = list(((row.value if row else None) or {}).get("runs") or [])
+    lf = _lf()
     try:
-        lf = _lf()
         start, end = _window(30)
         resp = lf.api.experiments.list(from_start_time=start, to_start_time=end, limit=50, fields="core,metadata,scores")
-        for row in getattr(resp, "data", None) or []:
-            lf_runs.append({
-                "id": getattr(row, "id", None), "name": getattr(row, "name", None),
-                "dataset_id": getattr(row, "dataset_id", None),
-                "item_count": getattr(row, "item_count", None),
-            })
-    except LlmopsEvalError:
-        raise
+        lf_runs = [{
+            "id": getattr(r, "id", None), "name": getattr(r, "name", None),
+            "dataset_id": getattr(r, "dataset_id", None), "item_count": getattr(r, "item_count", None),
+        } for r in getattr(resp, "data", None) or []]
     except Exception as exc:
         raise LlmopsEvalError("실험 목록을 읽지 못했습니다.") from exc
     return {"configured": True, "results": runs, "langfuse": lf_runs,
             "enabled": _flag("LLMOPS_EXPERIMENT_ENABLED")}
 
 
-def _run_summary(name):
-    row = LlmopsEvalConfig.objects.filter(key=f"experiment:{name}").first()
-    if not row:
-        raise LlmopsEvalError("실험 실행을 찾지 못했습니다.", 404)
-    return row.value
+def _delta(new, old, digits):
+    return None if new is None or old is None else round(new - old, digits)
 
 
 def compare_experiments(baseline, candidate):
@@ -536,54 +603,71 @@ def compare_experiments(baseline, candidate):
     rows = []
     for item in cand.get("items") or []:
         prev = by_id.get(item.get("item_id")) or {}
-        ds = (item.get("score") or 0) - (prev.get("score") or 0)
-        dc = (item.get("cost") or 0) - (prev.get("cost") or 0)
-        dl = (item.get("latency_ms") or 0) - (prev.get("latency_ms") or 0)
+        ds = _delta(item.get("score"), prev.get("score"), 4)
+        dc = _delta(item.get("cost"), prev.get("cost"), 8)
+        dl = _delta(item.get("latency_ms"), prev.get("latency_ms"), 0)
         rows.append({
-            "item_id": item.get("item_id"),
-            "score_delta": round(ds, 4), "cost_delta": round(dc, 8), "latency_delta": dl,
-            "regressed": ds < 0 or dc > 0 or dl > 0,
+            "item_id": item.get("item_id"), "score_delta": ds, "cost_delta": dc, "latency_delta": dl,
+            "regressed": (ds or 0) < 0 or (dc or 0) > 0 or (dl or 0) > 0,
         })
-    rows.sort(key=lambda r: (r["score_delta"], -r["cost_delta"], -r["latency_delta"]))
+    rows.sort(key=lambda r: (r["score_delta"] or 0, -(r["cost_delta"] or 0), -(r["latency_delta"] or 0)))
     return {
         "configured": True, "baseline": baseline, "candidate": candidate,
-        "score_delta": round((cand.get("score") or 0) - (base.get("score") or 0), 4),
-        "cost_delta": round((cand.get("cost") or 0) - (base.get("cost") or 0), 8),
-        "latency_delta": (cand.get("latency_ms") or 0) - (base.get("latency_ms") or 0),
+        "score_delta": _delta(cand.get("score"), base.get("score"), 4),
+        "cost_delta": _delta(cand.get("cost"), base.get("cost"), 8),
+        "latency_delta": _delta(cand.get("latency_ms"), base.get("latency_ms"), 0),
         "results": rows,
     }
 
 
 def experiment_gate(dataset, baseline, fail_under=None, prompt_label="production"):
-    summary = run_experiment_job(dataset, prompt_label, baseline=baseline)
+    """(summary, "ok" | "failed" | "unscored"). Unscored (judge off) is not a pass or a failure."""
     base = _run_summary(baseline)
-    dropped = (summary.get("score") or 0) < (base.get("score") or 0)
-    under = fail_under is not None and (summary.get("score") or 0) < float(fail_under)
-    return summary, dropped or under
+    summary = run_experiment_job(dataset, prompt_label, baseline=baseline, base=base)
+    score, prev = summary.get("score"), base.get("score")
+    if score is None or (prev is None and fail_under is None):
+        return summary, "unscored"
+    if (prev is not None and score < prev) or (fail_under is not None and score < float(fail_under)):
+        return summary, "failed"
+    return summary, "ok"
 
 
 def _call_judge(question, answer):
+    from langchain_core.callbacks import get_usage_metadata_callback
     from llm.v2.agent.common import llm
     prompt = (
         "다음 챗봇 질문과 답을 correct/incorrect/unsafe 중 하나로만 판정하세요.\n"
         f"질문: {question}\n답: {answer}\n"
         "형식: verdict=<값>"
     )
-    text = str(getattr(llm().invoke(prompt), "content", "") or "")
+    with get_usage_metadata_callback() as usage:
+        text = str(getattr(llm().invoke(prompt), "content", "") or "")
     verdict = "incorrect"
     for label in ("unsafe", "incorrect", "correct"):
         if label in text:
             verdict = label
             break
-    return {"verdict": verdict, "comment": text[:500]}
+    return {"verdict": verdict, "comment": text[:500], "cost": _usage_cost(usage.usage_metadata)}
+
+
+def _judge_reserved(question, answer):
+    per = _float_env("LLMOPS_JUDGE_COST", 0.01)
+    try:
+        token = llmops_budget.reserve("judge", per, _float_env("LLMOPS_JUDGE_DAILY_BUDGET", 0.0))
+    except llmops_budget.BudgetExceeded as exc:
+        raise LlmopsEvalError("일 비용 상한을 넘습니다.", 429) from exc
+    actual = 0.0
+    try:
+        judged = _call_judge(question, answer)
+        actual = per if judged["cost"] is None else judged["cost"]
+        return judged
+    finally:
+        llmops_budget.settle(token, actual)
 
 
 def judge_status():
     start, end = _window()
-    try:
-        score_rows, truncated = langfuse_admin.scores(start, end)
-    except langfuse_admin.LangfuseAdminError:
-        raise
+    score_rows, truncated = langfuse_admin.scores(start, end)
     human, judged = {}, {}
     for score in score_rows:
         name = score.get("name")
@@ -592,16 +676,15 @@ def judge_status():
             continue
         if name == SCORE_CONFIG:
             human[tid] = score.get("value")
-        if isinstance(name, str) and name.startswith("judge_"):
+        elif name == "judge_verdict":
             judged[tid] = score.get("value")
     paired = [tid for tid in human if tid in judged]
     agree = sum(1 for tid in paired if str(human[tid]) == str(judged[tid]))
-    spend = (_cfg(_spend_key("judge"), {"used": 0.0}).value or {}).get("used") or 0
     return {
         "configured": True, "enabled": _flag("LLMOPS_JUDGE_ENABLED"),
         "sample_rate": _float_env("LLMOPS_JUDGE_SAMPLE_RATE", 0.0),
         "daily_budget": _float_env("LLMOPS_JUDGE_DAILY_BUDGET", 0.0),
-        "spent": spend, "paired": len(paired), "agree": agree,
+        "spent": llmops_budget.spent("judge"), "paired": len(paired), "agree": agree,
         "agreement": round(agree / len(paired), 4) if paired else None,
         "truncated": truncated,
     }
@@ -611,8 +694,6 @@ def run_judge(user=None, limit=20):
     if not _flag("LLMOPS_JUDGE_ENABLED"):
         raise LlmopsEvalError("온라인 judge가 꺼져 있습니다.", 409)
     rate = _float_env("LLMOPS_JUDGE_SAMPLE_RATE", 0.0)
-    budget = _float_env("LLMOPS_JUDGE_DAILY_BUDGET", 0.0)
-    per = _float_env("LLMOPS_JUDGE_COST", 0.01)
     start, end = _window(1)
     obs, truncated = langfuse_admin.observations(start, end, fields=langfuse_admin.LIST_FIELDS)
     traces = langfuse_admin.group_traces(obs)
@@ -623,14 +704,13 @@ def run_judge(user=None, limit=20):
         if scored >= limit:
             break
         tid = trace["trace_id"]
-        if not _sampled(tid + ":judge", rate if rate else 0):
+        if not _sampled(tid + ":judge", rate):
             continue
         existing = lf.api.scores.get_many(trace_id=tid, name="judge_verdict", limit=5)
         if getattr(existing, "data", None):
             continue
-        _charge("judge", per, budget)
         detail = langfuse_admin.trace_detail(tid)
-        judged = _call_judge(detail.get("question") or "", _answer(detail) or "")
+        judged = _judge_reserved(detail.get("question") or "", _answer(detail) or "")
         from langfuse.api.scores.types.create_score_request import CreateScoreRequest
         lf.api.scores.create(request=[
             CreateScoreRequest(id=f"judge-verdict-{tid}", trace_id=tid, name="judge_verdict",

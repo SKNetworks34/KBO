@@ -33,6 +33,7 @@ VERSION = "course-evidence-v8"
 MAX_PASSES = 3
 _BUDGET = ContextVar("course_evidence_budget", default=None)
 _LOCAL_CENTER = ContextVar("course_evidence_local_center", default=None)
+read_only = ContextVar("course_evidence_read_only", default=False)  # experiments must not write the shared cache
 CATALOG_CUISINES = (("한식", "한식집", "한식당", "한국음식"),
                     ("중식", "중식집", "중식당", "중국집", "중국음식", "중국요리"),
                     ("일식", "일식집", "일식당", "일본음식"), ("양식", "양식집", "양식당"))
@@ -445,6 +446,8 @@ def store(place, rows, now):
     """No automatic provider approval. Deployment supplies reviewed URL policies."""
     policies = getattr(settings, "PLACE_EVIDENCE_STORAGE_POLICIES", [])
     stored = 0
+    if read_only.get():
+        return stored
     for row in rows:
         url = row["source"]["url"]
         target = urlsplit(url)
@@ -476,6 +479,9 @@ def store(place, rows, now):
 def ensure_place(place, now):
     if not identity(place):
         return None
+    if read_only.get():
+        row = PlaceKnowledge.objects.filter(place_id=identity(place)).first()
+        return row if row and same_property(place, {"name": row.name, "address": row.address}) else None
     row, _ = PlaceKnowledge.objects.get_or_create(place_id=identity(place), defaults={
         "name": place["name"], "address": place.get("address", ""), "lat": place["lat"], "lng": place["lng"],
         "kind": {"FOOD": "food", "FOOD_OUT": "food", "CAFE": "cafe", "STAY": "lodging"}.get(place["category"], "unknown"),
@@ -730,7 +736,7 @@ def _enrich(candidates, conditions):
                 known.extend(row for row in rows if row not in known)
                 try:
                     count = store(p, rows, finished)
-                    for j, r in enumerate(requested):
+                    for j, r in enumerate([] if read_only.get() else requested):
                         status = "api_error" if failed else "completed" if any(row["term"] == r.term for row in rows) else "no_evidence"
                         PlaceEnrichmentAttempt.objects.create(attempt_key=attempt_prefix(r) + str(uuid4()), place_id=identity(p),
                             attribute=r.attribute, term=r.term, status=status,

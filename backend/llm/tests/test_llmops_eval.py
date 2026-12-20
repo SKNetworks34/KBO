@@ -12,8 +12,8 @@ from django.utils import timezone
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import AccessToken
 
-from llm.models import LlmopsEvalConfig, LlmopsReviewLock
-from llm.service import langfuse_admin, llmops_eval
+from llm.models import LlmopsDailySpend, LlmopsEvalConfig, LlmopsReviewLock
+from llm.service import langfuse_admin, llmops_eval, prompts
 
 
 def _clear():
@@ -76,7 +76,7 @@ class LlmopsEvalApiTests(TestCase):
         client = MagicMock()
         client.api.annotation_queues.get_queue_item.return_value = item
         with patch.object(llmops_eval, "_lf", return_value=client), \
-             patch.object(llmops_eval, "_queue_obj", return_value=queue), \
+             patch.object(llmops_eval, "_queue", return_value=queue), \
              patch.object(langfuse_admin, "trace_detail", return_value={"question": "q", "tree": [], "latency_ms": 1, "feedback": None}):
             response = self.member(self.other).post("/api/admin/llmops/evals/queue/item-1/")
         self.assertEqual(response.status_code, 409)
@@ -91,7 +91,7 @@ class LlmopsEvalApiTests(TestCase):
         client.api.annotation_queues.get_queue_item.return_value = item
         client.api.annotation_queues.list_queue_items.return_value = _page([])
         with patch.object(llmops_eval, "_lf", return_value=client), \
-             patch.object(llmops_eval, "_queue_obj", return_value=queue):
+             patch.object(llmops_eval, "_queue", return_value=queue):
             response = self.member(self.admin).post(
                 "/api/admin/llmops/evals/queue/item-1/review/", {"verdict": "incorrect", "memo": "근거 부족"}, format="json",
             )
@@ -124,7 +124,7 @@ class LlmopsEvalApiTests(TestCase):
         with patch.object(langfuse_admin, "observations", return_value=(traces_obs, False)), \
              patch.object(langfuse_admin, "scores", return_value=(scores, False)), \
              patch.object(llmops_eval, "_lf", return_value=lf), \
-             patch.object(llmops_eval, "_queue_obj", return_value=queue), \
+             patch.object(llmops_eval, "_queue", return_value=queue), \
              patch.object(llmops_eval, "_queued_trace_ids", return_value=set()):
             dry = llmops_eval.auto_queue(dry_run=True)
             self.assertGreaterEqual(dry["unique"], 1)
@@ -158,19 +158,94 @@ class LlmopsEvalApiTests(TestCase):
 
     def test_experiment_command_exits_when_score_drops(self):
         _enable()
-        os.environ["LLMOPS_EXPERIMENT_ENABLED"] = "true"
-        os.environ["LLMOPS_EXPERIMENT_DAILY_BUDGET"] = "10"
         LlmopsEvalConfig.objects.create(key="experiment:base", value={"score": 1.0, "items": []})
-        with patch.object(llmops_eval, "run_experiment_job", return_value={"score": 0.2, "run_name": "cand"}):
+        with patch.dict(os.environ, {"LLMOPS_EXPERIMENT_ENABLED": "true", "LLMOPS_EXPERIMENT_DAILY_BUDGET": "10"}), \
+             patch.object(llmops_eval, "run_experiment_job", return_value={"score": 0.2, "run_name": "cand"}):
             with self.assertRaises(SystemExit) as raised:
                 call_command("llmops_experiment", "--dataset", "kbo-feedback-reviewed", "--baseline", "base")
         self.assertEqual(raised.exception.code, 1)
+
+    def test_experiment_command_without_score_is_unscored_exit_2(self):
+        _enable()
+        LlmopsEvalConfig.objects.create(key="experiment:base", value={"score": 1.0, "items": []})
+        with patch.object(llmops_eval, "run_experiment_job", return_value={"score": None, "run_name": "cand"}):
+            with self.assertRaises(SystemExit) as raised:
+                call_command("llmops_experiment", "--dataset", "d", "--baseline", "base")
+        self.assertEqual(raised.exception.code, 2)
+
+    def test_missing_baseline_fails_before_any_spend(self):
+        _enable()
+        lf = MagicMock()
+        lf.api.experiments.list_items.return_value = SimpleNamespace(data=[], meta=SimpleNamespace(cursor=None))
+        env = {"LLMOPS_EXPERIMENT_ENABLED": "true", "LLMOPS_EXPERIMENT_DAILY_BUDGET": "10"}
+        with patch.dict(os.environ, env), patch.object(llmops_eval, "_lf", return_value=lf):
+            with self.assertRaises(llmops_eval.LlmopsEvalError) as raised:
+                llmops_eval.run_experiment_job("d", "production", baseline="nope")
+        self.assertEqual(raised.exception.status, 404)
+        lf.get_dataset.assert_not_called()
+        self.assertFalse(LlmopsDailySpend.objects.exists())
+
+    def test_baseline_read_from_langfuse_experiments_api(self):
+        item = SimpleNamespace(
+            experiment_item_id="i1", output={"cost": None, "latency_ms": 5},
+            scores=[SimpleNamespace(name="experiment_score", value=1.0)],
+        )
+        lf = MagicMock()
+        lf.api.experiments.list_items.return_value = SimpleNamespace(data=[item], meta=SimpleNamespace(cursor=None))
+        with patch.object(llmops_eval, "_lf", return_value=lf):
+            base = llmops_eval._run_summary("remote-run")
+        self.assertEqual(lf.api.experiments.list_items.call_args.kwargs["experiment_name"], "remote-run")
+        self.assertEqual((base["score"], base["cost"], base["latency_ms"]), (1.0, None, 5))
+
+    def test_usage_cost_none_when_unpriced(self):
+        self.assertIsNone(llmops_eval._usage_cost({"unknown-model": {"input_tokens": 5, "output_tokens": 5}}))
+        self.assertIsNone(llmops_eval._usage_cost({}))
+        self.assertGreater(llmops_eval._usage_cost({"gpt-6-luna": {"input_tokens": 1000, "output_tokens": 1000}}), 0)
+
+    def test_judge_reserves_and_settles_actual_cost(self):
+        env = {"LLMOPS_JUDGE_DAILY_BUDGET": "1", "LLMOPS_JUDGE_COST": "0.5"}
+        with patch.dict(os.environ, env), patch.object(llmops_eval, "_call_judge", return_value={"verdict": "correct", "comment": "", "cost": 0.1}):
+            llmops_eval._judge_reserved("q", "a")
+        row = LlmopsDailySpend.objects.get(scope="judge")
+        self.assertEqual((float(row.reserved_usd), float(row.spent_usd)), (0.0, 0.1))
+        with patch.dict(os.environ, env), patch.object(llmops_eval, "_call_judge", side_effect=RuntimeError("x")):
+            with self.assertRaises(RuntimeError):
+                llmops_eval._judge_reserved("q", "a")
+        row.refresh_from_db()
+        self.assertEqual((float(row.reserved_usd), float(row.spent_usd)), (0.0, 0.1))
+        with patch.dict(os.environ, {"LLMOPS_JUDGE_DAILY_BUDGET": "0.1", "LLMOPS_JUDGE_COST": "0.5"}):
+            with self.assertRaises(llmops_eval.LlmopsEvalError) as raised:
+                llmops_eval._judge_reserved("q", "a")
+        self.assertEqual(raised.exception.status, 429)
+
+    def test_prompt_label_is_passed_to_lookup(self):
+        client = MagicMock()
+        client.get_prompt.return_value = MagicMock(compile=MagicMock(return_value="x"), is_fallback=False)
+        token = prompts.prompt_label.set("candidate")
+        try:
+            with patch.object(prompts.langfuse_tracing, "configured", return_value=True), \
+                 patch.object(prompts.langfuse_tracing, "client", return_value=client):
+                prompts.get_prompt("kbo/label-test", "fallback")
+        finally:
+            prompts.prompt_label.reset(token)
+        self.assertEqual(client.get_prompt.call_args.kwargs["label"], "candidate")
+
+    def test_bad_item_id_is_400(self):
+        _enable()
+        response = self.member(self.admin).post("/api/admin/llmops/evals/queue/bad%20id/")
+        self.assertEqual(response.status_code, 400)
+
+    def test_dry_run_rules_do_not_create_config_row(self):
+        llmops_eval.rules()
+        self.assertFalse(LlmopsEvalConfig.objects.filter(key="auto_queue").exists())
 
     def test_judge_status_agreement(self):
         _enable()
         scores = [
             {"name": "review_verdict", "value": "correct", "subject": {"id": "t1"}},
             {"name": "judge_verdict", "value": "correct", "subject": {"id": "t1"}},
+            {"name": "judge_score", "value": 1.0, "subject": {"id": "t1"}},
+            {"name": "judge_score", "value": 0.0, "subject": {"id": "t2"}},
             {"name": "review_verdict", "value": "incorrect", "subject": {"id": "t2"}},
             {"name": "judge_verdict", "value": "correct", "subject": {"id": "t2"}},
         ]

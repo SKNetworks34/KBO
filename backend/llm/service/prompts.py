@@ -11,6 +11,7 @@ log = logging.getLogger(__name__)
 
 CACHE_TTL_SECONDS = 60
 _current = ContextVar("langfuse_prompt_client", default=None)
+prompt_label = ContextVar("llmops_prompt_label", default="production")
 _fail_lock = threading.Lock()
 _fail_until = {}
 
@@ -67,23 +68,25 @@ def get_prompt(name, fallback, **vars):
     _current.set(None)
     if not langfuse_tracing.configured():
         return rendered
-    if _failed_recently(name):
+    label = prompt_label.get()
+    key = f"{name}@{label}"
+    if _failed_recently(key):
         return rendered
     try:
         lf_fallback = to_langfuse_template(fallback, var_names)
         client = langfuse_tracing.client().get_prompt(
-            name, label="production", fallback=lf_fallback, cache_ttl_seconds=CACHE_TTL_SECONDS,
+            name, label=label, fallback=lf_fallback, cache_ttl_seconds=CACHE_TTL_SECONDS,
             max_retries=0, fetch_timeout_seconds=1,
         )
         text = client.compile(**vars) if vars else client.compile()
         if getattr(client, "is_fallback", False):
-            _remember_failure(name)
+            _remember_failure(key)
         else:
-            _forget_failure(name)
+            _forget_failure(key)
             _current.set(client)
         return text
     except Exception:
-        _remember_failure(name)
+        _remember_failure(key)
         log.exception("langfuse get_prompt failed; using fallback")
         return rendered
 

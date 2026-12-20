@@ -9,16 +9,17 @@ import shared from "../page.module.css";
 import styles from "./page.module.css";
 
 type Tab = "review" | "datasets" | "experiments" | "judge";
-type Queue = { pending: number; completed: number; total: number; progress: number; results: { id: string; trace_id: string }[]; rules: Record<string, { enabled: boolean; sample_rate: number }> };
+type Queue = { pending: number; completed: number; total: number; progress: number; results: { id: string; trace_id: string; locked: boolean; locked_by_me: boolean }[]; rules: Record<string, { enabled: boolean; sample_rate: number }> };
 type Item = { id: string; trace_id: string; question: string; answer: unknown; tools: string[] };
 type Dataset = { name: string };
 type DatasetItem = { id: string; input: unknown; metadata: Record<string, unknown>; source_trace_id: string | null };
-type Run = { run_name: string; dataset: string; prompt_label: string; score: number };
-type CompareRow = { item_id: string; score_delta: number; cost_delta: number; latency_delta: number; regressed: boolean };
+type Run = { run_name: string; dataset: string; prompt_label: string; score: number | null };
+type CompareRow = { item_id: string; score_delta: number | null; cost_delta: number | null; latency_delta: number | null; regressed: boolean };
 type Judge = { enabled: boolean; sample_rate: number; daily_budget: number; spent: number; agreement: number | null; paired: number; agree: number };
 
 const show = (value: unknown) => value == null ? "" : typeof value === "string" ? value : JSON.stringify(value, null, 2);
-const tone = (value: number, invert = false) => (invert ? value > 0 : value < 0) ? styles.down : value === 0 ? shared.muted : styles.up;
+const num = (value: number | null) => value == null ? "—" : value;
+const tone = (value: number | null, invert = false) => value == null ? shared.muted : (invert ? value > 0 : value < 0) ? styles.down : value === 0 ? shared.muted : styles.up;
 
 async function load<T>(path: string, init?: RequestInit): Promise<T> {
   const value = await apiRequest<T>(path, { cache: "no-store", ...init }, memberFetch);
@@ -58,7 +59,8 @@ export default function LlmopsEvalsPage() {
       if (tab === "review") {
         const data = await load<Queue>("/api/admin/llmops/evals/queue/");
         setQueue(data);
-        if (!item && data.results[0]) setItem(await post<Item>(`/api/admin/llmops/evals/queue/${encodeURIComponent(data.results[0].id)}/`));
+        const free = data.results.find(row => !row.locked || row.locked_by_me);
+        if (!item && free) setItem(await post<Item>(`/api/admin/llmops/evals/queue/${encodeURIComponent(free.id)}/`));
       } else if (tab === "datasets") {
         const data = await load<{ results: Dataset[] }>("/api/admin/llmops/evals/datasets/");
         setDatasets(data.results);
@@ -159,7 +161,7 @@ export default function LlmopsEvalsPage() {
         <button type="button" disabled={busy || !experimentOn} onClick={() => void post("/api/admin/llmops/evals/experiments/", { dataset, prompt_label: label, baseline }).then(() => refresh()).catch(fail)}>실행</button>
       </div>
       <div className={shared.table}><table><thead><tr><th>실행</th><th>데이터셋</th><th>라벨</th><th>점수</th></tr></thead><tbody>
-        {runs.map(row => <tr key={row.run_name}><td>{row.run_name}</td><td>{row.dataset}</td><td>{row.prompt_label}</td><td>{row.score}</td></tr>)}
+        {runs.map(row => <tr key={row.run_name}><td>{row.run_name}</td><td>{row.dataset}</td><td>{row.prompt_label}</td><td>{num(row.score)}</td></tr>)}
       </tbody></table></div>
       <div className={shared.filters}>
         <label>기준선 <select value={baseline} onChange={event => setBaseline(event.target.value)}><option value="">선택</option>{runs.map(row => <option key={row.run_name}>{row.run_name}</option>)}</select></label>
@@ -167,7 +169,7 @@ export default function LlmopsEvalsPage() {
         <button type="button" disabled={!baseline || !candidate} onClick={() => void load<{ results: CompareRow[] }>(`/api/admin/llmops/evals/experiments/compare/?baseline=${encodeURIComponent(baseline)}&candidate=${encodeURIComponent(candidate)}`).then(data => setCompare(data.results)).catch(fail)}>비교</button>
       </div>
       {compare && <div className={shared.table}><table><thead><tr><th>항목</th><th>점수 델타</th><th>비용 델타</th><th>지연 델타</th></tr></thead><tbody>
-        {compare.map(row => <tr key={row.item_id}><td>{row.item_id}</td><td className={tone(row.score_delta)}>{row.score_delta}</td><td className={tone(row.cost_delta, true)}>{row.cost_delta}</td><td className={tone(row.latency_delta, true)}>{row.latency_delta}</td></tr>)}
+        {compare.map(row => <tr key={row.item_id}><td>{row.item_id}</td><td className={tone(row.score_delta)}>{num(row.score_delta)}</td><td className={tone(row.cost_delta, true)}>{num(row.cost_delta)}</td><td className={tone(row.latency_delta, true)}>{num(row.latency_delta)}</td></tr>)}
       </tbody></table></div>}
     </>}
     {tab === "judge" && judge && <>

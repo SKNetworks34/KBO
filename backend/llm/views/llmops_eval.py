@@ -13,11 +13,6 @@ class LlmopsEvalView(APIView):
             return Response({"configured": False, "detail": "Langfuse가 설정되지 않았습니다."}, status=503)
         try:
             return Response(loader(), status=status)
-        except llmops_eval.LlmopsEvalError as exc:
-            body = {"configured": True, "detail": str(exc)}
-            if exc.status == 503:
-                body["configured"] = False
-            return Response(body, status=exc.status)
         except langfuse_admin.LangfuseAdminError as exc:
             body = {"configured": True, "detail": str(exc)}
             if exc.status == 503:
@@ -27,7 +22,7 @@ class LlmopsEvalView(APIView):
 
 class LlmopsEvalQueueView(LlmopsEvalView):
     def get(self, request):
-        return self.handle(request, llmops_eval.list_queue)
+        return self.handle(request, lambda: llmops_eval.list_queue(request.user))
 
 
 class LlmopsEvalQueueItemView(LlmopsEvalView):

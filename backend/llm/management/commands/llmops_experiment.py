@@ -14,11 +14,14 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         try:
-            summary, failed = experiment_gate(
+            summary, state = experiment_gate(
                 options["dataset"], options["baseline"], options["fail_under"], options["prompt_label"],
             )
         except LlmopsEvalError as exc:
             raise CommandError(str(exc)) from exc
         self.stdout.write(f"score {summary.get('score')} run {summary.get('run_name')}")
-        if failed:
+        if state == "unscored":
+            self.stderr.write("평가 불가: judge 점수가 없습니다(LLMOPS_JUDGE_ENABLED 필요) 또는 비교할 기준 점수가 없습니다.")
+            raise SystemExit(2)
+        if state == "failed":
             raise SystemExit(1)
