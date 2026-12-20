@@ -13,11 +13,11 @@ from django.utils import timezone as dj_tz
 from llm.models import AnswerFeedback, LlmopsEvalConfig, LlmopsReviewLock
 from llm.service import langfuse_admin, langfuse_tracing, llmops_budget, prompts
 from llm.service.llmops_prompts import RATES
-from llm.management.commands.queue_feedback_reviews import (
-    CATEGORIES, DEFAULT_QUEUE, SCORE_CONFIG, _queue, _queued_trace_ids, _score_config_id,
-)
 
 log = logging.getLogger(__name__)
+DEFAULT_QUEUE = "feedback-review"
+SCORE_CONFIG = "review_verdict"
+CATEGORIES = (("correct", 1.0), ("incorrect", 0.0), ("unsafe", -1.0))
 LOCK_TTL = 90
 VERDICTS = {label for label, _ in CATEGORIES}
 RULES = ("thumbs_down", "jev_reject", "error", "slow")
@@ -55,6 +55,53 @@ def _lf():
     if not langfuse_tracing.configured() or not langfuse_admin.configured():
         raise LlmopsEvalError("Langfuse가 설정되지 않았습니다.", 503)
     return langfuse_tracing.client()
+
+
+def _score_config_id(lf):
+    for cfg in langfuse_tracing.paged(lambda page, limit: lf.api.score_configs.get(page=page, limit=limit)):
+        if getattr(cfg, "name", None) == SCORE_CONFIG and not getattr(cfg, "is_archived", False):
+            return cfg.id
+    from langfuse.api.commons.types import ConfigCategory, ScoreConfigDataType
+    created = lf.api.score_configs.create(
+        name=SCORE_CONFIG,
+        data_type=ScoreConfigDataType.CATEGORICAL,
+        categories=[ConfigCategory(label=label, value=value) for label, value in CATEGORIES],
+    )
+    return created.id
+
+
+def find_queue(lf, name):
+    for queue in langfuse_tracing.paged(lambda page, limit: lf.api.annotation_queues.list_queues(page=page, limit=limit)):
+        if getattr(queue, "name", None) == name:
+            return queue
+    return None
+
+
+def _queue(lf, name):
+    return find_queue(lf, name) or lf.api.annotation_queues.create_queue(name=name, score_config_ids=[_score_config_id(lf)])
+
+
+def queued_trace_ids(lf, queue_id):
+    return {
+        item.object_id
+        for item in langfuse_tracing.paged(
+            lambda page, limit: lf.api.annotation_queues.list_queue_items(queue_id, page=page, limit=limit)
+        )
+        if getattr(item, "object_type", "TRACE") == "TRACE"
+    }
+
+
+def enqueue(lf, queue, trace_ids):
+    """Add traces missing from the queue; returns how many were added."""
+    existing = queued_trace_ids(lf, queue.id)
+    added = 0
+    for tid in trace_ids:
+        if tid in existing:
+            continue
+        lf.api.annotation_queues.create_queue_item(queue.id, object_id=tid, object_type="TRACE")
+        existing.add(tid)
+        added += 1
+    return added
 
 
 def _cfg(key, default):
@@ -124,11 +171,7 @@ def queue_trace(trace_id, user=None, queue_name=DEFAULT_QUEUE):
         raise LlmopsEvalError("trace_id가 올바르지 않습니다.", 400)
     lf = _lf()
     queue = _queue(lf, queue_name)
-    existing = _queued_trace_ids(lf, queue.id)
-    added = False
-    if trace_id not in existing:
-        lf.api.annotation_queues.create_queue_item(queue.id, object_id=trace_id, object_type="TRACE")
-        added = True
+    added = bool(enqueue(lf, queue, [trace_id]))
     if user is not None:
         _audit("queue_item", user, trace_id=trace_id, added=added)
     return {"queued": True, "added": added, "trace_id": trace_id, "queue_id": queue.id}
@@ -171,33 +214,15 @@ def auto_queue(dry_run=False, queue_name=DEFAULT_QUEUE):
     if dry_run:
         return result
     lf = _lf()
-    queue = _queue(lf, queue_name)
-    existing = _queued_trace_ids(lf, queue.id)
-    added = 0
-    for tid in ids:
-        if tid in existing:
-            continue
-        lf.api.annotation_queues.create_queue_item(queue.id, object_id=tid, object_type="TRACE")
-        added += 1
-        existing.add(tid)
-    result["added"] = added
+    result["added"] = enqueue(lf, _queue(lf, queue_name), ids)
     return result
 
 
 def _items(lf, queue_id, status=None):
-    rows = []
-    page = 1
-    while True:
-        params = {"page": page, "limit": 100}
-        if status:
-            params["status"] = status
-        resp = lf.api.annotation_queues.list_queue_items(queue_id, **params)
-        chunk = list(getattr(resp, "data", None) or [])
-        rows.extend(chunk)
-        total = getattr(getattr(resp, "meta", None), "total_pages", 1) or 1
-        if page >= total or not chunk:
-            return rows
-        page += 1
+    extra = {"status": status} if status else {}
+    return list(langfuse_tracing.paged(
+        lambda page, limit: lf.api.annotation_queues.list_queue_items(queue_id, page=page, limit=limit, **extra)
+    ))
 
 
 def _item_status(item):
@@ -321,15 +346,7 @@ def submit_review(item_id, user, verdict, memo=""):
 
 
 def _dataset_items(lf, name):
-    rows, page = [], 1
-    while True:
-        resp = lf.api.dataset_items.list(dataset_name=name, page=page, limit=100)
-        chunk = list(getattr(resp, "data", None) or [])
-        rows.extend(chunk)
-        total = getattr(getattr(resp, "meta", None), "total_pages", 1) or 1
-        if page >= total or not chunk:
-            return rows
-        page += 1
+    return list(langfuse_tracing.paged(lambda page, limit: lf.api.dataset_items.list(dataset_name=name, page=page, limit=limit)))
 
 
 def list_datasets():
@@ -370,13 +387,13 @@ def _verdict_for(lf, trace_id, queue_id):
     return None
 
 
-def add_dataset_item(user, dataset, trace_id, item_id=None):
+def add_dataset_item(user, dataset, trace_id, item_id=None, queue=None):
     if not langfuse_admin.TRACE_ID.match(trace_id or ""):
         raise LlmopsEvalError("trace_id가 올바르지 않습니다.", 400)
     if not dataset or "/" in dataset:
         raise LlmopsEvalError("데이터셋 이름이 올바르지 않습니다.", 400)
     lf = _lf()
-    queue = _queue(lf, DEFAULT_QUEUE)
+    queue = queue or _queue(lf, DEFAULT_QUEUE)
     verdict = _verdict_for(lf, trace_id, queue.id)
     if not verdict:
         raise LlmopsEvalError("검수 판정이 있는 항목만 데이터셋에 넣을 수 있습니다.", 400)

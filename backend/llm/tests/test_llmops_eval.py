@@ -141,13 +141,13 @@ class LlmopsEvalApiTests(TestCase):
              patch.object(langfuse_admin, "scores", return_value=(scores, False)), \
              patch.object(llmops_eval, "_lf", return_value=lf), \
              patch.object(llmops_eval, "_queue", return_value=queue), \
-             patch.object(llmops_eval, "_queued_trace_ids", return_value=set()):
+             patch.object(llmops_eval, "queued_trace_ids", return_value=set()):
             dry = llmops_eval.auto_queue(dry_run=True)
             self.assertGreaterEqual(dry["unique"], 1)
             lf.api.annotation_queues.create_queue_item.assert_not_called()
             first = llmops_eval.auto_queue(dry_run=False)
             self.assertEqual(first["added"], 1)
-            with patch.object(llmops_eval, "_queued_trace_ids", return_value={"t-down"}):
+            with patch.object(llmops_eval, "queued_trace_ids", return_value={"t-down"}):
                 second = llmops_eval.auto_queue(dry_run=False)
             self.assertEqual(second["added"], 0)
 

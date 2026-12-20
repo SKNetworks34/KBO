@@ -511,7 +511,7 @@ class SyncReviewDatasetTests(TestCase):
         with patch.object(langfuse_tracing, "client", return_value=client), \
              patch.object(langfuse_tracing, "configured", return_value=True):
             call_command("sync_review_dataset")
-            calls = client.create_dataset_item.call_args_list
+            calls = client.api.dataset_items.create.call_args_list
             self.assertEqual(len(calls), 1)
             kwargs = calls[0].kwargs
             self.assertEqual(kwargs["input"], "reviewed question")
@@ -527,9 +527,9 @@ class SyncReviewDatasetTests(TestCase):
                 self.assertEqual(call.kwargs.get("name"), "review_verdict")
             first_id = kwargs["id"]
             call_command("sync_review_dataset")
-            self.assertEqual(client.create_dataset_item.call_count, 2)
-            self.assertEqual(client.create_dataset_item.call_args.kwargs["id"], first_id)
-            synced_ids = {c.kwargs.get("metadata", {}).get("trace_id") for c in client.create_dataset_item.call_args_list}
+            self.assertEqual(client.api.dataset_items.create.call_count, 2)
+            self.assertEqual(client.api.dataset_items.create.call_args.kwargs["id"], first_id)
+            synced_ids = {c.kwargs.get("metadata", {}).get("trace_id") for c in client.api.dataset_items.create.call_args_list}
             self.assertEqual(synced_ids, {"t-reviewed"})
             self.assertNotIn("t-pending", synced_ids)
 
@@ -538,7 +538,7 @@ class SyncReviewDatasetTests(TestCase):
         with patch.object(langfuse_tracing, "client", return_value=client), \
              patch.object(langfuse_tracing, "configured", return_value=True):
             call_command("sync_review_dataset")
-        client.create_dataset_item.assert_not_called()
+        client.api.dataset_items.create.assert_not_called()
 
     def test_get_many_requests_annotation_scores_for_queue_only(self):
         client = self._client({"t-reviewed": "incorrect"})
