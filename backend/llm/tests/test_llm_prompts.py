@@ -161,11 +161,16 @@ class SyncPromptsTests(SimpleTestCase):
 
         def list_prompts(name=None, limit=50):
             row = store.get(name)
-            data = [] if row is None else [SimpleNamespace(name=name, versions=sorted(row), labels=[])]
+            labels = []
+            if row is not None:
+                for prompt in row.values():
+                    labels.extend(getattr(prompt, "labels", None) or [])
+            data = [] if row is None else [SimpleNamespace(name=name, versions=sorted(row), labels=labels)]
             return SimpleNamespace(data=data)
 
         def get_prompt(name, version=None, resolve=False):
-            return store[name][version]
+            from urllib.parse import unquote
+            return store[unquote(name)][version]
 
         def create_prompt(*, name, prompt, labels=None, type="text"):
             versions = store.setdefault(name, {})
@@ -208,3 +213,15 @@ class SyncPromptsTests(SimpleTestCase):
         self.assertEqual(lf.create_prompt.call_args.kwargs["labels"], [])
         self.assertEqual(lf._store["kbo/main"][1].labels, ["production"])
         self.assertEqual(lf._store["kbo/main"][2].prompt, "NEW")
+
+    def test_get_encodes_slash_and_reads_list_labels(self):
+        existing = {"kbo/main": {1: SimpleNamespace(prompt="OLD", labels=["production"], version=1)}}
+        lf = self._lf(existing)
+        with patch.object(langfuse_tracing, "client", return_value=lf), \
+                patch("llm.management.commands.sync_prompts.prompts.catalog", return_value=(("kbo/main", "NEW"),)):
+            call_command("sync_prompts")
+        names = [call.args[0] for call in lf.api.prompts.get.call_args_list]
+        self.assertTrue(names)
+        self.assertTrue(all(name == "kbo%2Fmain" for name in names))
+        self.assertEqual(lf.api.prompts.get.call_count, 1)
+        self.assertEqual(lf.create_prompt.call_args.kwargs["labels"], [])

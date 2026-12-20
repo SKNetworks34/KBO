@@ -1,8 +1,15 @@
 """Upload code fallback prompts to Langfuse. Same text does not create a new version."""
+from urllib.parse import quote
+
 from django.core.management.base import BaseCommand, CommandError
 
 from llm.service import langfuse_tracing
 from llm.service import prompts
+
+
+def _encoded(name):
+    # api.prompts.get does not encode; Langfuse.get_prompt does. Encode once here.
+    return quote(name, safe="")
 
 
 def _meta(lf, name):
@@ -12,15 +19,11 @@ def _meta(lf, name):
 
 def _latest(lf, name, meta):
     version = max(meta.versions)
-    return lf.api.prompts.get(name, version=version, resolve=False)
+    return lf.api.prompts.get(_encoded(name), version=version, resolve=False)
 
 
-def _has_label(lf, name, meta, label):
-    for version in meta.versions:
-        prompt = lf.api.prompts.get(name, version=version, resolve=False)
-        if label in (getattr(prompt, "labels", None) or []):
-            return True
-    return False
+def _has_label(meta, label):
+    return label in (getattr(meta, "labels", None) or [])
 
 
 def plan_one(lf, name, text, label):
@@ -31,7 +34,7 @@ def plan_one(lf, name, text, label):
     latest = _latest(lf, name, meta)
     if getattr(latest, "prompt", None) == text:
         return "skip", []
-    labels = [label] if label != "production" or not _has_label(lf, name, meta, "production") else []
+    labels = [label] if label != "production" or not _has_label(meta, "production") else []
     return "version", labels
 
 
