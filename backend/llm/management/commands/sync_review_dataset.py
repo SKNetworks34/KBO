@@ -1,5 +1,5 @@
 """Copy human-reviewed annotation-queue traces into a Langfuse dataset. Never writes expected_output."""
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 from llm.models import AnswerFeedback
 from llm.service import langfuse_tracing, llmops_eval
@@ -15,6 +15,10 @@ class Command(BaseCommand):
         parser.add_argument("--dataset", default=DEFAULT_DATASET, help="Langfuse dataset name")
 
     def handle(self, *args, **options):
+        try:
+            llmops_eval.check_dataset_name(options["dataset"])
+        except llmops_eval.LlmopsEvalError as exc:
+            raise CommandError(str(exc)) from exc
         if not langfuse_tracing.configured():
             self.stdout.write("langfuse not configured; skipped")
             return

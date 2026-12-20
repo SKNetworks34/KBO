@@ -339,9 +339,13 @@ def list_datasets():
     } for row in rows]}
 
 
-def dataset_detail(name):
+def check_dataset_name(name):
     if not name or "/" in name or len(name) > 200:
         raise LlmopsEvalError("데이터셋 이름이 올바르지 않습니다.", 400)
+
+
+def dataset_detail(name):
+    check_dataset_name(name)
     lf = _lf()
     try:
         ds = lf.api.datasets.get(name)
@@ -371,8 +375,7 @@ def _verdict_for(lf, trace_id, queue_id):
 def add_dataset_item(user, dataset, trace_id, item_id=None, queue=None):
     if not langfuse_admin.TRACE_ID.match(trace_id or ""):
         raise LlmopsEvalError("trace_id가 올바르지 않습니다.", 400)
-    if not dataset or "/" in dataset:
-        raise LlmopsEvalError("데이터셋 이름이 올바르지 않습니다.", 400)
+    check_dataset_name(dataset)
     lf = _lf()
     queue = queue or _queue(lf, DEFAULT_QUEUE)
     verdict = _verdict_for(lf, trace_id, queue.id)

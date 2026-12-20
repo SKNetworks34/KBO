@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 from django.conf import settings
 
 from django.contrib.auth import get_user_model
-from django.core.management import call_command
+from django.core.management import CommandError, call_command
 from django.test import TestCase, override_settings
 from langchain_core.messages import AIMessage, HumanMessage
 from rest_framework.test import APIClient
@@ -532,6 +532,14 @@ class SyncReviewDatasetTests(TestCase):
             synced_ids = {c.kwargs.get("metadata", {}).get("trace_id") for c in client.api.dataset_items.create.call_args_list}
             self.assertEqual(synced_ids, {"t-reviewed"})
             self.assertNotIn("t-pending", synced_ids)
+
+    def test_rejects_invalid_dataset_name_instead_of_swallowing_400(self):
+        client = self._client({"t-reviewed": "incorrect"})
+        with patch.object(langfuse_tracing, "client", return_value=client), \
+             patch.object(langfuse_tracing, "configured", return_value=True):
+            with self.assertRaises(CommandError):
+                call_command("sync_review_dataset", dataset="bad/name")
+        client.api.dataset_items.create.assert_not_called()
 
     def test_skips_unreviewed_queue_items(self):
         client = self._client({})
