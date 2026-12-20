@@ -1,6 +1,7 @@
 """Prompt registry fallback, sync_prompts rules, and search-span no-op. Langfuse is mocked."""
 import hashlib
 import json
+import logging
 import os
 from io import StringIO
 from types import SimpleNamespace
@@ -109,6 +110,20 @@ class PromptRegistryTests(SimpleTestCase):
             self.assertEqual(hashlib.sha256(fallback.encode("utf-8")).hexdigest(), expected[name], name)
             if name not in ("kbo/club", "kbo/nearby"):
                 self.assertEqual(prompts.get_prompt(name, fallback), fallback)
+
+    def test_missing_prompt_logs_one_line_per_ttl_and_silences_sdk(self):
+        os.environ["LANGFUSE_PUBLIC_KEY"] = "pk-test"
+        os.environ["LANGFUSE_SECRET_KEY"] = "sk-test"
+        os.environ["LANGFUSE_HOST"] = "http://127.0.0.1:3100"
+        lf = MagicMock()
+        lf.get_prompt.return_value = SimpleNamespace(is_fallback=True, compile=lambda **kw: "FB")
+        sdk = logging.LogRecord("langfuse", logging.WARNING, "", 0, "Returning fallback prompt for '%s' due to fetch error: %s", ("kbo/x", "headers"), None)
+        self.assertFalse(logging.getLogger("langfuse").filter(sdk))
+        with patch.object(prompts.langfuse_tracing, "client", return_value=lf), self.assertLogs(prompts.log, "WARNING") as logs:
+            prompts._fail_until.clear()
+            prompts.get_prompt("kbo/x", "fallback")
+            prompts.get_prompt("kbo/x", "fallback")
+        self.assertEqual(len(logs.records), 1)
 
     def test_live_prompt_model_invoke_and_stream(self):
         os.environ["LANGFUSE_PUBLIC_KEY"] = "pk-test"

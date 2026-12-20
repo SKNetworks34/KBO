@@ -15,6 +15,16 @@ prompt_label = ContextVar("llmops_prompt_label", default="production")
 _fail_lock = threading.Lock()
 _fail_until = {}
 
+
+class _QuietFallback(logging.Filter):
+    """The SDK dumps the whole failed response per missing prompt; get_prompt logs one line instead."""
+
+    def filter(self, record):
+        return not record.getMessage().startswith(("Returning fallback prompt", "Error while fetching prompt"))
+
+
+logging.getLogger("langfuse").addFilter(_QuietFallback())
+
 # name -> template variable names that the old .format/.replace path filled
 TEMPLATE_VARS = {
     "kbo/club": ("today",),
@@ -81,6 +91,7 @@ def get_prompt(name, fallback, **vars):
         text = client.compile(**vars) if vars else client.compile()
         if getattr(client, "is_fallback", False):
             _remember_failure(key)
+            log.warning("langfuse prompt %s not found or unreachable; using code fallback", key)
         else:
             _forget_failure(key)
             _current.set(client)
