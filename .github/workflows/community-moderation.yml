@@ -35,7 +35,7 @@ jobs:
           node-version: '22'
       - run: npm ci
         working-directory: frontend
-      - run: node --test tests/community-api.test.mjs tests/community-member.test.mjs tests/community-moderation.test.mjs tests/admin-dashboard.test.mjs tests/auth-bridge.test.mjs tests/course-api.test.mjs tests/mypage-feedback.test.mjs tests/moderation-deployment.test.mjs tests/chat-settings.test.mjs tests/chat-provider-race.test.mjs tests/home-chat-navigation.test.mjs
+      - run: node --test tests/community-api.test.mjs tests/community-member.test.mjs tests/community-moderation.test.mjs tests/admin-dashboard.test.mjs tests/llmops-trace-ux.test.mjs tests/auth-bridge.test.mjs tests/course-api.test.mjs tests/mypage-feedback.test.mjs tests/moderation-deployment.test.mjs tests/chat-settings.test.mjs tests/chat-provider-race.test.mjs tests/home-chat-navigation.test.mjs
         working-directory: frontend
   provider-contracts:
     runs-on: ubuntu-latest
