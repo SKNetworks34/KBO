@@ -38,12 +38,6 @@ def plan_one(lf, name, text, label):
     return "version", labels
 
 
-def apply_one(lf, name, text, action, labels):
-    if action == "skip":
-        return
-    lf.create_prompt(name=name, prompt=text, labels=labels, type="text")
-
-
 class Command(BaseCommand):
     help = "코드 fallback 프롬프트를 Langfuse에 올린다. 내용이 같으면 새 버전을 만들지 않는다."
 
@@ -64,4 +58,4 @@ class Command(BaseCommand):
                 continue
             self.stdout.write(name)
             if not dry:
-                apply_one(lf, name, text, action, labels)
+                lf.create_prompt(name=name, prompt=text, labels=labels, type="text")

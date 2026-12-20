@@ -33,11 +33,8 @@ def to_langfuse_template(text, var_names):
 
 def render_fallback(fallback, var_names, values):
     text = fallback
-    if "today" in var_names:
-        text = text.format(today=values["today"])
-    if "kinds" in var_names:
-        label = values["kind_label"]
-        text = text.replace("{kinds}", values.get("kinds", label)).replace("{kind_label}", label)
+    for name in var_names:
+        text = text.replace("{" + name + "}", str(values[name]))
     return text
 
 
