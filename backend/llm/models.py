@@ -263,3 +263,16 @@ class LlmopsTopicCache(models.Model):
                 name="llmops_topic_cache_unique",
             ),
         ]
+
+
+class LlmopsDailySpend(models.Model):
+    """LLMOps 모델 호출의 UTC 일·scope 원장. reserved는 진행 중 예약, spent는 정산된 실제 비용."""
+    day = models.DateField()
+    scope = models.CharField(max_length=64)
+    reserved_usd = models.DecimalField(max_digits=12, decimal_places=8, default=0)
+    spent_usd = models.DecimalField(max_digits=12, decimal_places=8, default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["day", "scope"], name="llmops_daily_spend_day_scope"),
+        ]

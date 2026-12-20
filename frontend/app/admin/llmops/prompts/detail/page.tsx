@@ -1,0 +1,146 @@
+"use client";
+
+import Link from "next/link";
+import { Suspense, useCallback, useEffect, useState } from "react";
+import { useSearchParams } from "next/navigation";
+import { ApiError } from "@/lib/api/client";
+import { useMemberAuth } from "@/lib/member-auth";
+import { failText, load, send } from "../api";
+import { lineDiff, type Line } from "../diff";
+import { Playground } from "../playground";
+import styles from "../page.module.css";
+
+type Version = { version: number; labels: string[]; updated_at: string; commit_message: string; prompt: string; variables: string[]; calls: number; avg_latency_ms: number | null; cost: number; thumbs_down: number };
+type Detail = { name: string; production_version: number | null; versions: Version[] };
+type Preview = { current_version: number | null; target_version: number; label: string; current_prompt: string; target_prompt: string; warning: string };
+
+function Diff({ lines }: { lines: Line[] }) {
+  return <table className={styles.diff}><tbody>{lines.map((line, index) => <tr key={index} className={styles[line.op as "delete" | "insert" | "replace"] || undefined}><td>{line.left}</td><td>{line.right}</td></tr>)}</tbody></table>;
+}
+
+function DetailPage() {
+  const { status, user } = useMemberAuth();
+  const allowed = status === "authenticated" && user?.is_superuser === true;
+  const name = useSearchParams().get("name") || "";
+  const [data, setData] = useState<Detail | null>(null);
+  const [selected, setSelected] = useState<number | null>(null);
+  const [left, setLeft] = useState("");
+  const [right, setRight] = useState("");
+  const [draft, setDraft] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [saveDiff, setSaveDiff] = useState<Line[] | null>(null);
+  const [commit, setCommit] = useState("");
+  const [preview, setPreview] = useState<Preview | null>(null);
+  const [diffLines, setDiffLines] = useState<Line[] | null>(null);
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const reload = useCallback(async () => {
+    const next = await load<Detail>(`/api/admin/llmops/prompts/item/?name=${encodeURIComponent(name)}`);
+    setData(next);
+    setSelected(current => current ?? next.versions[0]?.version ?? null);
+    return next;
+  }, [name]);
+
+  useEffect(() => {
+    if (!allowed || !name) return;
+    queueMicrotask(() => { void reload().catch(cause => setError(cause instanceof ApiError && cause.status === 503 ? "Langfuse가 설정되지 않았어요." : failText(cause))); });
+  }, [allowed, name, reload]);
+
+  const current = data?.versions.find(row => row.version === selected) || data?.versions[0];
+
+  const showDiff = () => {
+    const leftRow = data?.versions.find(row => String(row.version) === left);
+    const rightRow = data?.versions.find(row => String(row.version) === right);
+    if (!leftRow || !rightRow) return;
+    setDiffLines(lineDiff(leftRow.prompt, rightRow.prompt));
+  };
+
+  const openPromote = async (label: "production" | "staging") => {
+    if (!current) return;
+    setBusy(true); setError("");
+    try {
+      const next = await load<Preview>(`/api/admin/llmops/prompts/item/preview/?name=${encodeURIComponent(name)}&version=${current.version}&label=${label}`);
+      setPreview(next);
+    } catch (cause) { setError(failText(cause)); }
+    finally { setBusy(false); }
+  };
+
+  const confirmPromote = async () => {
+    if (!preview || !current) return;
+    setBusy(true); setError("");
+    try {
+      await send("/api/admin/llmops/prompts/item/labels/", "POST", { name, version: current.version, labels: [preview.label] });
+      setPreview(null); await reload();
+    } catch (cause) { setError(failText(cause)); }
+    finally { setBusy(false); }
+  };
+
+  const startSave = () => {
+    if (!current) return;
+    setSaveDiff(lineDiff(current.prompt, draft));
+  };
+
+  const save = async () => {
+    setBusy(true); setError("");
+    try {
+      await send("/api/admin/llmops/prompts/item/versions/", "POST", { name, prompt: draft, commit_message: commit });
+      setEditing(false); setSaveDiff(null); setCommit(""); await reload();
+    } catch (cause) { setError(failText(cause)); }
+    finally { setBusy(false); }
+  };
+
+  if (status === "loading") return <main className={`container ${styles.page}`}><p role="status">관리자 권한을 확인하고 있어요.</p></main>;
+  if (!allowed) return <main className={`container ${styles.page}`}><h1>접근 권한이 없습니다</h1><Link href="/admin">관리자 대시보드</Link></main>;
+
+  return <main className={`container ${styles.page}`}>
+    <Link href="/admin/llmops/prompts" className={styles.back}>← 프롬프트 목록</Link>
+    <header className={styles.header}><h1>{name || "프롬프트"}</h1><p>버전 내용, 줄 단위 diff, 라벨 승격과 롤백.</p></header>
+    {error && <p className={styles.error} role="alert">{error}</p>}
+    {data && current && <div className={styles.split}>
+      <ul className={styles.versions}>{data.versions.map(row => <li key={row.version}><button type="button" aria-current={row.version === current.version} onClick={() => { setSelected(row.version); setEditing(false); setSaveDiff(null); }}>
+        v{row.version} {row.labels.join(", ")} · {row.calls}회
+      </button></li>)}</ul>
+      <section>
+        <p className={styles.muted}>{current.updated_at} · {current.commit_message || "커밋 메시지 없음"} · 지연 {current.avg_latency_ms ?? "—"} · 비용 {current.cost} · 아쉬워요 {current.thumbs_down}</p>
+        <div className={styles.row}>
+          <Link href={`/admin/llmops?prompt=${encodeURIComponent(name)}&version=${current.version}`}>이 버전을 쓴 추적 보기</Link>
+          <button type="button" disabled={busy} onClick={() => void openPromote("production")}>production 승격</button>
+          <button type="button" disabled={busy} onClick={() => void openPromote("staging")}>staging 승격</button>
+          {data.production_version && data.production_version !== current.version && <button type="button" disabled={busy} onClick={() => void openPromote("production")}>이 버전으로 롤백</button>}
+          <button type="button" onClick={() => { setDraft(current.prompt); setEditing(true); setSaveDiff(null); }}>편집</button>
+        </div>
+        {!editing && <pre className={styles.pre}>{current.prompt}</pre>}
+        {editing && !saveDiff && <div className={styles.stack}><textarea value={draft} onChange={event => setDraft(event.target.value)} /><button type="button" onClick={startSave}>저장 전 diff</button></div>}
+        {saveDiff && <div>
+          <Diff lines={saveDiff} />
+          <label className={styles.stack}>커밋 메시지 <input value={commit} onChange={event => setCommit(event.target.value)} /></label>
+          <button type="button" disabled={busy || !commit.trim()} onClick={() => void save()}>새 버전 저장</button>
+        </div>}
+        <div className={styles.filters}>
+          <label>왼쪽 <select value={left} onChange={event => setLeft(event.target.value)}><option value="">선택</option>{data.versions.map(row => <option key={row.version} value={row.version}>{row.version}</option>)}</select></label>
+          <label>오른쪽 <select value={right} onChange={event => setRight(event.target.value)}><option value="">선택</option>{data.versions.map(row => <option key={row.version} value={row.version}>{row.version}</option>)}</select></label>
+          <button type="button" disabled={!left || !right || busy} onClick={showDiff}>줄 단위 diff</button>
+        </div>
+        {diffLines && <Diff lines={diffLines} />}
+        <Playground name={name} versions={data.versions.map(row => row.version)} initialVersion={current.version} />
+      </section>
+    </div>}
+    {preview && <div className={styles.modal} role="dialog" aria-modal="true" aria-labelledby="promote-title">
+      <div className={styles.dialog}>
+        <h2 id="promote-title">{preview.label} 승격 확인</h2>
+        <p className={styles.warn}>{preview.warning || "답변 동작 변경 — EVALUATION_CRITERIA.md 절차 필요"}</p>
+        <p>현재 {preview.label} 버전 {preview.current_version ?? "없음"} → 바뀔 버전 {preview.target_version}</p>
+        <Diff lines={lineDiff(preview.current_prompt, preview.target_prompt)} />
+        <div className={styles.row}>
+          <button type="button" disabled={busy} onClick={() => void confirmPromote()}>확정</button>
+          <button type="button" onClick={() => setPreview(null)}>취소</button>
+        </div>
+      </div>
+    </div>}
+  </main>;
+}
+
+export default function PromptDetailPage() {
+  return <Suspense fallback={<main className={`container ${styles.page}`}><p role="status">불러오는 중…</p></main>}><DetailPage /></Suspense>;
+}
