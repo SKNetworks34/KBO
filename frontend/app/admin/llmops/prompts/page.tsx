@@ -4,7 +4,8 @@ import Link from "next/link";
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ApiError } from "@/lib/api/client";
-import { failText, load } from "../api";
+import { failText, fmtCost, fmtMs, fmtNum, fmtTime, load } from "../api";
+import { Table } from "../ui";
 import { Playground } from "./playground";
 import styles from "./page.module.css";
 
@@ -32,16 +33,16 @@ function PromptList() {
   }, []);
 
   return <main>
-    <div className={styles.row}><Link href="/admin/llmops/prompts/playground">플레이그라운드</Link></div>
+    <div className={styles.row}><Link href="/admin/llmops/prompts/playground" className={styles.btn}>플레이그라운드</Link></div>
     {kind === "unconfigured" && <p className={styles.error} role="alert">Langfuse가 설정되지 않았어요.</p>}
     {kind === "error" && <p className={styles.error} role="alert">{error}</p>}
-    {rows && <div className={styles.table}><table><thead><tr><th>프롬프트</th><th>버전</th><th>라벨</th><th>수정</th><th>호출</th><th>평균 지연</th><th>비용</th><th>아쉬워요</th></tr></thead><tbody>
+    {rows && <Table label="프롬프트 버전 목록"><thead><tr><th>프롬프트</th><th>버전</th><th>라벨</th><th>수정</th><th>호출</th><th>평균 지연</th><th>비용</th><th>아쉬워요</th></tr></thead><tbody>
       {rows.flatMap(prompt => prompt.versions.map(version => <tr key={`${prompt.name}-${version.version}`}>
         <td><Link href={`/admin/llmops/prompts/detail?name=${encodeURIComponent(prompt.name)}`}>{prompt.name}</Link></td>
-        <td>{version.version}</td><td>{version.labels.join(", ") || "—"}</td><td>{version.updated_at || prompt.updated_at || "—"}</td>
-        <td>{version.calls}</td><td>{version.avg_latency_ms ?? "—"}</td><td>{version.cost}</td><td>{version.thumbs_down}</td>
+        <td>{version.version}</td><td>{version.labels.join(", ") || "—"}</td><td>{fmtTime(version.updated_at || prompt.updated_at)}</td>
+        <td>{fmtNum(version.calls)}</td><td>{fmtMs(version.avg_latency_ms)}</td><td>{fmtCost(version.cost)}</td><td>{fmtNum(version.thumbs_down)}</td>
       </tr>))}
-    </tbody></table></div>}
+    </tbody></Table>}
     {(trace && obs) && <Playground trace={trace} obs={obs} />}
   </main>;
 }

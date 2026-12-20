@@ -18,7 +18,7 @@ test("trace explorer keeps list, url filters, saved views, keyboard, and detail 
   for (const token of ["user", "session", "jev_allowed", "capability", "min_latency", "feedback", "prompt", "trace_ids", "kbo-llmops-trace-views", "Escape", "j", "k", "facets"]) {
     assert.match(page, new RegExp(token));
   }
-  for (const token of ["Tree", "Timeline", "대화", "Log", "검수 큐에 추가", "플레이그라운드로", "cost_input", "/admin/llmops/prompts?trace="]) {
+  for (const token of ["트리", "타임라인", "대화", "로그", "검수 큐에 추가", "플레이그라운드로", "cost_input", "/admin/llmops/prompts?trace="]) {
     assert.match(traces, new RegExp(token.replace(/[?]/g, "\\?")));
   }
   assert.match(page, /\/api\/admin\/llmops\/evals\/queue-items\//);
@@ -28,7 +28,8 @@ test("trace explorer keeps list, url filters, saved views, keyboard, and detail 
   assert.match(page, /truncated/);
   assert.match(page, /AbortController/);
   assert.match(page, /Array\.isArray/);
-  assert.match(page, /isComposing/);
+  assert.match(read("../app/admin/llmops/api.ts"), /isComposing/);
+  assert.match(page, /keyBlocked/);
   assert.match(page, /상한 내 표본/);
   assert.match(page, /setTimeout\(\(\) => setParams/);
   assert.match(traces, /obsId=\{node\.id\}/);

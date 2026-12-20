@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ApiError } from "@/lib/api/client";
-import { failText, load, send } from "../../api";
+import { failText, fmtCost, fmtMs, fmtNum, fmtTime, load, send } from "../../api";
 import { lineDiff, type Line } from "../diff";
 import { Playground } from "../playground";
 import styles from "../page.module.css";
@@ -32,6 +32,15 @@ function DetailPage() {
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const previewSeq = useRef(0);
+  const [notice, setNotice] = useState("");
+  const dialog = useRef<HTMLDialogElement>(null);
+
+  useEffect(() => {
+    const el = dialog.current;
+    if (!el) return;
+    if (preview && !el.open) el.showModal();
+    if (!preview && el.open) el.close();
+  }, [preview]);
 
   const reload = useCallback(async () => {
     const next = await load<Detail>(`/api/admin/llmops/prompts/item/?name=${encodeURIComponent(name)}`);
@@ -57,7 +66,7 @@ function DetailPage() {
   const openPromote = async (label: "production" | "staging") => {
     if (!current) return;
     const seq = ++previewSeq.current;
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setNotice("");
     try {
       const next = await load<Preview>(`/api/admin/llmops/prompts/item/preview/?name=${encodeURIComponent(name)}&version=${current.version}&label=${label}`);
       if (seq === previewSeq.current) setPreview(next); // a newer version pick or preview wins
@@ -70,7 +79,7 @@ function DetailPage() {
     setBusy(true); setError("");
     try {
       await send("/api/admin/llmops/prompts/item/labels/", "POST", { name, version: preview.target_version, labels: [preview.label] });
-      setPreview(null); await reload();
+      setPreview(null); await reload(); setNotice(`${preview.label}를 v${preview.target_version}로 승격했어요.`);
     } catch (cause) { setError(failText(cause)); }
     finally { setBusy(false); }
   };
@@ -81,26 +90,27 @@ function DetailPage() {
   };
 
   const save = async () => {
-    setBusy(true); setError("");
+    setBusy(true); setError(""); setNotice("");
     try {
       await send("/api/admin/llmops/prompts/item/versions/", "POST", { name, prompt: draft, commit_message: commit });
-      setEditing(false); setSaveDiff(null); setCommit(""); await reload();
+      setEditing(false); setSaveDiff(null); setCommit(""); await reload(); setNotice("새 버전을 저장했어요.");
     } catch (cause) { setError(failText(cause)); }
     finally { setBusy(false); }
   };
 
   return <main>
     <Link href="/admin/llmops/prompts" className={styles.back}>← 프롬프트 목록</Link>
-    <header className={styles.header}><h1>{name || "프롬프트"}</h1><p>버전 내용, 줄 단위 diff, 라벨 승격과 롤백.</p></header>
+    <header className={styles.header}><h2>{name || "프롬프트"}</h2><p>버전 내용, 줄 단위 diff, 라벨 승격과 롤백.</p></header>
     {error && <p className={styles.error} role="alert">{error}</p>}
+    <p role="status" aria-live="polite" className={styles.status}>{notice}</p>
     {data && current && <div className={styles.split}>
       <ul className={styles.versions}>{data.versions.map(row => <li key={row.version}><button type="button" aria-current={row.version === current.version} onClick={() => { previewSeq.current++; setSelected(row.version); setEditing(false); setSaveDiff(null); }}>
-        v{row.version} {row.labels.join(", ")} · {row.calls}회
+        v{row.version} {row.labels.join(", ")} · {fmtNum(row.calls)}회
       </button></li>)}</ul>
       <section>
-        <p className={styles.muted}>{current.updated_at} · {current.commit_message || "커밋 메시지 없음"} · 지연 {current.avg_latency_ms ?? "—"} · 비용 {current.cost} · 아쉬워요 {current.thumbs_down}</p>
+        <p className={styles.muted}>{fmtTime(current.updated_at)} · {current.commit_message || "커밋 메시지 없음"} · 지연 {fmtMs(current.avg_latency_ms)} · 비용 {fmtCost(current.cost)} · 아쉬워요 {fmtNum(current.thumbs_down)}</p>
         <div className={styles.row}>
-          <Link href={`/admin/llmops?prompt=${encodeURIComponent(name)}&version=${current.version}`}>이 버전을 쓴 추적 보기</Link>
+          <Link className={styles.btn} href={`/admin/llmops?prompt=${encodeURIComponent(name)}&version=${current.version}`}>이 버전을 쓴 추적 보기</Link>
           <button type="button" disabled={busy} onClick={() => void openPromote("production")}>production 승격</button>
           <button type="button" disabled={busy} onClick={() => void openPromote("staging")}>staging 승격</button>
           {data.production_version && data.production_version !== current.version && <button type="button" disabled={busy} onClick={() => void openPromote("production")}>이 버전으로 롤백</button>}
@@ -122,8 +132,8 @@ function DetailPage() {
         <Playground name={name} versions={data.versions.map(row => row.version)} initialVersion={current.version} />
       </section>
     </div>}
-    {preview && <div className={styles.modal} role="dialog" aria-modal="true" aria-labelledby="promote-title">
-      <div className={styles.dialog}>
+    <dialog ref={dialog} className={styles.dialog} aria-labelledby="promote-title" onClose={() => setPreview(null)}>
+      {preview && <>
         <h2 id="promote-title">{preview.label} 승격 확인</h2>
         <p className={styles.warn}>{preview.warning || "답변 동작 변경 — EVALUATION_CRITERIA.md 절차 필요"}</p>
         <p>현재 {preview.label} 버전 {preview.current_version ?? "없음"} → 바뀔 버전 {preview.target_version}</p>
@@ -132,8 +142,8 @@ function DetailPage() {
           <button type="button" disabled={busy} onClick={() => void confirmPromote()}>확정</button>
           <button type="button" onClick={() => setPreview(null)}>취소</button>
         </div>
-      </div>
-    </div>}
+      </>}
+    </dialog>
   </main>;
 }
 

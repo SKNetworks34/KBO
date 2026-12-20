@@ -1,6 +1,6 @@
 .split { display: grid; grid-template-columns: 1.2fr .8fr; gap: 16px; margin: 16px 0; }
 .progress { height: 10px; background: #e6eef9; border-radius: 999px; overflow: hidden; margin: 8px 0 16px; }
-.progress > span { display: block; height: 100%; background: #245aca; }
+.progress > span { display: block; height: 100%; background: var(--blue); }
 .up { color: #0f7a3a; font-weight: 700; }
 .down { color: #b42318; font-weight: 700; }
 .panel { padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--background); }

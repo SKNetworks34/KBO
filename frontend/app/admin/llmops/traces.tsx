@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useMemo, useState } from "react";
-import { show } from "./api";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { fmtCost, fmtMs, fmtNum, fmtTime, show } from "./api";
 import styles from "./page.module.css";
 
 export type Node = {
@@ -21,7 +21,7 @@ export type TraceDetail = {
 
 type View = "tree" | "timeline" | "transcript" | "log";
 const costTitle = (row: { cost_input?: number; cost_cache?: number; cost_output?: number; cost_reasoning?: number }) =>
-  `입력 ${row.cost_input ?? 0} · 캐시 ${row.cost_cache ?? 0} · 출력 ${row.cost_output ?? 0} · 추론 ${row.cost_reasoning ?? 0}`;
+  `입력 ${fmtCost(row.cost_input ?? 0)} · 캐시 ${fmtCost(row.cost_cache ?? 0)} · 출력 ${fmtCost(row.cost_output ?? 0)} · 추론 ${fmtCost(row.cost_reasoning ?? 0)}`;
 
 function flatten(nodes: Node[], acc: Node[] = []): Node[] {
   for (const node of nodes) { acc.push(node); flatten(node.children || [], acc); }
@@ -29,7 +29,7 @@ function flatten(nodes: Node[], acc: Node[] = []): Node[] {
 }
 
 function Cost({ row }: { row: { cost: number; cost_input?: number; cost_cache?: number; cost_output?: number; cost_reasoning?: number } }) {
-  return <span className={styles.cost} title={costTitle(row)}>비용 {row.cost}</span>;
+  return <span className={styles.cost} title={costTitle(row)}>비용 {fmtCost(row.cost)}</span>;
 }
 
 function Actions({ traceId, obsId, onQueue }: { traceId: string; obsId?: string; onQueue: (traceId: string) => void }) {
@@ -45,14 +45,14 @@ function Tree({ nodes, hot, traceId, onQueue }: { nodes: Node[]; hot: Set<string
       <summary>
         {node.type} · {node.name}
         <span className={styles.badges}>
-          <span>{node.latency_ms ?? "—"}ms</span>
-          <span>토큰 {node.input_tokens}/{node.output_tokens}</span>
-          <span>캐시 {node.cache_tokens}</span>
+          <span>{fmtMs(node.latency_ms)}</span>
+          <span>토큰 {fmtNum(node.input_tokens)}/{fmtNum(node.output_tokens)}</span>
+          <span>캐시 {fmtNum(node.cache_tokens)}</span>
           <Cost row={node} />
         </span>
       </summary>
       <Actions traceId={traceId} obsId={node.id} onQueue={onQueue} />
-      <p className={styles.muted}>{node.start_time} → {node.end_time} · {node.model || "모델 없음"} · {node.level}{node.status_message ? ` · ${node.status_message}` : ""}{node.prompt_name ? ` · 프롬프트 ${node.prompt_name} v${node.prompt_version ?? "?"}` : ""}{node.truncated ? " · 입출력 잘림" : ""}</p>
+      <p className={styles.muted}>{fmtTime(node.start_time)} → {fmtTime(node.end_time)} · {node.model || "모델 없음"} · {node.level}{node.status_message ? ` · ${node.status_message}` : ""}{node.prompt_name ? ` · 프롬프트 ${node.prompt_name} v${node.prompt_version ?? "?"}` : ""}{node.truncated ? " · 입출력 잘림" : ""}</p>
       <strong>입력</strong><pre className={styles.io}>{show(node.input) || "없음"}</pre>
       <strong>출력</strong><pre className={styles.io}>{show(node.output) || "없음"}</pre>
     </details>
@@ -66,9 +66,9 @@ function Timeline({ nodes, origin, span, hot }: { nodes: Node[]; origin: number;
     const left = span ? Math.max(0, (start - origin) / span * 100) : 0;
     const width = span ? Math.max(1, (end - start) / span * 100) : 1;
     return <li key={node.id} className={hot.has(node.id) ? styles.hot : undefined}>
-      <span>{node.name}</span>
+      <span className={styles.tlabel} title={node.name}>{node.name}</span>
       <div className={styles.time}><span style={{ left: `${left}%`, width: `${width}%` }} /></div>
-      <span>{node.latency_ms ?? "—"}ms</span>
+      <span>{fmtMs(node.latency_ms)}</span>
     </li>;
   })}</ol>;
 }
@@ -92,7 +92,6 @@ function textOf(value: unknown): string {
 function Transcript({ detail, nodes }: { detail: TraceDetail; nodes: Node[] }) {
   const jev = nodes.find(node => node.name === "jev_decision");
   const tools = nodes.filter(node => (node.type || "").toUpperCase() === "TOOL");
-  const lastGen = [...nodes].reverse().find(node => (node.type || "").toUpperCase() === "GENERATION");
   const root = detail.tree[0];
   return <div className={styles.cards}>
     <article className={styles.card}><strong>사용자</strong><p>{detail.question || textOf(root?.input) || "질문 없음"}</p></article>
@@ -103,7 +102,7 @@ function Transcript({ detail, nodes }: { detail: TraceDetail; nodes: Node[] }) {
       return specialist ? <details key={tool.id} className={styles.card}><summary>{tool.name}</summary>{body}</details>
         : <article key={tool.id} className={styles.card}>{body}</article>;
     })}
-    <article className={styles.card}><strong>최종 답</strong><p>{detail.answer || textOf(root?.output) || textOf(lastGen?.output) || "답 없음"}</p></article>
+    <article className={styles.card}><strong>최종 답</strong><p>{detail.answer || "답 없음"}</p></article>
   </div>;
 }
 
@@ -111,6 +110,11 @@ export function TracePanel({ detail, onQueue, onClose }: {
   detail: TraceDetail; onQueue: (traceId: string) => void; onClose: () => void;
 }) {
   const [view, setView] = useState<View>("tree");
+  const head = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    head.current?.focus();
+    if (window.matchMedia("(max-width: 900px)").matches) head.current?.scrollIntoView({ block: "start" });
+  }, []);
   const nodes = useMemo(() => flatten(detail.tree), [detail]);
   const roots = new Set(detail.tree.map(node => node.id));
   const scored = nodes.filter(node => !roots.has(node.id));
@@ -127,19 +131,19 @@ export function TracePanel({ detail, onQueue, onClose }: {
   return <section className={styles.detail} aria-label="추적 상세">
     <div className={styles.detailHead}>
       <button type="button" onClick={onClose}>닫기</button>
-      <h2>{detail.question || detail.trace_id}</h2>
+      <h2 ref={head} tabIndex={-1}>{detail.question || detail.trace_id}</h2>
     </div>
-    <p className={styles.muted}>{detail.trace_id} · {detail.latency_ms ?? "—"}ms · 토큰 {detail.tokens} · <Cost row={detail} /></p>
+    <p className={styles.muted}>{detail.trace_id} · {fmtMs(detail.latency_ms)} · 토큰 {fmtNum(detail.tokens)} · <Cost row={detail} /></p>
     <p><a href={detail.langfuse_url} target="_blank" rel="noopener noreferrer">Langfuse에서 이 추적 열기</a></p>
     <Actions traceId={detail.trace_id} onQueue={onQueue} />
     {!!detail.scores.length && <p>점수: {detail.scores.map(score => `${score.name}=${String(score.value)}`).join(", ")}</p>}
-    <div className={styles.tabs} role="tablist" aria-label="상세 보기">
-      {([["tree", "Tree"], ["timeline", "Timeline"], ["transcript", "대화"], ["log", "Log"]] as const).map(([id, label]) =>
-        <button key={id} type="button" role="tab" aria-selected={view === id} onClick={() => setView(id)}>{label}</button>)}
+    <div className={styles.tabs} role="group" aria-label="상세 보기">
+      {([["tree", "트리"], ["timeline", "타임라인"], ["transcript", "대화"], ["log", "로그"]] as const).map(([id, label]) =>
+        <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}
     </div>
     {view === "tree" && <Tree nodes={detail.tree} hot={hot} traceId={detail.trace_id} onQueue={onQueue} />}
     {view === "timeline" && <>
-      {bottleneck && <p className={styles.muted}>병목 {bottleneck.name} · {bottleneck.latency_ms ?? "—"}ms</p>}
+      {bottleneck && <p className={styles.muted}>병목 {bottleneck.name} · {fmtMs(bottleneck.latency_ms)}</p>}
       <Timeline nodes={nodes} origin={origin} span={span} hot={new Set(bottleneck ? [bottleneck.id] : [])} />
     </>}
     {view === "transcript" && <Transcript detail={detail} nodes={nodes} />}

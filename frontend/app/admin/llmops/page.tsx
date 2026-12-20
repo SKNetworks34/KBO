@@ -4,7 +4,8 @@ import Link from "next/link";
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ApiError } from "@/lib/api/client";
-import { daysAgo, load, send, today } from "./api";
+import { daysAgo, fmtCost, fmtMs, fmtNum, fmtTime, keyBlocked, kstRange, load, send, today } from "./api";
+import { Table } from "./ui";
 import { TracePanel, type TraceDetail } from "./traces";
 import styles from "./page.module.css";
 
@@ -33,7 +34,15 @@ const FILTERS = ["from", "to", "user", "session", "jev_allowed", "capability", "
 const TEXT_FILTERS = ["user", "session", "min_latency", "prompt", "version", "trace_ids"] as const;
 const VIEWS_KEY = "kbo-llmops-trace-views";
 const pct = (value: number | null) => value == null ? "—" : `${Math.round(value * 1000) / 10}%`;
+const EXTRA = ["user", "session", "prompt", "version", "trace_ids"] as const;
 const countOf = (rows: Facet[] | undefined, value: string) => rows?.find(row => row.value === value)?.count;
+
+const GROUPS: { title: string; cards: (o: Overview) => [string, string, string?, string?][] }[] = [
+  { title: "볼륨", cards: o => [["턴", fmtNum(o.traces)], ["LLM 호출", fmtNum(o.llm_calls)], ["총 토큰", fmtNum(o.total_tokens)]] },
+  { title: "비용", cards: o => [["비용", fmtCost(o.cost)], ["캐시 토큰", fmtNum(o.cache_tokens)], ["캐시 생성", fmtNum(o.cache_creation_tokens), "프롬프트 캐시에 새로 기록한 토큰(쓰기 비용 발생)"], ["캐시 적중률", pct(o.cache_ratio)]] },
+  { title: "품질", cards: o => [["지연 p50", fmtMs(o.latency_p50_ms)], ["지연 p95", fmtMs(o.latency_p95_ms), "느린 쪽 5%를 제외한 최대 지연(95번째 백분위)"], ["오류", fmtNum(o.errors)], ["JEV 거절률", pct(o.jev_reject_rate), "JEV: 답변 전 요청 적합성 판정 단계. 거절된 턴의 비율"], ["좋아요", fmtNum(o.thumbs_up)], ["아쉬워요", fmtNum(o.thumbs_down)]] },
+  { title: "검수", cards: o => [["검수 대기", fmtNum(o.review_queue_pending), undefined, "/admin/llmops/evals"]] },
+];
 
 function Bars({ rows }: { rows: { name: string; count: number }[] }) {
   const max = Math.max(1, ...rows.map(row => row.count));
@@ -65,8 +74,15 @@ function LlmopsAdminPage() {
   const [viewName, setViewName] = useState("");
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [panel, setPanel] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [panelError, setPanelError] = useState<{ text: string; retry: boolean } | null>(null);
+  const [moreError, setMoreError] = useState("");
+  const [detailTry, setDetailTry] = useState(0);
+  const rowRefs = useRef<(HTMLButtonElement | null)[]>([]);
+  const navKey = useRef(false);
+  const restoreFocus = useRef(false);
   const timers = useRef<Record<string, number>>({});
-  const query = useMemo(() => new URLSearchParams({ from, to }).toString(), [from, to]);
+  const query = useMemo(() => new URLSearchParams(kstRange(from, to)).toString(), [from, to]);
   const filterQuery = useMemo(() => {
     const params = new URLSearchParams({ from, to });
     for (const key of FILTERS) {
@@ -75,6 +91,12 @@ function LlmopsAdminPage() {
     }
     return params;
   }, [from, to, search]);
+  const apiQuery = useMemo(() => {
+    const params = new URLSearchParams(filterQuery);
+    const range = kstRange(from, to);
+    params.set("from", range.from); params.set("to", range.to);
+    return params;
+  }, [filterQuery, from, to]);
 
   const setParams = useCallback((patch: Record<string, string>) => {
     const next = new URLSearchParams(search.toString());
@@ -101,7 +123,7 @@ function LlmopsAdminPage() {
 
   useEffect(() => {
     const controller = new AbortController();
-    queueMicrotask(() => { if (!controller.signal.aborted) { setBusy(true); setError(""); setKind("idle"); } });
+    queueMicrotask(() => { if (!controller.signal.aborted) { setBusy(true); setError(""); setNotice(""); setKind("idle"); } });
     const run = async () => {
       try {
         if (tab === "overview") {
@@ -109,12 +131,12 @@ function LlmopsAdminPage() {
           if (controller.signal.aborted) return;
           setOverview(data); setTruncated(Boolean(data.truncated)); setKind(data.traces || data.llm_calls ? "ok" : "empty");
         } else if (tab === "traces") {
-          const data = await load<{ results: TraceRow[]; next_cursor: string | null; truncated: boolean; facets?: Record<string, Facet[]> }>(`/api/admin/llmops/traces/?${filterQuery}`, controller.signal);
+          const data = await load<{ results: TraceRow[]; next_cursor: string | null; truncated: boolean; facets?: Record<string, Facet[]> }>(`/api/admin/llmops/traces/?${apiQuery}`, controller.signal);
           if (controller.signal.aborted) return;
           setTraces(data.results); setTraceCursor(data.next_cursor); setFacets(data.facets || {}); setTruncated(Boolean(data.truncated)); setKind(data.results.length ? "ok" : "empty");
-          setSelected(0); setPanel(false); setDetail(null);
+          setSelected(0); setPanel(false); setDetail(null); setPanelError(null);
         } else {
-          const params = new URLSearchParams({ from, to, level: search.get("level") || "" });
+          const params = new URLSearchParams({ ...kstRange(from, to), level: search.get("level") || "" });
           const data = await load<{ results: LogRow[]; next_cursor: string | null; truncated: boolean }>(`/api/admin/llmops/logs/?${params}`, controller.signal);
           if (controller.signal.aborted) return;
           setLogs(data.results); setLogCursor(data.next_cursor); setTruncated(Boolean(data.truncated)); setKind(data.results.length ? "ok" : "empty");
@@ -127,7 +149,7 @@ function LlmopsAdminPage() {
     };
     void run();
     return () => controller.abort();
-  }, [tab, from, to, reload, query, filterQuery, search, fail]);
+  }, [tab, from, to, reload, query, apiQuery, search, fail]);
 
   useEffect(() => {
     queueMicrotask(() => setDrafts(Object.fromEntries(TEXT_FILTERS.map(key => [key, search.get(key) || ""]))));
@@ -147,28 +169,26 @@ function LlmopsAdminPage() {
     if (tab !== "traces" || !panel || !traces?.[selected]) return;
     const controller = new AbortController();
     const id = traces[selected].trace_id;
-    queueMicrotask(() => { if (!controller.signal.aborted) { setBusy(true); setError(""); } });
+    queueMicrotask(() => { if (!controller.signal.aborted) { setBusy(true); setPanelError(null); } });
     load<TraceDetail>(`/api/admin/llmops/traces/${encodeURIComponent(id)}/`, controller.signal)
       .then(data => {
         if (controller.signal.aborted) return;
-        setDetail(data); setTruncated(Boolean(data.truncated)); setKind("ok");
+        setDetail(data); setTruncated(Boolean(data.truncated));
       })
-      .catch(cause => { if (!controller.signal.aborted) fail(cause); })
+      .catch(cause => { if (!controller.signal.aborted) setPanelError({ text: cause instanceof Error ? cause.message : "상세를 불러오지 못했어요.", retry: true }); })
       .finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
-  }, [tab, panel, selected, traces, fail]);
+  }, [tab, panel, selected, traces, detailTry]);
 
   useEffect(() => {
     if (tab !== "traces") return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return;
-      const target = event.target instanceof HTMLElement ? event.target : null;
-      const tag = target?.tagName;
-      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || target?.isContentEditable) return;
-      if (event.key === "Escape") { setPanel(false); setDetail(null); return; }
+      if (keyBlocked(event)) return;
+      if (event.key === "Escape") { restoreFocus.current = true; setPanel(false); setDetail(null); setPanelError(null); return; }
       if (!traces?.length) return;
       if (event.key === "j" || event.key === "k") {
         event.preventDefault();
+        navKey.current = true;
         setSelected(index => event.key === "j" ? Math.min(traces.length - 1, index + 1) : Math.max(0, index - 1));
       }
     };
@@ -176,25 +196,43 @@ function LlmopsAdminPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, [tab, traces]);
 
+  useEffect(() => {
+    if (!navKey.current) return;
+    navKey.current = false;
+    const row = rowRefs.current[selected];
+    row?.scrollIntoView({ block: "nearest" });
+    row?.focus();
+  }, [selected]);
+
+  useEffect(() => {
+    if (panel || !restoreFocus.current) return;
+    restoreFocus.current = false;
+    rowRefs.current[selected]?.focus();
+  }, [panel, selected]);
+
+  const closePanel = () => { restoreFocus.current = true; setPanel(false); setDetail(null); setPanelError(null); };
+
   const addQueue = async (traceId: string) => {
-    try { await send("/api/admin/llmops/evals/queue-items/", "POST", { trace_id: traceId }); } catch (cause) { fail(cause); }
+    setPanelError(null); setNotice("");
+    try { await send("/api/admin/llmops/evals/queue-items/", "POST", { trace_id: traceId }); setNotice("검수 큐에 추가했어요."); }
+    catch (cause) { setPanelError({ text: cause instanceof Error ? cause.message : "검수 큐에 추가하지 못했어요.", retry: false }); }
   };
 
   const more = async (kind: "traces" | "logs") => {
     const cursor = kind === "traces" ? traceCursor : logCursor;
     if (!cursor) return;
-    setBusy(true); setError("");
+    setBusy(true); setMoreError("");
     try {
       if (kind === "traces") {
-        const params = new URLSearchParams(filterQuery); params.set("cursor", cursor);
+        const params = new URLSearchParams(apiQuery); params.set("cursor", cursor);
         const data = await load<{ results: TraceRow[]; next_cursor: string | null; truncated: boolean }>(`/api/admin/llmops/traces/?${params}`, new AbortController().signal);
         setTraces(rows => [...(rows || []), ...data.results]); setTraceCursor(data.next_cursor); setTruncated(flag => flag || data.truncated);
       } else {
-        const params = new URLSearchParams({ from, to, level: search.get("level") || "", cursor });
+        const params = new URLSearchParams({ ...kstRange(from, to), level: search.get("level") || "", cursor });
         const data = await load<{ results: LogRow[]; next_cursor: string | null; truncated: boolean }>(`/api/admin/llmops/logs/?${params}`, new AbortController().signal);
         setLogs(rows => [...(rows || []), ...data.results]); setLogCursor(data.next_cursor); setTruncated(flag => flag || data.truncated);
       }
-    } catch (cause) { fail(cause); }
+    } catch (cause) { setMoreError(cause instanceof Error ? cause.message : "더 불러오지 못했어요."); }
     finally { setBusy(false); }
   };
 
@@ -202,7 +240,7 @@ function LlmopsAdminPage() {
     const name = viewName.trim();
     if (!name) return;
     const next = [...views.filter(item => item.name !== name), { name, query: filterQuery.toString() }];
-    setViews(next); localStorage.setItem(VIEWS_KEY, JSON.stringify(next)); setViewName("");
+    setViews(next); localStorage.setItem(VIEWS_KEY, JSON.stringify(next)); setViewName(""); setNotice(`보기 "${name}"을 저장했어요.`);
   };
 
   return <main>
@@ -210,8 +248,6 @@ function LlmopsAdminPage() {
       <label>시작 <input type="date" value={from} onChange={event => setParams({ from: event.target.value })} /></label>
       <label>종료 <input type="date" value={to} onChange={event => setParams({ to: event.target.value })} /></label>
       {tab === "traces" && <>
-        <label>사용자 해시 <input value={drafts.user ?? search.get("user") ?? ""} onChange={event => onText("user", event.target.value)} onBlur={event => commitText("user", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("user", event.currentTarget.value); }} /></label>
-        <label>세션 <input value={drafts.session ?? search.get("session") ?? ""} onChange={event => onText("session", event.target.value)} onBlur={event => commitText("session", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("session", event.currentTarget.value); }} /></label>
         <label>JEV <select value={search.get("jev_allowed") || ""} onChange={event => setParams({ jev_allowed: event.target.value })}>
           <option value="">전체</option>
           <option value="true">허용 ({countOf(facets.jev_allowed, "true") ?? "—"}{truncated ? " 상한 내 표본" : ""})</option>
@@ -235,6 +271,9 @@ function LlmopsAdminPage() {
           <option value="">전체</option>
           <option value="down">아쉬워요 ({countOf(facets.feedback, "down") ?? "—"}{truncated ? " 상한 내 표본" : ""})</option>
         </select></label>
+        <details className={styles.more} open={EXTRA.some(key => search.get(key)) || undefined}><summary>추가 필터</summary><div className={styles.moreBody}>
+        <label>사용자 해시 <input value={drafts.user ?? search.get("user") ?? ""} onChange={event => onText("user", event.target.value)} onBlur={event => commitText("user", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("user", event.currentTarget.value); }} /></label>
+        <label>세션 <input value={drafts.session ?? search.get("session") ?? ""} onChange={event => onText("session", event.target.value)} onBlur={event => commitText("session", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("session", event.currentTarget.value); }} /></label>
         <label>프롬프트 <input value={drafts.prompt ?? search.get("prompt") ?? ""} onChange={event => onText("prompt", event.target.value)} onBlur={event => commitText("prompt", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("prompt", event.currentTarget.value); }} /></label>
         <label>버전 <input value={drafts.version ?? search.get("version") ?? ""} onChange={event => onText("version", event.target.value)} onBlur={event => commitText("version", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("version", event.currentTarget.value); }} /></label>
         <label>trace_ids <input value={drafts.trace_ids ?? search.get("trace_ids") ?? ""} onChange={event => onText("trace_ids", event.target.value)} onBlur={event => commitText("trace_ids", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("trace_ids", event.currentTarget.value); }} /></label>
@@ -244,58 +283,77 @@ function LlmopsAdminPage() {
         </select></label>
         <label>보기 이름 <input value={viewName} onChange={event => setViewName(event.target.value)} /></label>
         <button type="button" onClick={saveView}>보기 저장</button>
+        </div></details>
       </>}
       {tab === "logs" && <label>레벨 <select value={search.get("level") || ""} onChange={event => setParams({ level: event.target.value })}><option value="">WARNING·ERROR</option><option>WARNING</option><option>ERROR</option></select></label>}
       <button type="button" disabled={busy} onClick={() => setReload(value => value + 1)}>새로고침</button>
-      <Link href="/admin/llmops/prompts">프롬프트 관리</Link>
+      <Link href="/admin/llmops/prompts" className={styles.btn}>프롬프트 관리</Link>
     </div>
     {kind === "unconfigured" && <p className={styles.error} role="alert">Langfuse가 설정되지 않았어요. 서버의 LANGFUSE 키와 호스트를 확인해 주세요.</p>}
     {kind === "error" && <p className={styles.error} role="alert">{error}</p>}
-    {busy && <p role="status">불러오는 중…</p>}
+    <p role="status" aria-live="polite" className={styles.status}>{busy ? "불러오는 중…" : notice}</p>
     {kind === "empty" && !busy && <div className={styles.empty}><p>이 기간에 표시할 결과가 없어요.</p></div>}
     {truncated && kind !== "unconfigured" && kind !== "error" && <p className={styles.muted}>페이지 상한에 도달해 일부만 표시했어요.</p>}
     {tab === "overview" && overview && kind !== "unconfigured" && kind !== "error" && <>
-      <div className={styles.cards}>
-        {[["턴", overview.traces], ["LLM 호출", overview.llm_calls], ["총 토큰", overview.total_tokens], ["캐시 토큰", overview.cache_tokens], ["캐시 생성", overview.cache_creation_tokens], ["캐시 적중률", pct(overview.cache_ratio)], ["비용", overview.cost], ["지연 p50", overview.latency_p50_ms ?? "—"], ["지연 p95", overview.latency_p95_ms ?? "—"], ["오류", overview.errors], ["JEV 거절률", pct(overview.jev_reject_rate)], ["좋아요", overview.thumbs_up], ["아쉬워요", overview.thumbs_down], ["검수 대기", overview.review_queue_pending]].map(([label, value]) =>
-          <div key={String(label)} className={styles.card}><strong>{String(value)}</strong><span>{label}</span></div>)}
-      </div>
+      {GROUPS.map(group => <section key={group.title} aria-label={group.title}>
+        <h2 className={styles.group}>{group.title}</h2>
+        <div className={styles.cards}>
+          {group.cards(overview).map(([label, value, hint, href]) => {
+            const inner = <><strong>{value}</strong><span>{label}</span>{hint && <small className={styles.hint}>{hint}</small>}</>;
+            return href ? <Link key={label} href={href} className={styles.card}>{inner}</Link> : <div key={label} className={styles.card} title={hint}>{inner}</div>;
+          })}
+        </div>
+      </section>)}
       <p><a href={overview.langfuse_url} target="_blank" rel="noopener noreferrer">Langfuse 원본 화면</a></p>
-      <div className={styles.table}><table><thead><tr><th>모델</th><th>호출</th><th>토큰</th><th>비용</th></tr></thead><tbody>
-        {overview.models.map(row => <tr key={row.model}><td>{row.model}</td><td>{row.calls}</td><td>{row.tokens}</td><td>{row.cost}</td></tr>)}
-      </tbody></table></div>
+      <Table label="모델별 호출·비용"><thead><tr><th>모델</th><th>호출</th><th>토큰</th><th>비용</th></tr></thead><tbody>
+        {overview.models.map(row => <tr key={row.model}><td>{row.model}</td><td>{fmtNum(row.calls)}</td><td>{fmtNum(row.tokens)}</td><td>{fmtCost(row.cost)}</td></tr>)}
+      </tbody></Table>
       <h2>JEV 기능별 호출·거절</h2>
-      <div className={styles.table}><table><thead><tr><th>기능</th><th>호출</th><th>거절</th></tr></thead><tbody>
-        {overview.jev_capabilities.map(row => <tr key={row.name}><td>{row.name}</td><td>{row.calls}</td><td>{row.rejected}</td></tr>)}
-      </tbody></table></div>
+      <Table label="JEV 기능별 호출·거절"><thead><tr><th>기능</th><th>호출</th><th>거절</th></tr></thead><tbody>
+        {overview.jev_capabilities.map(row => <tr key={row.name}><td>{row.name}</td><td>{fmtNum(row.calls)}</td><td>{fmtNum(row.rejected)}</td></tr>)}
+      </tbody></Table>
       <Bars rows={overview.jev_capabilities.map(row => ({ name: row.name, count: row.calls }))} />
       <h2>에이전트별 비용·지연</h2>
-      <div className={styles.table}><table><thead><tr><th>에이전트</th><th>호출</th><th>비용</th><th>평균 지연</th><th>p95</th></tr></thead><tbody>
-        {(overview.agents || []).map(row => <tr key={row.name}><td>{row.label}</td><td>{row.calls}</td><td>{row.cost}</td><td>{row.avg_latency_ms ?? "—"}</td><td>{row.p95_latency_ms ?? "—"}</td></tr>)}
-      </tbody></table></div>
+      <Table label="에이전트별 비용·지연"><thead><tr><th>에이전트</th><th>호출</th><th>비용</th><th>평균 지연</th><th>p95</th></tr></thead><tbody>
+        {(overview.agents || []).map(row => <tr key={row.name}><td>{row.label}</td><td>{fmtNum(row.calls)}</td><td>{fmtCost(row.cost)}</td><td>{fmtMs(row.avg_latency_ms)}</td><td>{fmtMs(row.p95_latency_ms)}</td></tr>)}
+      </tbody></Table>
       <h2>도구별 비용·지연</h2>
-      <div className={styles.table}><table><thead><tr><th>도구</th><th>호출</th><th>비용</th><th>평균 지연</th><th>p95</th></tr></thead><tbody>
-        {(overview.tools || []).map(row => <tr key={row.name}><td>{row.name}</td><td>{row.calls}</td><td>{row.cost}</td><td>{row.avg_latency_ms ?? "—"}</td><td>{row.p95_latency_ms ?? "—"}</td></tr>)}
-      </tbody></table></div>
+      <Table label="도구별 비용·지연"><thead><tr><th>도구</th><th>호출</th><th>비용</th><th>평균 지연</th><th>p95</th></tr></thead><tbody>
+        {(overview.tools || []).map(row => <tr key={row.name}><td>{row.name}</td><td>{fmtNum(row.calls)}</td><td>{fmtCost(row.cost)}</td><td>{fmtMs(row.avg_latency_ms)}</td><td>{fmtMs(row.p95_latency_ms)}</td></tr>)}
+      </tbody></Table>
       {overview.course_paths && <><h2>코스 직접 반환 vs 일반 경로</h2>
         <p className={styles.muted}>직접 반환 키 {overview.course_paths.direct_key} · 요청 키 {overview.course_paths.request_key}</p>
-        <div className={styles.table}><table><thead><tr><th>경로</th><th>건수</th><th>평균 지연</th><th>p50</th></tr></thead><tbody>
-          <tr><td>직접 반환</td><td>{overview.course_paths.direct.count}</td><td>{overview.course_paths.direct.avg_ms ?? "—"}</td><td>{overview.course_paths.direct.p50_ms ?? "—"}</td></tr>
-          <tr><td>일반</td><td>{overview.course_paths.general.count}</td><td>{overview.course_paths.general.avg_ms ?? "—"}</td><td>{overview.course_paths.general.p50_ms ?? "—"}</td></tr>
-        </tbody></table></div></>}
+        <Table label="코스 직접 반환 vs 일반 경로"><thead><tr><th>경로</th><th>건수</th><th>평균 지연</th><th>p50</th></tr></thead><tbody>
+          <tr><td>직접 반환</td><td>{fmtNum(overview.course_paths.direct.count)}</td><td>{fmtMs(overview.course_paths.direct.avg_ms)}</td><td>{fmtMs(overview.course_paths.direct.p50_ms)}</td></tr>
+          <tr><td>일반</td><td>{fmtNum(overview.course_paths.general.count)}</td><td>{fmtMs(overview.course_paths.general.avg_ms)}</td><td>{fmtMs(overview.course_paths.general.p50_ms)}</td></tr>
+        </tbody></Table></>}
     </>}
-    {tab === "traces" && traces && kind !== "error" && kind !== "unconfigured" && <div className={detail ? styles.split : undefined}>
+    {tab === "traces" && traces && kind !== "error" && kind !== "unconfigured" && <div className={panel && (detail || panelError) ? styles.split : undefined}>
       <ul className={styles.list}>
-        {traces.map((row, index) => <li key={row.trace_id}><button type="button" aria-current={selected === index ? "true" : undefined} onClick={() => { setSelected(index); setPanel(true); }}>
-          <strong>{row.question || row.trace_id}</strong>
-          <div className={styles.muted}>{row.start_time} · {row.latency_ms ?? "—"}ms · 토큰 {row.tokens} · 캐시 {row.cache_tokens} · <span title={`입력 ${row.cost_input ?? 0} · 캐시 ${row.cost_cache ?? 0} · 출력 ${row.cost_output ?? 0} · 추론 ${row.cost_reasoning ?? 0}`}>비용 {row.cost}</span> · {row.models.join(", ") || "모델 없음"} · JEV {row.jev_allowed == null ? "없음" : row.jev_allowed ? "허용" : "거절"} · {row.error ? "오류" : "정상"} · {row.feedback === "up" ? "좋아요" : row.feedback === "down" ? "아쉬워요" : "평가 없음"}</div>
+        {traces.map((row, index) => <li key={row.trace_id}><button type="button" ref={el => { rowRefs.current[index] = el; }} aria-current={selected === index ? "true" : undefined} aria-labelledby={`q-${row.trace_id}`} aria-describedby={`m-${row.trace_id}`} onClick={() => { setSelected(index); setPanel(true); }}>
+          <strong id={`q-${row.trace_id}`}>{row.question || row.trace_id}</strong>
+          <span id={`m-${row.trace_id}`}>
+            <span className={styles.muted}>{fmtTime(row.start_time)} · {fmtMs(row.latency_ms)} · 토큰 {fmtNum(row.tokens)} · 캐시 {fmtNum(row.cache_tokens)} · <span title={`입력 ${fmtCost(row.cost_input ?? 0)} · 캐시 ${fmtCost(row.cost_cache ?? 0)} · 출력 ${fmtCost(row.cost_output ?? 0)} · 추론 ${fmtCost(row.cost_reasoning ?? 0)}`}>{fmtCost(row.cost)}</span> · {row.models.join(", ") || "모델 없음"}</span>
+            {(row.jev_allowed === false || row.error || row.feedback === "down") && <span className={styles.chips}>
+              {row.jev_allowed === false && <span className={styles.chip}>JEV 거절</span>}
+              {row.error && <span className={styles.chip}>오류</span>}
+              {row.feedback === "down" && <span className={styles.chip}>👎 아쉬워요</span>}
+            </span>}
+          </span>
         </button></li>)}
       </ul>
-      {detail && <TracePanel detail={detail} onQueue={id => void addQueue(id)} onClose={() => { setPanel(false); setDetail(null); }} />}
+      {panel && (detail || panelError) && <div>
+        {panelError && <div className={styles.error} role="alert"><p>{panelError.text}</p>
+          {panelError.retry && <button type="button" onClick={() => setDetailTry(count => count + 1)}>다시 시도</button>}{" "}
+          {!detail && <button type="button" onClick={closePanel}>닫기</button>}</div>}
+        {detail && <TracePanel detail={detail} onQueue={id => void addQueue(id)} onClose={closePanel} />}
+      </div>}
     </div>}
+    {moreError && <p className={styles.error} role="alert">{moreError}</p>}
     {tab === "traces" && traces && traceCursor && <button type="button" disabled={busy} onClick={() => void more("traces")}>더 보기</button>}
-    {tab === "logs" && logs && kind !== "error" && kind !== "unconfigured" && <div className={styles.table}><table><thead><tr><th>시각</th><th>레벨</th><th>이름</th><th>메시지</th><th>추적</th></tr></thead><tbody>
-      {logs.map(row => <tr key={row.id}><td>{row.start_time}</td><td>{row.level}</td><td>{row.name}</td><td>{row.status_message || "—"}</td><td><a href={row.langfuse_url} target="_blank" rel="noopener noreferrer">{row.trace_id}</a></td></tr>)}
-    </tbody></table></div>}
+    {tab === "logs" && logs && kind !== "error" && kind !== "unconfigured" && <Table label="로그 목록"><thead><tr><th>시각</th><th>레벨</th><th>이름</th><th>메시지</th><th>추적</th></tr></thead><tbody>
+      {logs.map(row => <tr key={row.id}><td>{fmtTime(row.start_time)}</td><td>{row.level}</td><td>{row.name}</td><td>{row.status_message || "—"}</td><td><a href={row.langfuse_url} target="_blank" rel="noopener noreferrer">{row.trace_id}</a></td></tr>)}
+    </tbody></Table>}
     {tab === "logs" && logs && logCursor && <button type="button" disabled={busy} onClick={() => void more("logs")}>더 보기</button>}
   </main>;
 }
