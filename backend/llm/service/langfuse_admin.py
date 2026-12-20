@@ -296,6 +296,11 @@ def _clip(value):
     if value is None:
         return None, False
     if isinstance(value, str):
+        if len(value) > IO_LIMIT:
+            try:  # ASCII-escaped JSON would clip as \uXXXX noise and break the frontend parse
+                value = json.dumps(json.loads(value), ensure_ascii=False)
+            except ValueError:
+                pass
         return (value[:IO_LIMIT], True) if len(value) > IO_LIMIT else (value, False)
     text = json.dumps(value, ensure_ascii=False, default=str)
     if len(text) <= IO_LIMIT:
@@ -315,11 +320,10 @@ def _preview(raw):
     if isinstance(value, dict):
         messages = value.get("messages")
         if isinstance(messages, list) and messages:
-            first = messages[0]
-            if isinstance(first, dict):
-                content = first.get("content")
-                if isinstance(content, str):
-                    return content[:120]
+            humans = [m for m in messages if isinstance(m, dict) and (m.get("type") == "human" or m.get("role") == "user")]
+            current = humans[-1] if humans else messages[-1]
+            if isinstance(current, dict) and isinstance(current.get("content"), str):
+                return current["content"][:120]
         for key in ("content", "question", "input"):
             if isinstance(value.get(key), str):
                 return value[key][:120]

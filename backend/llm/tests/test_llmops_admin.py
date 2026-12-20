@@ -350,6 +350,10 @@ class LlmopsAdminServiceTests(TestCase):
         clipped, cut = langfuse_admin._clip("x" * 20001)
         self.assertTrue(cut)
         self.assertEqual(len(clipped), 20000)
+        escaped = json.dumps({"answer": "안녕하세요 " * 5000})
+        self.assertIn("안녕하세요", langfuse_admin._clip(escaped)[0])
+        history = {"messages": [{"type": "human", "content": "첫"}, {"type": "ai", "content": "답"}, {"role": "user", "content": "둘"}, {"type": "ai", "content": "답2"}, {"type": "human", "content": "현재 질문"}]}
+        self.assertEqual(langfuse_admin._preview(history), "현재 질문")
         parts = langfuse_admin._usage({"costDetails": {
             "input": 0.1, "input_cache_read": 0.02, "input_cache_creation": 0.03, "output": 0.4, "output_reasoning": 0.05, "total": 0.6,
         }})
