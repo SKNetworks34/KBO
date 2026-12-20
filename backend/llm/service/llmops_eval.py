@@ -257,16 +257,7 @@ def _tools(nodes, acc=None):
 
 
 def _answer(detail):
-    def walk(nodes):
-        found = None
-        for node in nodes or []:
-            if node.get("output") and str(node.get("type") or "").upper() in ("GENERATION", "CHAIN", "AGENT"):
-                found = node.get("output")
-            child = walk(node.get("children") or [])
-            if child is not None:
-                found = child
-        return found
-    return walk(detail.get("tree") or [])
+    return langfuse_admin.final_answer(detail.get("tree"))
 
 
 def _check_item_id(item_id):

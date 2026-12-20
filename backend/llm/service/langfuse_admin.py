@@ -365,6 +365,31 @@ def _output_messages(output):
     return output if isinstance(output, list) else []
 
 
+def _text(content):
+    if isinstance(content, list):
+        content = "".join(b.get("text", "") if isinstance(b, dict) else str(b) for b in content)
+    return content if isinstance(content, str) else ""
+
+
+def final_answer(tree):
+    """Last AI message text of the root outputs; else the last GENERATION output text."""
+    answer = ""
+    for root in tree or []:
+        for item in _output_messages(root.get("output")):
+            msg = _ai_message(item)
+            answer = _text(msg.get("content")) or answer if msg else answer
+    if answer:
+        return answer
+    stack, found = list(reversed(tree or [])), ""
+    while stack:
+        node = stack.pop()
+        if str(node.get("type") or "").upper() == "GENERATION":
+            out = _parse_jsonish(node.get("output"))
+            found = (_text(out.get("content")) if isinstance(out, dict) else out if isinstance(out, str) else "") or found
+        stack.extend(reversed(node.get("children") or []))
+    return found
+
+
 def _row_course_direct(row):
     """Live traces keep course_direct on the last AI message response_metadata."""
     if _allowed(_meta(row).get("course_direct")) is True:
@@ -949,6 +974,7 @@ def trace_detail(trace_id):
         "configured": True,
         **summary,
         "tree": roots,
+        "answer": final_answer(roots),
         "scores": [{
             "id": s.get("id"), "name": s.get("name"), "value": s.get("value"),
             "data_type": s.get("dataType"), "comment": s.get("comment"),

@@ -55,13 +55,22 @@ class LlmopsEvalApiTests(TestCase):
         self.assertEqual(response.status_code, 503)
         self.assertNotIn("sk-secret-test", json.dumps(response.data))
 
+    def test_final_answer_skips_jev_classifier_output(self):
+        jev = {"id": "j", "type": "GENERATION", "name": "jev", "output": {"model": "typesafe/jev-1"}, "children": []}
+        root = {"id": "r", "type": "AGENT", "name": "LangGraph", "children": [jev], "output": json.dumps({"messages": [
+            {"type": "human", "content": "질문"}, {"type": "ai", "content": [{"type": "text", "text": "오늘 경기는 없습니다."}]}]})}
+        self.assertEqual(llmops_eval._answer({"tree": [root]}), "오늘 경기는 없습니다.")
+        root["output"] = None  # no root output: last GENERATION output
+        gen = {"id": "g", "type": "GENERATION", "name": "chat", "output": {"type": "ai", "content": "마지막 답"}, "children": []}
+        self.assertEqual(llmops_eval._answer({"tree": [dict(root, children=[gen, jev])]}), "마지막 답")
+
     def test_queue_item_rejects_bad_trace_id(self):
         _enable()
         admin = self.member(self.admin)
-        bad = admin.post("/api/v2/chat/admin/llmops/evals/queue-items/", {"trace_id": "bad id"}, format="json")
+        bad = admin.post("/api/admin/llmops/evals/queue-items/", {"trace_id": "bad id"}, format="json")
         self.assertEqual(bad.status_code, 400)
         with patch.object(llmops_eval, "queue_trace", return_value={"queued": True, "added": True, "trace_id": "abc_1", "queue_id": "q1"}) as mocked:
-            ok = admin.post("/api/v2/chat/admin/llmops/evals/queue-items/", {"trace_id": "abc_1"}, format="json")
+            ok = admin.post("/api/admin/llmops/evals/queue-items/", {"trace_id": "abc_1"}, format="json")
         self.assertEqual(ok.status_code, 201)
         mocked.assert_called()
 

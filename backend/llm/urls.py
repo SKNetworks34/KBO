@@ -71,7 +71,6 @@ urlpatterns = [
     path("admin/llmops/evals/experiments/", LlmopsEvalExperimentsView.as_view(), name="admin-llmops-evals-experiments"),
     path("admin/llmops/evals/experiments/compare/", LlmopsEvalCompareView.as_view(), name="admin-llmops-evals-compare"),
     path("admin/llmops/evals/judge/", LlmopsEvalJudgeView.as_view(), name="admin-llmops-evals-judge"),
-    path("v2/chat/admin/llmops/evals/queue-items/", LlmopsEvalQueueAddView.as_view(), name="v2-admin-llmops-evals-queue-items"),
     path("v2/chat/tool-groups/", ToolGroupsView.as_view()),
     path("v2/chat/sessions/<uuid:session_id>/attachments/", ChatAttachmentView.as_view()),
     path("v2/chat/sessions/<uuid:session_id>/attachments/<uuid:attachment_id>/", ChatAttachmentDetailView.as_view()),
