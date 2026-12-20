@@ -125,28 +125,35 @@ def _offset(params):
     return offset
 
 
-def _get(path, params=None):
+def request(method, path, params=None, json=None, missing=None, error=None):
+    error = error or LangfuseAdminError
     if not configured():
-        raise LangfuseAdminError("Langfuse가 설정되지 않았습니다.", 503)
-    host = os.environ["LANGFUSE_HOST"].rstrip("/")
+        raise error("Langfuse가 설정되지 않았습니다.", 503)
+    kw = {"params": params or {}, "auth": (os.environ["LANGFUSE_PUBLIC_KEY"], os.environ["LANGFUSE_SECRET_KEY"]), "timeout": TIMEOUT}
+    if json is not None:
+        kw["json"] = json
+    url = os.environ["LANGFUSE_HOST"].rstrip("/") + path
     try:
-        response = httpx.get(
-            host + path,
-            params=params or {},
-            auth=(os.environ["LANGFUSE_PUBLIC_KEY"], os.environ["LANGFUSE_SECRET_KEY"]),
-            timeout=TIMEOUT,
-        )
+        response = httpx.get(url, **kw) if method == "GET" else httpx.request(method, url, **kw)
     except httpx.HTTPError as exc:
-        raise LangfuseAdminError("Langfuse에 연결하지 못했습니다.") from exc
+        raise error("Langfuse에 연결하지 못했습니다.") from exc
+    if response.status_code == 404 and missing:
+        raise error(missing, 404)
     if response.status_code >= 400:
-        raise LangfuseAdminError(f"Langfuse HTTP {response.status_code}")
+        raise error(f"Langfuse HTTP {response.status_code}")
     try:
         payload = response.json()
     except ValueError as exc:
-        raise LangfuseAdminError("Langfuse 응답을 읽지 못했습니다.") from exc
+        if response.status_code == 204:
+            return {}
+        raise error("Langfuse 응답을 읽지 못했습니다.") from exc
     if not isinstance(payload, dict):
-        raise LangfuseAdminError("Langfuse 응답 형식이 올바르지 않습니다.")
+        raise error("Langfuse 응답 형식이 올바르지 않습니다.")
     return payload
+
+
+def _get(path, params=None):
+    return request("GET", path, params)
 
 
 def _metrics(view, metrics, start, end, dimensions=None, filters=None):
@@ -1031,75 +1038,4 @@ def logs(params):
         "count": len(rows),
         "next_cursor": None if nxt is None else str(nxt),
         "truncated": truncated,
-    }
-
-
-def _version_row(st, version, labels):
-    return {
-        "version": version,
-        "labels": labels,
-        "calls": st["calls"],
-        "avg_latency_ms": int(sum(st["latency"]) / len(st["latency"])) if st["latency"] else None,
-        "cost": round(st["cost"], 8),
-        "thumbs_down": st["thumbs_down"],
-    }
-
-
-def prompts(params):
-    start, end = period(params)
-    listed, trunc_p = _paged_offset("/api/public/v2/prompts", {"limit": PAGE_SIZE})
-    obs, trunc_o = observations(start, end, fields="core,basic,time,model,usage,prompt,metrics,trace_context")
-    score_rows, trunc_s = scores(start, end)
-    feedback = _feedback_map(score_rows)
-    stats = defaultdict(lambda: {"calls": 0, "latency": [], "cost": 0.0, "thumbs_down": 0, "traces": set()})
-    empty = {"calls": 0, "latency": [], "cost": 0.0, "thumbs_down": 0}
-    project_id = _project_id(obs)
-    for row in obs:
-        prompt = row.get("prompt") if isinstance(row.get("prompt"), dict) else {}
-        name = row.get("promptName") or prompt.get("name")
-        version = row.get("promptVersion") if row.get("promptVersion") is not None else prompt.get("version")
-        if not name:
-            continue
-        key = (name, version)
-        stats[key]["calls"] += 1
-        start_t, end_t = _parse_time(row.get("startTime")), _parse_time(row.get("endTime") or row.get("startTime"))
-        latency = _ms(start_t, end_t)
-        if latency is not None:
-            stats[key]["latency"].append(latency)
-        stats[key]["cost"] += _usage(row)["cost"]
-        tid = row.get("traceId")
-        if tid and feedback.get(tid) == "down" and tid not in stats[key]["traces"]:
-            stats[key]["thumbs_down"] += 1
-            stats[key]["traces"].add(tid)
-    names = []
-    seen = set()
-    for item in listed:
-        name = item.get("name")
-        if not name:
-            continue
-        seen.add(name)
-        versions = item.get("versions") or item.get("version") or []
-        if isinstance(versions, int):
-            versions = [versions]
-        labels = item.get("labels") or []
-        names.append({
-            "name": name,
-            "versions": [_version_row(stats.get((name, version), empty), version, labels) for version in (versions or [None])],
-            "labels": labels,
-            "langfuse_url": prompt_url(project_id, name),
-        })
-    for (name, version), st in stats.items():
-        if name in seen:
-            continue
-        names.append({
-            "name": name,
-            "labels": [],
-            "langfuse_url": prompt_url(project_id, name),
-            "versions": [_version_row(st, version, [])],
-        })
-    return {
-        "configured": True,
-        "results": names,
-        "truncated": trunc_p or trunc_o or trunc_s,
-        "langfuse_url": public_base() if not project_id else f"{public_base()}/project/{quote(str(project_id))}/prompts",
     }

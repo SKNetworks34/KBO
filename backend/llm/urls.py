@@ -3,7 +3,7 @@ from django.urls import include, path, re_path
 from llm.views.message import ChatMessageView, ChatUsageView
 from llm.views.feedback import ChatFeedbackView, AdminFeedbackListView, AdminFeedbackDetailView
 from llm.views.llmops_admin import (
-    LlmopsLogsView, LlmopsOverviewView, LlmopsPromptsView, LlmopsTraceDetailView, LlmopsTraceListView,
+    LlmopsLogsView, LlmopsOverviewView, LlmopsTraceDetailView, LlmopsTraceListView,
 )
 from llm.views.llmops_ops import (
     LlmopsOpsAlertsView, LlmopsOpsAnomaliesView, LlmopsOpsRuleView, LlmopsOpsRulesView, LlmopsOpsTopicsView,
@@ -46,7 +46,6 @@ urlpatterns = [
     path("admin/llmops/traces/", LlmopsTraceListView.as_view(), name="admin-llmops-traces"),
     path("admin/llmops/traces/<str:trace_id>/", LlmopsTraceDetailView.as_view(), name="admin-llmops-trace-detail"),
     path("admin/llmops/logs/", LlmopsLogsView.as_view(), name="admin-llmops-logs"),
-    path("admin/llmops/prompts/", LlmopsPromptsView.as_view(), name="admin-llmops-prompts"),
     path("admin/llmops/ops/rules/", LlmopsOpsRulesView.as_view(), name="admin-llmops-ops-rules"),
     path("admin/llmops/ops/rules/<int:rule_id>/", LlmopsOpsRuleView.as_view(), name="admin-llmops-ops-rule"),
     path("admin/llmops/ops/alerts/", LlmopsOpsAlertsView.as_view(), name="admin-llmops-ops-alerts"),

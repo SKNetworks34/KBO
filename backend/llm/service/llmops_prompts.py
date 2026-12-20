@@ -5,7 +5,6 @@ import re
 import time
 from urllib.parse import quote
 
-import httpx
 from django.conf import settings
 
 from llm.service import langfuse_admin as lf
@@ -38,30 +37,7 @@ def _encoded(name):
 
 
 def _request(method, path, *, params=None, json=None):
-    if not lf.configured():
-        raise PromptError("Langfuse가 설정되지 않았습니다.", 503)
-    host = os.environ["LANGFUSE_HOST"].rstrip("/")
-    try:
-        response = httpx.request(
-            method, host + path, params=params or {}, json=json,
-            auth=(os.environ["LANGFUSE_PUBLIC_KEY"], os.environ["LANGFUSE_SECRET_KEY"]),
-            timeout=lf.TIMEOUT,
-        )
-    except httpx.HTTPError as exc:
-        raise PromptError("Langfuse에 연결하지 못했습니다.") from exc
-    if response.status_code == 404:
-        raise PromptError("해당 프롬프트를 찾지 못했습니다.", 404)
-    if response.status_code >= 400:
-        raise PromptError(f"Langfuse HTTP {response.status_code}")
-    if not response.content:
-        return {}
-    try:
-        payload = response.json()
-    except ValueError as exc:
-        raise PromptError("Langfuse 응답을 읽지 못했습니다.") from exc
-    if not isinstance(payload, dict):
-        raise PromptError("Langfuse 응답 형식이 올바르지 않습니다.")
-    return payload
+    return lf.request(method, path, params, json, missing="해당 프롬프트를 찾지 못했습니다.", error=PromptError)
 
 
 def _get_prompt(name, version=None, label=None):

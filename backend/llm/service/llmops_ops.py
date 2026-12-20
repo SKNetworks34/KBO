@@ -22,10 +22,9 @@ STOP = {"알려줘", "어디", "어디야", "얼마", "얼마야", "있어", "�
 WEBHOOK_TIMEOUT = 8.0
 
 
-class OpsError(Exception):
+class OpsError(langfuse_admin.LangfuseAdminError):
     def __init__(self, message, status=400):
-        super().__init__(message)
-        self.status = status
+        super().__init__(message, status)
 
 
 def _now():

@@ -1,60 +1,42 @@
-from rest_framework.response import Response
-from rest_framework.views import APIView
-
-from llm.service import langfuse_admin, llmops_prompts
-from llm.views.feedback import SuperuserOnly
+from llm.service import llmops_prompts
+from llm.views.llmops_admin import LlmopsAdminView
 
 
-class LlmopsPromptsView(APIView):
-    permission_classes = [SuperuserOnly]
-
-    def handle(self, loader, configured=True):
-        if configured and not langfuse_admin.configured():
-            return Response({"configured": False, "detail": "Langfuse가 설정되지 않았습니다."}, status=503)
-        try:
-            return Response(loader())
-        except langfuse_admin.LangfuseAdminError as exc:
-            body = {"configured": True, "detail": str(exc)}
-            if exc.status == 503:
-                body["configured"] = False
-            return Response(body, status=exc.status)
-
-
-class LlmopsPromptCatalogView(LlmopsPromptsView):
+class LlmopsPromptCatalogView(LlmopsAdminView):
     def get(self, request):
         return self.handle(lambda: llmops_prompts.catalog(request.query_params))
 
 
-class LlmopsPromptDetailView(LlmopsPromptsView):
+class LlmopsPromptDetailView(LlmopsAdminView):
     def get(self, request):
         return self.handle(lambda: llmops_prompts.detail(request.query_params))
 
 
-class LlmopsPromptPreviewView(LlmopsPromptsView):
+class LlmopsPromptPreviewView(LlmopsAdminView):
     def get(self, request):
         return self.handle(lambda: llmops_prompts.promote_preview(request.query_params))
 
 
-class LlmopsPromptLabelsView(LlmopsPromptsView):
+class LlmopsPromptLabelsView(LlmopsAdminView):
     def post(self, request):
         return self.handle(lambda: llmops_prompts.set_labels(request.user, request.data))
 
 
-class LlmopsPromptVersionView(LlmopsPromptsView):
+class LlmopsPromptVersionView(LlmopsAdminView):
     def post(self, request):
         return self.handle(lambda: llmops_prompts.create_version(request.user, request.data))
 
 
-class LlmopsPlaygroundView(LlmopsPromptsView):
+class LlmopsPlaygroundView(LlmopsAdminView):
     def get(self, request):
-        return self.handle(llmops_prompts.playground_config, configured=False)
+        return self.handle(llmops_prompts.playground_config, needs_langfuse=False)
 
 
-class LlmopsPlaygroundRunView(LlmopsPromptsView):
+class LlmopsPlaygroundRunView(LlmopsAdminView):
     def post(self, request):
         return self.handle(lambda: llmops_prompts.run_playground(request.user, request.data))
 
 
-class LlmopsPromptReplayView(LlmopsPromptsView):
+class LlmopsPromptReplayView(LlmopsAdminView):
     def get(self, request):
         return self.handle(lambda: llmops_prompts.replay_input(request.query_params.get("trace"), request.query_params.get("obs")))
