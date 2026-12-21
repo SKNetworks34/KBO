@@ -36,7 +36,8 @@ a.card:hover { border-color: var(--blue); }
 .barStack > span { display: block; height: 100%; background: var(--blue); }
 .barStack > span.barReject { background: #c2410c; }
 .list { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
-.list button { width: 100%; text-align: left; background: var(--background); color: var(--foreground); border-color: var(--border); white-space: normal; }
+.list button { width: 100%; display: flex; flex-direction: column; align-items: flex-start; text-align: left; background: var(--background); color: var(--foreground); border-color: var(--border); white-space: normal; }
+.list button strong, .list button > span { width: 100%; }
 .list button[aria-current="true"] { border-color: var(--blue); background: #edf4ff; }
 .list button[aria-current="true"] .muted { color: #345783; }
 .list button span { display: block; }
