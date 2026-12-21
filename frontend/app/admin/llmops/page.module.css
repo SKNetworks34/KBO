@@ -29,6 +29,7 @@ a.card:hover { border-color: var(--blue); }
 .table th { white-space: nowrap; background: #f7f9fc; color: #52647b; }
 .charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 20px; margin-bottom: 20px; }
 .charts > section { min-width: 0; }
+.charts > section:last-child:nth-child(odd) { grid-column: 1 / -1; }
 .barRow { display: grid; grid-template-columns: 140px 1fr minmax(48px, max-content); gap: 8px; align-items: center; margin: 6px 0; font-size: 13px; }
 .bar { height: 10px; background: #e6eef9; border-radius: 999px; overflow: hidden; }
 .bar > span { display: block; height: 100%; background: var(--blue); }
