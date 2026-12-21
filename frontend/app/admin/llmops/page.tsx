@@ -48,10 +48,18 @@ const GROUPS: { title: string; cards: (o: Overview) => [string, string, string?,
 // Series timestamps carry a +09:00 offset; daily buckets start at 00:00 so only the date is shown.
 const seriesLabel = (t: string, daily: boolean) => daily ? `${+t.slice(5, 7)}/${+t.slice(8, 10)}` : `${+t.slice(8, 10)}일 ${t.slice(11, 13)}시`;
 
-function Bars({ rows, format = (value: number) => String(value) }: { rows: { name: string; count: number }[]; format?: (value: number) => string }) {
-  const max = Math.max(1, ...rows.map(row => row.count));
+function Bars({ rows, format = (value: number) => String(value) }: { rows: { name: string; count: number; rejected?: number }[]; format?: (value: number) => string }) {
+  const max = Math.max(0, ...rows.map(row => row.count)) || 1;
   if (!rows.length) return <p className={styles.muted}>분포 데이터가 없어요.</p>;
-  return <div>{rows.map(row => <div key={row.name} className={styles.barRow}><span>{row.name}</span><div className={styles.bar}><span style={{ width: `${row.count / max * 100}%` }} /></div><span>{format(row.count)}</span></div>)}</div>;
+  return <div>{rows.map(row => {
+    const rejected = row.rejected, label = rejected == null ? format(row.count) : `호출 ${fmtNum(row.count)} · 거절 ${fmtNum(rejected)}`;
+    return <div key={row.name} className={styles.barRow}><span>{row.name}</span><div className={styles.bar}>{rejected == null
+      ? <span style={{ width: `${row.count / max * 100}%` }} />
+      : <span className={styles.barStack} style={{ width: `${row.count / max * 100}%` }}>
+          <span style={{ width: `${row.count ? (row.count - rejected) / row.count * 100 : 0}%` }} />
+          <span className={styles.barReject} style={{ width: `${row.count ? rejected / row.count * 100 : 0}%` }} />
+        </span>}</div><span>{label}</span></div>;
+  })}</div>;
 }
 
 function LlmopsAdminPage() {
@@ -329,10 +337,7 @@ function LlmopsAdminPage() {
         {overview.models.map(row => <tr key={row.model}><td>{row.model}</td><td>{fmtNum(row.calls)}</td><td>{fmtNum(row.tokens)}</td><td>{fmtCost(row.cost)}</td></tr>)}
       </tbody></Table>
       <h2>JEV 기능별 호출·거절</h2>
-      <Table label="JEV 기능별 호출·거절"><thead><tr><th>기능</th><th>호출</th><th>거절</th></tr></thead><tbody>
-        {overview.jev_capabilities.map(row => <tr key={row.name}><td>{row.name}</td><td>{fmtNum(row.calls)}</td><td>{fmtNum(row.rejected)}</td></tr>)}
-      </tbody></Table>
-      <Bars rows={overview.jev_capabilities.map(row => ({ name: row.name, count: row.calls }))} />
+      <Bars rows={overview.jev_capabilities.map(row => ({ name: row.name, count: row.calls, rejected: row.rejected }))} />
       <h2>에이전트별 비용·지연</h2>
       <Table label="에이전트별 비용·지연"><thead><tr><th>에이전트</th><th>호출</th><th>비용</th><th>평균 지연</th><th>p95</th></tr></thead><tbody>
         {(overview.agents || []).map(row => <tr key={row.name}><td>{row.label}</td><td>{fmtNum(row.calls)}</td><td>{fmtCost(row.cost)}</td><td>{fmtMs(row.avg_latency_ms)}</td><td>{fmtMs(row.p95_latency_ms)}</td></tr>)}

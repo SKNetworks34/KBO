@@ -6,7 +6,7 @@ export type ChartPoint = { label: string; value: number | null; note?: string; a
 // Minimal SVG bar chart shared by overview and ops: max gridline, sparse x labels, <title> per bar, sr-only table.
 export function BarChart({ points, format, label }: { points: ChartPoint[]; format: (value: number | null) => string; label: string }) {
   if (!points.length) return <p className={styles.muted}>표시할 데이터가 없어요.</p>;
-  const max = Math.max(1, ...points.map(point => point.value || 0));
+  const max = Math.max(0, ...points.map(point => point.value || 0)) || 1;
   const step = 380 / points.length, width = Math.min(16, Math.max(2, step * 0.7)), every = Math.ceil(points.length / 7);
   const x = (index: number) => 16 + index * step + step / 2;
   const describe = (point: ChartPoint) => `${point.label} · ${format(point.value)}${point.note ? ` · ${point.note}` : ""}`;
