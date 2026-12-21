@@ -100,6 +100,15 @@ class LlmopsAdminApiTests(TestCase):
                 measures = [m["measure"] for m in query.get("metrics") or []]
                 dims = [d.get("field") for d in query.get("dimensions") or []]
                 filters = query.get("filters") or []
+                if query.get("timeDimension"):
+                    self.assertEqual(query["timeDimension"], {"granularity": "hour"})
+                    if filters:
+                        return _Resp(200, {"data": [{"time_dimension": "2026-12-20T15:00:00Z", "count_count": 1}]})
+                    return _Resp(200, {"data": [
+                        {"time_dimension": "2026-12-20T14:00:00Z", "uniq_traceId": 0, "sum_totalTokens": 0, "sum_totalCost": None},
+                        {"time_dimension": "2026-12-20T15:00:00Z", "uniq_traceId": 2, "sum_totalTokens": 90, "sum_totalCost": 0.4},
+                        {"time_dimension": "2026-12-20T16:00:00Z", "uniq_traceId": 1, "sum_totalTokens": 30, "sum_totalCost": 0.1},
+                    ]})
                 if view == "observations" and "usageByType" in measures:
                     return _Resp(200, {"data": [
                         {"usageType": "input", "sum_usageByType": 60},
@@ -191,6 +200,20 @@ class LlmopsAdminApiTests(TestCase):
         self.assertNotIn("sk-secret-test", dumped)
         self.assertNotIn("pk-test", dumped)
         self.assertTrue(data["langfuse_url"].startswith("http://localhost:3100"))
+
+    def test_overview_series_hourly_and_daily_kst(self):
+        _enable()
+        admin = self.member(self.admin)
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(self._handler(self._sample(), []))):
+            hourly = admin.get(self.path, {"from": "2026-12-20T00:00:00Z", "to": "2026-12-21T00:00:00Z"}).data["series"]
+            daily = admin.get(self.path, {"from": "2026-12-19", "to": "2026-12-21"}).data["series"]
+        # 15:00Z = 00:00 KST on 12-21; zero-count hour 14:00Z is kept as a point.
+        self.assertEqual([p["t"] for p in hourly], ["2026-12-20T23:00:00+09:00", "2026-12-21T00:00:00+09:00", "2026-12-21T01:00:00+09:00"])
+        self.assertEqual((hourly[1]["traces"], hourly[1]["tokens"], hourly[1]["errors"]), (2, 90, 1))
+        self.assertEqual(hourly[1]["p95_latency_ms"], 1000)
+        self.assertNotIn("p95_latency_ms", hourly[0])
+        self.assertEqual([p["t"] for p in daily], ["2026-12-20T00:00:00+09:00", "2026-12-21T00:00:00+09:00"])
+        self.assertEqual((daily[1]["traces"], daily[1]["cost"]), (3, 0.5))
 
     def test_http_error_is_not_zeroed(self):
         _enable()

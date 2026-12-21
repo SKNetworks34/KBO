@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError } from "@/lib/api/client";
 import { daysAgo, fmtCost, fmtMs, fmtNum, fmtTime, kstRange, load, send, today } from "../api";
-import { Table } from "../ui";
+import { BarChart, Table } from "../ui";
 import styles from "../page.module.css";
 
 type Rule = {
@@ -26,25 +26,9 @@ const pctText = (value: number | null) => value == null ? "—" : `${Math.round(
 const valueText = (metric: string, value: number | null) => metric === "cost" ? fmtCost(value) : metric === "p95_latency" ? fmtMs(value) : pctText(value);
 
 function Chart({ days, metric }: { days: Day[]; metric: string }) {
-  const max = Math.max(1, ...days.map(day => day.value || 0));
   if (!days.length) return <p className={styles.muted}>이상 구간 데이터가 없어요.</p>;
-  const describe = (day: Day) => `${day.date} · 값 ${valueText(metric, day.value)} · 7일 중앙값 ${valueText(metric, day.median_7d)} · ${day.anomaly ? "이상" : "정상"}`;
-  return <>
-  <svg viewBox={`0 0 ${Math.max(days.length * 28, 280)} 140`} role="img" aria-label="일별 지표와 이상 구간" width="100%" height="160">
-    {days.map((day, index) => {
-      const h = day.value == null ? 0 : Math.max(2, (day.value / max) * 100);
-      return <g key={day.date}>
-        <title>{describe(day)}</title>
-        <rect x={index * 28 + 6} y={110 - h} width="16" height={h} style={{ fill: day.anomaly ? "#c2410c" : "var(--blue)" }} />
-        {day.anomaly && <text x={index * 28 + 14} y={106 - h} textAnchor="middle" fontSize="9" fontWeight="700" fill="#c2410c">!</text>}
-        <text x={index * 28 + 14} y="128" textAnchor="middle" fontSize="8" fill="#65758d">{day.date.slice(5)}</text>
-      </g>;
-    })}
-  </svg>
-  <table className={styles.srOnly}><caption className={styles.srOnly}>일별 지표, 7일 중앙값, 이상 여부</caption><thead><tr><th>날짜</th><th>값</th><th>7일 중앙값</th><th>이상</th></tr></thead><tbody>
-    {days.map(day => <tr key={day.date}><td>{day.date}</td><td>{valueText(metric, day.value)}</td><td>{valueText(metric, day.median_7d)}</td><td>{day.anomaly ? "이상" : "정상"}</td></tr>)}
-  </tbody></table>
-  </>;
+  const points = days.map(day => ({ label: day.date.slice(5), value: day.value, anomaly: day.anomaly, note: `7일 중앙값 ${valueText(metric, day.median_7d)} · ${day.anomaly ? "이상" : "정상"}` }));
+  return <BarChart points={points} format={value => valueText(metric, value)} label="일별 지표와 이상 구간" />;
 }
 
 export default function LlmopsOpsPage() {

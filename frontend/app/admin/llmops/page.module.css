@@ -27,6 +27,8 @@ a.card:hover { border-color: var(--blue); }
 .table table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .table th, .table td { padding: 10px 12px; border-bottom: 1px solid #e2e8f0; text-align: left; vertical-align: top; }
 .table th { white-space: nowrap; background: #f7f9fc; color: #52647b; }
+.charts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 20px; margin-bottom: 20px; }
+.charts > section { min-width: 0; }
 .barRow { display: grid; grid-template-columns: 140px 1fr 48px; gap: 8px; align-items: center; margin: 6px 0; font-size: 13px; }
 .bar { height: 10px; background: #e6eef9; border-radius: 999px; overflow: hidden; }
 .bar > span { display: block; height: 100%; background: var(--blue); }
@@ -62,5 +64,5 @@ a.card:hover { border-color: var(--blue); }
 .time { position: relative; height: 10px; background: #eef3fa; border-radius: 999px; margin: 4px 0 8px; }
 .time > span { position: absolute; top: 0; height: 100%; background: #7aa2e3; border-radius: 999px; }
 .page :is(button, input, a, select, summary, textarea, [tabindex]):focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
-@media (max-width: 900px) { .split { grid-template-columns: 1fr; } .timeline li { grid-template-columns: 1fr; } }
+@media (max-width: 900px) { .charts { grid-template-columns: 1fr; } .split { grid-template-columns: 1fr; } .timeline li { grid-template-columns: 1fr; } }
 @media (max-width: 640px) { .page { padding-block: 20px 40px; } .header h1 { font-size: 26px; } .barRow { grid-template-columns: 1fr; } }

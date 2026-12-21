@@ -5,7 +5,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ApiError } from "@/lib/api/client";
 import { daysAgo, fmtCost, fmtMs, fmtNum, fmtTime, keyBlocked, kstRange, load, send, today } from "./api";
-import { Table } from "./ui";
+import { BarChart, Table } from "./ui";
 import { TracePanel, type TraceDetail } from "./traces";
 import styles from "./page.module.css";
 
@@ -18,6 +18,7 @@ type Overview = {
   jev_reject_rate: number | null; jev_total: number; jev_rejected: number;
   jev_capabilities: { name: string; calls: number; rejected: number }[]; thumbs_up: number; thumbs_down: number;
   review_queue_pending: number; truncated: boolean; langfuse_url: string;
+  series?: { t: string; traces: number; cost: number; tokens: number; errors: number; p95_latency_ms?: number }[];
   agents?: { name: string; label: string; calls: number; cost: number; avg_latency_ms: number | null; p95_latency_ms: number | null }[];
   tools?: { name: string; label: string; calls: number; cost: number; avg_latency_ms: number | null; p95_latency_ms: number | null }[];
   course_paths?: { direct_key: string; request_key: string; direct: { count: number; p50_ms: number | null; avg_ms: number | null }; general: { count: number; p50_ms: number | null; avg_ms: number | null } };
@@ -44,10 +45,13 @@ const GROUPS: { title: string; cards: (o: Overview) => [string, string, string?,
   { title: "검수", cards: o => [["검수 대기", fmtNum(o.review_queue_pending), undefined, "/admin/llmops/evals"]] },
 ];
 
-function Bars({ rows }: { rows: { name: string; count: number }[] }) {
+// Series timestamps carry a +09:00 offset; daily buckets start at 00:00 so only the date is shown.
+const seriesLabel = (t: string, daily: boolean) => daily ? `${+t.slice(5, 7)}/${+t.slice(8, 10)}` : `${+t.slice(8, 10)}일 ${t.slice(11, 13)}시`;
+
+function Bars({ rows, format = (value: number) => String(value) }: { rows: { name: string; count: number }[]; format?: (value: number) => string }) {
   const max = Math.max(1, ...rows.map(row => row.count));
   if (!rows.length) return <p className={styles.muted}>분포 데이터가 없어요.</p>;
-  return <div>{rows.map(row => <div key={row.name} className={styles.barRow}><span>{row.name}</span><div className={styles.bar}><span style={{ width: `${row.count / max * 100}%` }} /></div><span>{row.count}</span></div>)}</div>;
+  return <div>{rows.map(row => <div key={row.name} className={styles.barRow}><span>{row.name}</span><div className={styles.bar}><span style={{ width: `${row.count / max * 100}%` }} /></div><span>{format(row.count)}</span></div>)}</div>;
 }
 
 function LlmopsAdminPage() {
@@ -304,6 +308,22 @@ function LlmopsAdminPage() {
           })}
         </div>
       </section>)}
+      {overview.series && overview.series.length > 0 && (() => {
+        const series = overview.series, daily = series.length > 0 && series[0].t.slice(11, 13) === "00" && series.every(point => point.t.slice(11, 13) === "00");
+        const pts = (pick: (point: (typeof series)[number]) => number | undefined) => series.map(point => ({ label: seriesLabel(point.t, daily), value: pick(point) ?? null }));
+        const latency = pts(point => point.p95_latency_ms);
+        return <div className={styles.charts}>
+          <section aria-label="턴 수 추이"><h2 className={styles.group}>{daily ? "일별" : "시간대별"} 턴 수</h2><BarChart points={pts(point => point.traces)} format={fmtNum} label={`${daily ? "일별" : "시간대별"} 턴 수`} /></section>
+          <section aria-label="비용 추이"><h2 className={styles.group}>{daily ? "일별" : "시간대별"} 비용</h2><BarChart points={pts(point => point.cost)} format={fmtCost} label={`${daily ? "일별" : "시간대별"} 비용`} /></section>
+          {latency.some(point => point.value != null) && <section aria-label="p95 지연 추이"><h2 className={styles.group}>{daily ? "일별" : "시간대별"} p95 지연</h2><BarChart points={latency} format={fmtMs} label={`${daily ? "일별" : "시간대별"} p95 지연`} /></section>}
+        </div>;
+      })()}
+      <div className={styles.charts}>
+        <section aria-label="모델별 비용 비중"><h2 className={styles.group}>모델별 비용</h2><Bars rows={overview.models.map(row => ({ name: row.model, count: row.cost }))} format={fmtCost} /></section>
+        <section aria-label="모델별 호출 비중"><h2 className={styles.group}>모델별 호출</h2><Bars rows={overview.models.map(row => ({ name: row.model, count: row.calls }))} format={fmtNum} /></section>
+        <section aria-label="구성요소별 비용 비중"><h2 className={styles.group}>구성요소별 비용</h2><Bars rows={[...(overview.agents || []), ...(overview.tools || [])].map(row => ({ name: row.label || row.name, count: row.cost }))} format={fmtCost} /></section>
+        <section aria-label="구성요소별 호출 비중"><h2 className={styles.group}>구성요소별 호출</h2><Bars rows={[...(overview.agents || []), ...(overview.tools || [])].map(row => ({ name: row.label || row.name, count: row.calls }))} format={fmtNum} /></section>
+      </div>
       <p><a href={overview.langfuse_url} target="_blank" rel="noopener noreferrer">Langfuse 원본 화면</a></p>
       <Table label="모델별 호출·비용"><thead><tr><th>모델</th><th>호출</th><th>토큰</th><th>비용</th></tr></thead><tbody>
         {overview.models.map(row => <tr key={row.model}><td>{row.model}</td><td>{fmtNum(row.calls)}</td><td>{fmtNum(row.tokens)}</td><td>{fmtCost(row.cost)}</td></tr>)}

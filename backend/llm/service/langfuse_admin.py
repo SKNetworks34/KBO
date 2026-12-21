@@ -177,7 +177,7 @@ def _get(path, params=None):
     return request("GET", path, params)
 
 
-def _metrics(view, metrics, start, end, dimensions=None, filters=None):
+def _metrics(view, metrics, start, end, dimensions=None, filters=None, granularity=None):
     query = {
         "view": view,
         "metrics": metrics,
@@ -187,6 +187,10 @@ def _metrics(view, metrics, start, end, dimensions=None, filters=None):
     }
     if filters:
         query["filters"] = filters
+    if granularity:
+        # Langfuse caps rows at 100 by default; hourly buckets need an explicit limit.
+        query["timeDimension"] = {"granularity": granularity}
+        query["config"] = {"row_limit": int((end - start).total_seconds() // 3600) + 48}
     payload = _get("/api/public/v2/metrics", {"query": json.dumps(query)})
     data = payload.get("data")
     if not isinstance(data, list):
@@ -603,6 +607,53 @@ def _attach_root_io(rows, start, end, extra=None):
     return truncated
 
 
+KST = timezone(timedelta(hours=9))
+
+
+def _series(start, end, traces):
+    """Hourly (<=2 days) or daily (KST) buckets from hourly Langfuse metrics; p95 from traces."""
+    daily = end - start > timedelta(days=2)
+
+    def bucket(value):
+        local = _parse_time(value).astimezone(KST)
+        local = local.replace(minute=0, second=0, microsecond=0)
+        return (local.replace(hour=0) if daily else local).isoformat()
+
+    points = {}
+
+    def point(key):
+        return points.setdefault(key, {"t": key, "traces": 0, "cost": 0.0, "tokens": 0, "errors": 0, "lat": []})
+
+    base = _metrics("observations", [
+        {"measure": "traceId", "aggregation": "uniq"},
+        {"measure": "totalTokens", "aggregation": "sum"},
+        {"measure": "totalCost", "aggregation": "sum"},
+    ], start, end, granularity="hour")
+    for item in base:
+        if item.get("time_dimension"):
+            p = point(bucket(item["time_dimension"]))
+            p["traces"] += int(_num(item.get("uniq_traceId")))  # ponytail: a trace spanning an hour edge counts in both
+            p["tokens"] += int(_num(item.get("sum_totalTokens")))
+            p["cost"] += _num(item.get("sum_totalCost"))
+    errs = _metrics("observations", [{"measure": "count", "aggregation": "count"}], start, end, filters=[
+        {"column": "level", "operator": "=", "value": "ERROR", "type": "string"},
+    ], granularity="hour")
+    for item in errs:
+        if item.get("time_dimension"):
+            point(bucket(item["time_dimension"]))["errors"] += int(_num(item.get("count_count")))
+    for t in traces:
+        if t.get("start_time") and t.get("latency_ms") is not None and (key := bucket(t["start_time"])) in points:
+            points[key]["lat"].append(t["latency_ms"])
+    out = []
+    for key in sorted(points):
+        p = points[key]
+        row = {"t": key, "traces": p["traces"], "cost": round(p["cost"], 8), "tokens": p["tokens"], "errors": p["errors"]}
+        if p["lat"]:
+            row["p95_latency_ms"] = _percentile(p["lat"], 95)
+        out.append(row)
+    return out
+
+
 def overview(params):
     start, end = period(params)
     totals = _metrics("observations", [
@@ -691,6 +742,7 @@ def overview(params):
             {"name": name, "calls": st["calls"], "rejected": st["rejected"]}
             for name, st in sorted(caps.items(), key=lambda kv: (-kv[1]["calls"], kv[0]))
         ],
+        "series": _series(start, end, traces),
         "agents": _agent_rows(obs),
         "tools": _tool_rows(obs),
         "course_paths": _course_paths(traces, obs),
