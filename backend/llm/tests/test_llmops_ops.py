@@ -340,7 +340,11 @@ class PiiMaskTests(TestCase):
 
         secret = "010-1234-5678 a@b.com 900101-1234567"
         masked = langfuse_tracing.mask_pii(data={
-            "messages": [HumanMessage(secret), AIMessage(secret), ToolMessage(secret, tool_call_id="c1")],
+            "messages": [
+                HumanMessage(secret, id="m1"),
+                AIMessage(secret, id="m2"),
+                ToolMessage(secret, tool_call_id="c1", id="m3"),
+            ],
             "box": Box(note=secret),
             "deep": {"x": [{"y": Box(note=secret)}]},
             "keep": "점수 3:2 2026-12-21 15,000원",
