@@ -40,6 +40,12 @@ def _budget(name, default):
     return int(raw)
 
 
+SPECIALIST_RULE_SUFFIX = (
+    "\n한 목표만 처리하며 내부 순차 조회는 허용하되 다른 전문 에이전트에 중첩 위임하지 않는다. "
+    "사용자에게 직접 질문하거나 사용자 UI를 만들지 않는다. 필수 정보가 부족하면 미확인 조건과 필요한 질문/실제 선택 후보를 메인 에이전트에게 반환한다. "
+    "최신성 확인 실패에도 저장된 행이 있으면 경고와 함께 반환하고, 실패+빈 결과는 미확인이지 경기 없음이 아니다."
+)
+
 # *_RECURSION_LIMIT 는 V1 의 LangGraph step 한도다. V2 는 읽지도 호출 수로 재해석하지도 않는다.
 
 # 기본값은 예전 step 한도(12/25)가 허용하던 호출 수와 같다. 메인 Agent 는 하위 Agent 3개 + 이동 시간 조회로 더 넉넉하게.
@@ -76,7 +82,7 @@ class FinalAnswerMiddleware(AgentMiddleware):
         return response
 
 
-def build_agent(model, tools, rules, capability_tools=None, budget=MODEL_CALL_BUDGET, run_jev=False, extra_middleware=(), fixed_tools=()):
+def build_agent(model, tools, rules, capability_tools=None, budget=MODEL_CALL_BUDGET, run_jev=False, extra_middleware=(), fixed_tools=(), prompt_name=None):
     """create_agent 를 JEV 가이드라인 + 동적 도구 노출 + 종료 보장 미들웨어와 함께 조립한다.
 
     capability_tools 가 None 이면 role_tools(주어진 tools) 그대로 노출한다(구성 시점에 고정된
@@ -88,11 +94,11 @@ def build_agent(model, tools, rules, capability_tools=None, budget=MODEL_CALL_BU
     from ..middleware.attachment_context import AttachmentContextMiddleware
     from ..middleware.course_answer import CourseAnswerMiddleware
     if not run_jev:
-        rules += "\n한 목표만 처리하며 내부 순차 조회는 허용하되 다른 전문 에이전트에 중첩 위임하지 않는다. 사용자에게 직접 질문하거나 사용자 UI를 만들지 않는다. 필수 정보가 부족하면 미확인 조건과 필요한 질문/실제 선택 후보를 메인 에이전트에게 반환한다. 최신성 확인 실패에도 저장된 행이 있으면 경고와 함께 반환하고, 실패+빈 결과는 미확인이지 경기 없음이 아니다."
+        rules += SPECIALIST_RULE_SUFFIX
     agent = create_agent(
         model=model, tools=tools, state_schema=V2AgentState,
         middleware=[
-            JevGuidelineMiddleware(rules, run_jev),
+            JevGuidelineMiddleware(rules, run_jev, prompt_name or ("kbo/main" if run_jev else "kbo/agent")),
             *([AttachmentContextMiddleware()] if run_jev else []),
             *([CourseAnswerMiddleware()] if run_jev else []),
             DynamicToolMiddleware([t.name for t in tools], capability_tools, fixed_tools),

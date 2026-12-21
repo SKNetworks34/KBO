@@ -88,7 +88,8 @@ class MultimodalWebTests(SimpleTestCase):
         tools = {name: object() for name in highlight_sub_agent.TOOLS}
         with patch.object(highlight_sub_agent, "build_agent", return_value="original") as build:
             self.assertEqual(highlight_sub_agent.build(None, tools), "original")
-            build.assert_called_once_with(None, list(tools.values()), highlight_sub_agent.HIGHLIGHT_RULES)
+            build.assert_called_once_with(
+                None, list(tools.values()), highlight_sub_agent.HIGHLIGHT_RULES, prompt_name="kbo/highlight")
 
     @override_settings(HIGHLIGHT_MULTIMODAL_CORPUS="")
     def test_opt_out_error_then_success_preserves_card(self):

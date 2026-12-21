@@ -7,7 +7,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from llm.v2.course import evidence_memory as evidence
-from travel.place_knowledge_models import PlaceKnowledgeObservation, PlaceKnowledgeSource, PlaceEnrichmentAttempt
+from travel.place_knowledge_models import PlaceKnowledge, PlaceKnowledgeObservation, PlaceKnowledgeSource, PlaceEnrichmentAttempt
 
 
 POLICY = [{"url_prefix": "https://example.com/", "attributes": ["menu", "cuisine", "review_feature"],
@@ -73,6 +73,17 @@ class CourseEvidenceTests(TestCase):
         self.requirement = requirement()
         self.place = evidence.ensure_place(PLACE, self.now)
         self.opened = {"https://example.com/menu"}
+
+    def test_read_only_keeps_unknown_place_searchable_without_writing(self):
+        PlaceKnowledge.objects.all().delete()
+        token = evidence.read_only.set(True)
+        try:
+            entity = evidence.ensure_place(PLACE, self.now)
+            self.assertEqual(entity.place_id, evidence.identity(PLACE))
+            self.assertEqual(evidence.cooling_terms(entity, [self.requirement], self.now), set())
+        finally:
+            evidence.read_only.reset(token)
+        self.assertFalse(PlaceKnowledge.objects.exists())
 
     def rows(self, findings=None):
         return evidence.checked_rows(PLACE, [self.requirement], findings or [finding()], self.opened, self.now)

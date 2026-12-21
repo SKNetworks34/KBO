@@ -191,6 +191,21 @@ class HighlightVideo(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
 
+class LlmopsEvalConfig(models.Model):
+    """LLMOps 평가 설정·일 사용량·실험 요약. key 예: auto_queue, spend:judge:2026-12-21."""
+    key = models.CharField(max_length=80, unique=True)
+    value = models.JSONField(default=dict)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class LlmopsReviewLock(models.Model):
+    """어노테이션 큐 항목의 짧은 검수 잠금. 만료되면 다른 관리자가 가져갈 수 있다."""
+    item_id = models.CharField(max_length=128, unique=True)
+    queue_id = models.CharField(max_length=128)
+    reviewer = models.CharField(max_length=64)
+    expires_at = models.DateTimeField()
+
+
 class HighlightScene(models.Model):
     """하이라이트 영상 속 플레이 장면 하나. 시각·선수는 영상 분석 모델이 읽은 값이라 공식 기록이 아니다."""
     video = models.ForeignKey(HighlightVideo, on_delete=models.CASCADE, related_name="scenes")
@@ -210,3 +225,69 @@ class HighlightScene(models.Model):
         ordering = ["video", "start_sec"]
         indexes = [models.Index(fields=["event"], name="highlight_scene_event"),
                    models.Index(fields=["batter_name"], name="highlight_scene_batter")]
+
+
+class LlmopsAlertRule(models.Model):
+    """LLMOps 임계값 알림 규칙. webhook URL은 서버에만 둔다."""
+    METRICS = (
+        ("hourly_cost", "시간당 비용"),
+        ("p95_latency", "p95 지연"),
+        ("error_rate", "오류율"),
+        ("thumbs_down_rate", "아쉬워요 비율"),
+        ("jev_reject_rate", "JEV 거절률"),
+    )
+    name = models.CharField(max_length=80)
+    metric = models.CharField(max_length=32, choices=METRICS)
+    period_hours = models.PositiveIntegerField(default=1)
+    threshold = models.FloatField()
+    webhook_url = models.CharField(max_length=500)
+    cooldown_minutes = models.PositiveIntegerField(default=60)
+    enabled = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class LlmopsAlertEvent(models.Model):
+    """알림 발송 이력. 실패도 남긴다."""
+    rule = models.ForeignKey(LlmopsAlertRule, on_delete=models.CASCADE, related_name="events")
+    fired_at = models.DateTimeField(auto_now_add=True)
+    metric_value = models.FloatField(null=True)
+    ok = models.BooleanField(default=False)
+    status_code = models.IntegerField(null=True)
+    detail = models.CharField(max_length=240, blank=True)
+
+    class Meta:
+        ordering = ["-fired_at", "-id"]
+        indexes = [models.Index(fields=["rule", "fired_at"], name="llmops_alert_rule_fired")]
+
+
+class LlmopsTopicCache(models.Model):
+    """기간별 토픽 군집 결과 캐시."""
+    period_from = models.DateTimeField()
+    period_to = models.DateTimeField()
+    limit = models.PositiveIntegerField()
+    method = models.CharField(max_length=16)
+    payload = models.JSONField(default=dict)
+    embed_count = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["period_from", "period_to", "limit", "method"],
+                name="llmops_topic_cache_unique",
+            ),
+        ]
+
+
+class LlmopsDailySpend(models.Model):
+    """LLMOps 모델 호출의 UTC 일·scope 원장. reserved는 진행 중 예약, spent는 정산된 실제 비용."""
+    day = models.DateField()
+    scope = models.CharField(max_length=64)
+    reserved_usd = models.DecimalField(max_digits=12, decimal_places=8, default=0)
+    spent_usd = models.DecimalField(max_digits=12, decimal_places=8, default=0)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["day", "scope"], name="llmops_daily_spend_day_scope"),
+        ]

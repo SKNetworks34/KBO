@@ -77,3 +77,47 @@ docker compose -f docker-compose.langfuse.yml --env-file .env.langfuse down
 ```bash
 cd backend && python manage.py export_feedback_candidates --output /tmp/feedback-candidates.jsonl
 ```
+
+## 2차 루프: 사람 검수 큐 → 검수 데이터셋
+
+추적된 v2 턴에는 채팅 세션 UUID가 `session_id`, 회원/게스트는 해시된 `user_id`(`member:`/`guest:`), tag `chain:v2`가 붙는다. 원본 회원 id·guest_id·이메일은 보내지 않는다.
+
+1. 👎와 `trace_id`가 있는 피드백만 어노테이션 큐로 보낸다. 큐가 없으면 score config `review_verdict`(`correct`/`incorrect`/`unsafe`)와 함께 만든다. 이미 들어간 trace는 다시 넣지 않는다.
+
+```bash
+cd backend && python manage.py queue_feedback_reviews --dry-run
+cd backend && python manage.py queue_feedback_reviews
+# 큐 이름 변경: --queue feedback-review
+```
+
+2. 검수는 Langfuse UI의 어노테이션 큐에서 사람이 한다. 앱이나 명령이 답을 채점하거나 정답을 만들지 않는다.
+
+3. 사람이 `review_verdict`를 매긴 trace만 데이터셋에 넣는다. input은 질문 스냅샷, metadata는 verdict·reason·trace_id·version이다. `expected_output`은 넣지 않는다. item id는 trace_id 기반이라 재실행해도 같은 항목을 upsert한다. 검수 안 된 항목은 넣지 않는다.
+
+```bash
+cd backend && python manage.py sync_review_dataset
+# 이름 변경: --queue feedback-review --dataset kbo-feedback-reviewed
+```
+
+수정 전후 실험(`run_experiment`)과 LLM 채점은 크레딧 충전 후 다음 단계다.
+
+실험·judge 주의: 실험은 외부 API(검색·지도 등 도구)를 **실제 호출함(비용·쿼터)**. 공유 증거 캐시(`evidence_memory`)는 읽기만 하고 쓰지 않는다. 비용은 `llmops_budget`의 `experiment`/`judge` 일 상한으로 예약·정산하며, 단가를 모르는 모델은 비용을 `None`으로 표시한다. 점수는 judge(`LLMOPS_JUDGE_ENABLED`)가 켜져야 생기고, 없으면 `llmops_experiment`는 exit 2(평가 불가)로 끝난다. 기준선은 로컬 기록이 없으면 Langfuse experiments `list_items`에서 읽는다.
+
+## 프롬프트 관리
+
+시스템 프롬프트는 코드 상수(fallback)를 유지한 채 Langfuse 이름 `kbo/<역할>`의 `production` 라벨을 읽는다. 키 없음·조회 실패·SDK fallback이면 코드 문자열을 그대로 쓰므로 답변 동작은 바뀌지 않는다. `kbo/club`의 `{today}`, `kbo/nearby`의 `{kinds}`/`{kind_label}`만 Langfuse 템플릿 `{{var}}`로 저장하고, 렌더 결과는 기존 `.format`/`.replace`와 같다.
+
+```bash
+cd backend && python manage.py sync_prompts --dry-run
+cd backend && python manage.py sync_prompts --label production
+```
+
+`--dry-run`은 올리거나 새 버전을 만들 이름만 출력한다. 저장된 최신 내용이 코드 fallback과 같으면 새 버전을 만들지 않는다. `--label`은 그 라벨만 붙인다. 이미 어떤 버전에 `production`이 있으면 이후 업로드는 `production`을 옮기지 않는다. 첫 업로드 때만 `production`이 붙는다. 롤백은 Langfuse UI에서 이전 버전에 `production`을 다시 붙인다. 런타임 캐시는 60초다.
+
+generation에는 역할 프롬프트 객체를 `langfuse_prompt` metadata로 넘겨 이름·버전을 연결한다. 한 호출에 공통 규칙과 역할 규칙이 같이 들어가도 generation에는 역할 프롬프트 하나를 연결한다.
+
+## 컨텍스트 추적 범위
+
+CallbackHandler가 generation 입력(실제 메시지)과 tool 인자·결과를 남긴다. RAG 검색(`club.retrieval.search`, `knowledge.search_kbo_rows`, `knowledge.retrieve_venue`, `place_rag.search`)과 하이라이트 검색(`highlight.search_scenes`, `highlight.search_rag`)은 retriever span에 질의와 문서/장면 id·점수·앞부분을 남긴다. span 출력은 2,000자로 자른다. 회원 이메일·전화는 넣지 않는다. 키가 없으면 span은 no-op이다.
+
+OpenAI 프롬프트 캐시 적중은 기존 CallbackHandler가 `usageDetails`의 `input_cache_read`·`input_cache_creation`으로 넣는다.

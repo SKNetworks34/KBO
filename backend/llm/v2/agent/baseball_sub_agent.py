@@ -20,4 +20,4 @@ TOOLS = (
 
 
 def build(model, tools_by_name):
-    return build_agent(model, [tools_by_name[n] for n in TOOLS], BASEBALL_RULES)
+    return build_agent(model, [tools_by_name[n] for n in TOOLS], BASEBALL_RULES, prompt_name="kbo/baseball")

@@ -16,6 +16,12 @@ from .prompts import FEW_SHOT, FIXED, SYSTEM, WARN_SUFFIX
 from .retrieval import date_tokens, embed, keyword_rerank, search
 from .router import PLACE_ALIAS, TEAM_ALIAS, detect_categories, detect_stadium
 from llm.v2.domain_tools import invoke as invoke_domain_tool, run_model, visible_text
+from llm.service.prompts import get_prompt
+
+COMMUNITY_SYSTEM = (
+    "공개 커뮤니티 글과 팬 승부예측 조회 담당이다. search_community_posts 또는 get_prediction_games를 "
+    "반드시 호출하고 그 결과만 근거로 답한다. 팬 투표 비율은 실제 승리 확률이 아니라고 밝힌다."
+)
 
 READY = True
 
@@ -51,10 +57,8 @@ def call_llm(messages):
 
 
 def answer_community_tools(question, history, timing, route):
-    messages = [SystemMessage(content=(
-        "공개 커뮤니티 글과 팬 승부예측 조회 담당이다. search_community_posts 또는 get_prediction_games를 "
-        "반드시 호출하고 그 결과만 근거로 답한다. 팬 투표 비율은 실제 승리 확률이 아니라고 밝힌다."
-    )), *_to_lc(history[-4:]), HumanMessage(content=question)]
+    messages = [SystemMessage(content=get_prompt("kbo/club-community", COMMUNITY_SYSTEM)),
+                *_to_lc(history[-4:]), HumanMessage(content=question)]
     t0 = time.perf_counter()
     response = run_model(llm(), messages, "club", require_first_tool=True)
     timing["tool_ms"] = round((time.perf_counter() - t0) * 1000)
@@ -344,7 +348,7 @@ def _answer(question, history=None, hint_stadium=None):
 
     # 4. 생성 (LangChain 1회)
     ctx = build_context(rows, max_chars=500 if len(rows) > 8 else 1200)
-    messages = [{"role": "system", "content": SYSTEM.format(today=today)}, *FEW_SHOT,
+    messages = [{"role": "system", "content": get_prompt("kbo/club", SYSTEM, today=today)}, *FEW_SHOT,
                 *[{"role": m["role"], "content": m["content"]} for m in history[-6:]],
                 {"role": "user", "content": f"<context>\n{ctx}\n</context>\n질문: {question}"}]
     raw, timing["llm_ms"] = call_llm(messages)

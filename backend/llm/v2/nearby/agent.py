@@ -22,6 +22,7 @@ from llm.v2.domain_tools import run_model, visible_text
 from llm.v2.persona import FIXED
 from . import kakao
 from .prompts import NO_KEY, NO_PLACES, SYSTEM, USER
+from llm.service.prompts import get_prompt
 
 log = logging.getLogger(__name__)
 
@@ -138,7 +139,7 @@ def _answer(question, history=None, hint_stadium=None):
                for p in places]
     try:
         t0 = time.perf_counter()
-        system = SYSTEM.replace("{kinds}", kind_label).replace("{kind_label}", kind_label)
+        system = get_prompt("kbo/nearby", SYSTEM, kinds=kind_label, kind_label=kind_label)
         out = run_model(llm(), [SystemMessage(content=system), HumanMessage(content=USER.format(
             stadium=stadium_ko, places=places_text(places), question=question,
         ))], "nearby").content

@@ -27,6 +27,7 @@ export function AdminDashboard() {
     <nav className={`${styles.cards} ${user.is_superuser ? styles.withFeedback : ""}`} aria-label="관리 메뉴">
       {tabs.map(tab => <Link key={tab.id} href={`/admin?tab=${tab.id}`} aria-current={selected === tab.id ? "page" : undefined} className={styles.card}><strong>{tab.title}</strong><span>{tab.description}</span></Link>)}
       {user.is_superuser && <Link href="/admin/feedback" className={styles.card}><strong>챗봇 답변 평가 검토</strong><span>사용자 평가 · 질문과 답변 확인</span></Link>}
+      {user.is_superuser && <Link href="/admin/llmops" className={styles.card}><strong>LLMOps</strong><span>지표 · 추적 · 로그 · 프롬프트</span></Link>}
     </nav>
     <div className={styles.tools}><Link href="/admin/baseball">야구 데이터 관리 →</Link></div>
     <div key={`${user.id}:${selected}`}>

@@ -6,6 +6,7 @@ import json
 from langchain_core.messages import ToolMessage
 
 from llm.v2.progress import config_kwargs
+from llm.service.prompts import call_kwargs
 
 SUPPORTED_DOMAINS = frozenset({"assistant", "chat", "club", "venue", "course", "nearby"})
 _ACTIVE_DOMAIN = contextvars.ContextVar("active_answer_domain", default=None)
@@ -67,7 +68,7 @@ def run_model(model, messages, domain, max_tool_rounds=2, require_first_tool=Fal
     try:
         for round_number in range(max_tool_rounds):
             response = (first if round_number == 0 else bound).invoke(
-                conversation, **config_kwargs()
+                conversation, **call_kwargs()
             )
             conversation.append(response)
             if not response.tool_calls:
@@ -79,6 +80,6 @@ def run_model(model, messages, domain, max_tool_rounds=2, require_first_tool=Fal
                     content=json.dumps(result, ensure_ascii=False, default=str),
                     tool_call_id=call["id"], name=call["name"],
                 ))
-        return model.invoke(conversation, **config_kwargs())  # 도구 라운드 소진 뒤 답변만 받는 tool-free finalization
+        return model.invoke(conversation, **call_kwargs())  # 도구 라운드 소진 뒤 답변만 받는 tool-free finalization
     finally:
         _ACTIVE_DOMAIN.reset(token)

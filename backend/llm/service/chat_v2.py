@@ -55,7 +55,7 @@ def _citation_links(message, sources=()):
     return "\n\n출처: " + " · ".join(links) if links else ""
 
 
-def _frames(graph_input, run):
+def _frames(graph_input, run, session=None):
     """메인 Agent 그래프를 checkpointer 없이 subgraphs=True 로 돌려 공개 (event, data) 만 흘린다. 대화 state 쓰기는 finish 만 한다.
 
     - delta: 메인 model 텍스트 청크는 모두(도구 호출과 같은 호출의 머리말 포함) 바로 흘린다. 하위 Agent(ask_* 안쪽,
@@ -68,7 +68,7 @@ def _frames(graph_input, run):
     """
     from llm.v2.agent.chain import get_graph
     from llm.service import langfuse_tracing
-    handler, lf_config = langfuse_tracing.callback_config()
+    handler, lf_config = langfuse_tracing.callback_config(session)
     stream_kwargs = {"stream_mode": ["messages", "updates"], "subgraphs": True}
     if lf_config:
         stream_kwargs["config"] = lf_config
@@ -80,88 +80,94 @@ def _frames(graph_input, run):
     jev_decision = None
     from llm.v2.agent.sub_agents import image_originals, redact_originals, ImageOutputStream
     originals, output_streams = image_originals(graph_input.get("messages", [])), {}
-    with closing(stream):
-        for ns, mode, data in stream:
-            parent = parents.get(ns[0]) if ns else None
-            if mode == "messages":
-                chunk, meta = data
-                if ns and meta.get("parent_id"):
-                    parents[ns[0]] = parent = meta["parent_id"]
-                if meta.get("langgraph_node") != "model" or not isinstance(chunk, AIMessage) or not chunk.text:
+    completed = False
+    try:
+        with closing(stream):
+            for ns, mode, data in stream:
+                parent = parents.get(ns[0]) if ns else None
+                if mode == "messages":
+                    chunk, meta = data
+                    if ns and meta.get("parent_id"):
+                        parents[ns[0]] = parent = meta["parent_id"]
+                    if meta.get("langgraph_node") != "model" or not isinstance(chunk, AIMessage) or not chunk.text:
+                        continue
+                    if ns and not parent:
+                        continue  # 출처를 모르는 하위 텍스트는 메인 답에 섞지 않는다
+                    if not ns:
+                        streamed = True
+                    key = (ns, meta.get("langgraph_step"), meta.get("langgraph_node"), chunk.id)
+                    guard = output_streams.setdefault(key, (ImageOutputStream(originals), parent))[0]
+                    text = guard.feed(chunk.text)
+                    if text:
+                        yield PublicChatEvent.DELTA.value, {"text": text, **({"parent_id": parent} if ns else {})}
                     continue
-                if ns and not parent:
-                    continue  # 출처를 모르는 하위 텍스트는 메인 답에 섞지 않는다
-                if not ns:
-                    streamed = True
-                key = (ns, meta.get("langgraph_step"), meta.get("langgraph_node"), chunk.id)
-                guard = output_streams.setdefault(key, (ImageOutputStream(originals), parent))[0]
-                text = guard.feed(chunk.text)
-                if text:
-                    yield PublicChatEvent.DELTA.value, {"text": text, **({"parent_id": parent} if ns else {})}
-                continue
-            for key in [key for key in output_streams if key[0] == ns]:
-                guard, stream_parent = output_streams.pop(key)
-                text = guard.feed("", final=True)
-                if text:
-                    yield PublicChatEvent.DELTA.value, {"text": text, **({"parent_id": stream_parent} if ns else {})}
-            for update in data.values():
-                if isinstance(update, dict) and "attachment_messages" in update:
-                    originals = sorted(set(originals) | set(image_originals((update["attachment_messages"] or {}).values())), key=len, reverse=True)
-                if not ns and isinstance(update, dict) and "attachment_sources" in update:
-                    sources = update["attachment_sources"] or []
-                if not ns and isinstance(update, dict) and update.get("decision"):
-                    jev_decision = update["decision"]
-                if not ns and isinstance(update, dict) and (update.get("decision") or {}).get("course_request") == "NEW":
-                    new_course = True
-                for message in (update or {}).get("messages") or [] if isinstance(update, dict) else ():
-                    if originals:
-                        message = type(message).model_validate(redact_originals(message.model_dump(), originals))
-                    if ns and isinstance(message, AIMessage) and message.response_metadata.get("parent_id"):
-                        parents[ns[0]] = parent = message.response_metadata["parent_id"]
-                    if not ns and isinstance(message, AIMessage) and not message.tool_calls:
-                        citations = redact_originals(_citation_links(message, sources), originals)
-                        run["answer"] = str(message.text) + citations
-                        if not streamed:
-                            yield PublicChatEvent.DELTA.value, {"text": run["answer"]}  # 청크 없이 끝난 답: 한 번에
-                        elif citations:
-                            yield PublicChatEvent.DELTA.value, {"text": citations}
-                    elif isinstance(message, AIMessage) and message.tool_calls:
-                        if not ns:
-                            run["messages"].append(message)
-                            streamed = False
-                        for call in message.tool_calls:
-                            titles[call["id"]] = tool_title(call["name"], call.get("args"))
-                            summaries[call["id"]] = tool_summary(call["name"], call.get("args"))
+                for key in [key for key in output_streams if key[0] == ns]:
+                    guard, stream_parent = output_streams.pop(key)
+                    text = guard.feed("", final=True)
+                    if text:
+                        yield PublicChatEvent.DELTA.value, {"text": text, **({"parent_id": stream_parent} if ns else {})}
+                for update in data.values():
+                    if isinstance(update, dict) and "attachment_messages" in update:
+                        originals = sorted(set(originals) | set(image_originals((update["attachment_messages"] or {}).values())), key=len, reverse=True)
+                    if not ns and isinstance(update, dict) and "attachment_sources" in update:
+                        sources = update["attachment_sources"] or []
+                    if not ns and isinstance(update, dict) and update.get("decision"):
+                        jev_decision = update["decision"]
+                    if not ns and isinstance(update, dict) and (update.get("decision") or {}).get("course_request") == "NEW":
+                        new_course = True
+                    for message in (update or {}).get("messages") or [] if isinstance(update, dict) else ():
+                        if originals:
+                            message = type(message).model_validate(redact_originals(message.model_dump(), originals))
+                        if ns and isinstance(message, AIMessage) and message.response_metadata.get("parent_id"):
+                            parents[ns[0]] = parent = message.response_metadata["parent_id"]
+                        if not ns and isinstance(message, AIMessage) and not message.tool_calls:
+                            citations = redact_originals(_citation_links(message, sources), originals)
+                            run["answer"] = str(message.text) + citations
+                            if not streamed:
+                                yield PublicChatEvent.DELTA.value, {"text": run["answer"]}  # 청크 없이 끝난 답: 한 번에
+                            elif citations:
+                                yield PublicChatEvent.DELTA.value, {"text": citations}
+                        elif isinstance(message, AIMessage) and message.tool_calls:
+                            if not ns:
+                                run["messages"].append(message)
+                                streamed = False
+                            for call in message.tool_calls:
+                                titles[call["id"]] = tool_title(call["name"], call.get("args"))
+                                summaries[call["id"]] = tool_summary(call["name"], call.get("args"))
+                                yield PublicChatEvent.TOOL.value, _public_tool(
+                                    call["id"], call["name"], PublicToolStatus.RUNNING.value, parent, titles[call["id"]],
+                                    summaries[call["id"]])
+                        elif isinstance(message, ToolMessage):
+                            if message.status == "error" and (message.name == "plan_course" or
+                                    (message.name == "ask_course" and isinstance(message.artifact, list))):
+                                course_failed = True
+                            if not ns:
+                                run["messages"].append(message)
+                                if message.name == "present_planning_questions" and message.status != "error":
+                                    payload = public_ui(message.artifact)
+                                    if payload:
+                                        yield "planning", payload
+                            status = PublicToolStatus.FAILED if message.status == "error" else PublicToolStatus.COMPLETED
                             yield PublicChatEvent.TOOL.value, _public_tool(
-                                call["id"], call["name"], PublicToolStatus.RUNNING.value, parent, titles[call["id"]],
-                                summaries[call["id"]])
-                    elif isinstance(message, ToolMessage):
-                        if message.status == "error" and (message.name == "plan_course" or
-                                (message.name == "ask_course" and isinstance(message.artifact, list))):
-                            course_failed = True
-                        if not ns:
-                            run["messages"].append(message)
-                            if message.name == "present_planning_questions" and message.status != "error":
-                                payload = public_ui(message.artifact)
-                                if payload:
-                                    yield "planning", payload
-                        status = PublicToolStatus.FAILED if message.status == "error" else PublicToolStatus.COMPLETED
-                        yield PublicChatEvent.TOOL.value, _public_tool(
-                            message.tool_call_id, message.name, status.value, parent, titles.get(message.tool_call_id),
-                            summaries.get(message.tool_call_id))
-    for guard, stream_parent in output_streams.values():
-        text = guard.feed("", final=True)
-        if text:
-            yield PublicChatEvent.DELTA.value, {"text": text, **({"parent_id": stream_parent} if stream_parent else {})}
-    if new_course and not course_failed:
-        run["course_history_reset"] = True
-    tid = getattr(handler, "last_trace_id", None) if handler is not None else None
-    if isinstance(tid, str) and tid:
-        run["trace_id"] = tid
-        langfuse_tracing.record_jev(handler, jev_decision)
+                                message.tool_call_id, message.name, status.value, parent, titles.get(message.tool_call_id),
+                                summaries.get(message.tool_call_id))
+        for guard, stream_parent in output_streams.values():
+            text = guard.feed("", final=True)
+            if text:
+                yield PublicChatEvent.DELTA.value, {"text": text, **({"parent_id": stream_parent} if stream_parent else {})}
+        if new_course and not course_failed:
+            run["course_history_reset"] = True
+        completed = True
+    finally:
+        # 실패/취소여도 이미 받은 JEV 판정은 남긴다. 키 없으면 handler가 없어 no-op.
+        tid = getattr(handler, "last_trace_id", None) if handler is not None else None
+        if completed and isinstance(tid, str) and tid:
+            run["trace_id"] = tid
+        if isinstance(tid, str) and tid:
+            langfuse_tracing.record_jev(handler, jev_decision)
 
 
-def _stream_turn(thread, prefix, turns, human, context, charge):
+def _stream_turn(thread, prefix, turns, human, context, charge, session=None):
     """프레임: tool*/delta* → done | stopped | error (chat_runs.stream_turn). 저장 답변 = 마지막 도구 없는 model 호출의 답."""
     run = {"answer": "", "messages": []}
     from llm.v2.middleware.attachment_context import recent_messages
@@ -173,7 +179,7 @@ def _stream_turn(thread, prefix, turns, human, context, charge):
     graph_input["course_memory"] = restore(scoped, turns)
     if context:
         graph_input["context"] = context
-    return chat_runs.stream_turn(thread, prefix, turns, human, lambda: _frames(graph_input, run), run,
+    return chat_runs.stream_turn(thread, prefix, turns, human, lambda: _frames(graph_input, run, session), run,
                                  label="v2", charge=charge)
 
 
@@ -181,7 +187,7 @@ def _start(session, thread, begin, context):
     """예약(부족하면 InsufficientCredits) → 질문 저장 → 스트림. 저장 실패면 예약을 0 으로 푼다."""
     charge = usage.reserve(session)
     try:
-        frames = _stream_turn(thread, *begin(), context, charge)
+        frames = _stream_turn(thread, *begin(), context, charge, session)
         next(frames)  # priming
     except BaseException:
         usage.settle(charge)

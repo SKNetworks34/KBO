@@ -1,5 +1,26 @@
 # DeepEval 평가 기준 v1.0
 
+## 2026-12-21 Langfuse 프롬프트 연결 TypeError·조회 지연·동기화 404 수정
+
+- 목적/범위: Langfuse가 production 프롬프트를 반환할 때 모델 턴이 TypeError로 실패하지 않게 하고, 미업로드·다운 시 매 호출 HTTP를 막으며, 슬래시가 있는 프롬프트 이름 GET이 JSON 404로 처리되게 한다. 검색 span 미리보기는 유효 JSON을 유지한다. 프롬프트 문구·라우팅·도구 결과는 바꾸지 않는다.
+- 기대: fake chat model의 invoke와 stream이 예외 없이 끝나고 generation에 프롬프트가 연결된다. 조회 실패 이름은 기존 cache TTL 동안 재조회하지 않고 TTL 뒤에만 다시 시도한다. fallback 문자열 sha256은 고정값과 같다.
+- A/B 유료 평가: 답변 텍스트·라우팅·도구 결과가 바뀌지 않으므로 유료 A/B 대상이 아니다. 실제 모델 호출은 하지 않는다.
+- 합격/실패: mock 기준으로 live 프롬프트 invoke/stream 예외 없음·프롬프트 연결, 실패 후 TTL 안 재호출 0회·TTL 뒤 재시도, fallback sha256, span JSON 유효가 통과해야 한다.
+
+## 2026-12-21 Langfuse 프롬프트 레지스트리·컨텍스트 추적 보강
+
+- 목적/범위: 시스템 프롬프트를 Langfuse production 라벨에서 읽고, 미설정·조회 실패 때는 코드 fallback 문자열을 그대로 쓴다. generation에 프롬프트 이름·버전을 연결하고, RAG·하이라이트 검색 후보를 span으로 남긴다. 프롬프트 문구 자체는 옮기기만 한다.
+- 기대: fallback 렌더 결과가 기존 문자열과 바이트 단위로 같다. 키가 없으면 검색 span은 no-op. 답변 텍스트·라우팅·도구 결과는 이 변경만으로는 바뀌지 않는다.
+- A/B 유료 평가: fallback이 기존과 동일 문자열이므로 답변 동작 변경이 없어 유료 A/B 대상이 아니다. 다만 Langfuse에서 프롬프트를 바꾸는 순간 동작이 바뀌므로, 그때는 이 문서의 평가 기준 절차(기준 기록 → 케이스 → A/B → 회귀)를 따른다.
+- 합격/실패: 모델 호출 없이 mock 기준으로 미설정 fallback·조회 오류 fallback·템플릿 렌더 동일·sync_prompts 멱등/dry-run/라벨 규칙·검색 span 키 없음 no-op이 통과해야 한다.
+
+## 2026-12-20 Langfuse 세션·사용자 연결·사람 검수 큐·검수 데이터셋
+
+- 목적/범위: v2 한 턴 trace에 채팅 `session_id`와 해시된 `user_id`(`member:`/`guest:`)·tag `chain:v2`를 붙이고, 실패/취소 턴에서도 이미 받은 JEV 판정을 `jev_decision` 이벤트로 남긴다. 👎 + `trace_id`만 어노테이션 큐 `feedback-review`에 넣고, 사람이 `review_verdict`를 매긴 trace만 데이터셋 `kbo-feedback-reviewed`에 넣는다. 답변 텍스트·라우팅·도구 결과는 바꾸지 않는다.
+- 기대: 원본 회원 id·guest_id·이메일은 Langfuse에 보내지 않는다. 키 없으면 추적·큐·데이터셋 명령은 기존과 같이 no-op. 큐 추가는 멱등. 데이터셋 item에는 질문 스냅샷과 metadata만 넣고 `expected_output`은 넣지 않으며, 검수 안 된 사례는 자동 승격하지 않는다.
+- A/B 유료 평가: 대상 아님(답변 동작 변경 없음). 실험·LLM 채점은 크레딧 충전 후 다음 단계. 무료 단위 테스트(`llm.tests.test_llmops`, `llm.tests.test_feedback`)만 CI에 포함한다.
+- 합격/실패: 모델 호출 없이 Langfuse 클라이언트 mock 기준으로 session/user/tags·원본 id 비노출·실패 턴 JEV·큐 down/trace_id/멱등/dry-run·데이터셋 verdict/expected_output 없음/멱등이 통과해야 한다.
+
 ## 2026-12-16 Langfuse 셀프호스트 추적·피드백 score·평가 후보 내보내기
 
 - 목적/범위: v2 채팅 한 턴을 로컬 Langfuse trace로 남기고, 완료 답변 `response_metadata.trace_id` 저장, 👍/👎를 score `user_feedback`으로 연결, 👎만 `export_feedback_candidates` JSONL(`status=needs-review`)로 내보낸다. 답변 텍스트·라우팅·도구 결과는 바꾸지 않는다.
