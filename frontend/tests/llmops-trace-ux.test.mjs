@@ -37,10 +37,39 @@ test("trace explorer keeps list, url filters, saved views, keyboard, and detail 
   assert.match(traces, /rel="noopener noreferrer"/);
 });
 
-test("show pretty-prints JSON strings with Hangul intact and leaves plain text", () => {
+function apiHelpers() {
   const source = read("../app/admin/llmops/api.ts").replace(/^import .*$/gm, "").replace(/export async function load[\s\S]*?\n}\n\nexport async function send[\s\S]*?\n}\n/, "");
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText.replace(/export /g, "");
-  const { show } = new Function(compiled + "\nreturn { show };")();
+  return new Function(compiled + "\nreturn { show, majorSteps, userTag, messagesOf };")();
+}
+
+test("major steps lift children of hidden shells to the nearest visible ancestor and keep errors", () => {
+  const { majorSteps } = apiHelpers();
+  const step = (name, children = [], level = "DEFAULT") => ({ name, level, children });
+  const tree = [step("LangGraph", [
+    step("JevGuidelineMiddleware.before_agent", [step("jev_decision")]),
+    step("model", [step("ChatOpenAI")]),
+    step("tools", [step("ask_baseball", [step("LangGraph", [step("model", [step("ChatOpenAI")])])])]),
+    step("ModelCallLimitMiddleware.before_model", [], "ERROR"),
+  ])];
+  const names = nodes => nodes.map(node => node.children.length ? [node.name, names(node.children)] : node.name);
+  assert.deepEqual(names(majorSteps(tree)), [["LangGraph", [
+    "jev_decision", "ChatOpenAI", ["ask_baseball", ["ChatOpenAI"]], "ModelCallLimitMiddleware.before_model",
+  ]]]);
+});
+
+test("user tag shows only a hashed id and message lists read by role", () => {
+  const { userTag, messagesOf } = apiHelpers();
+  assert.equal(userTag("member:a1b2c3d4e5f6a7b8"), "사용자 a1b2c3");
+  assert.equal(userTag("guest:0f9e8d7c6b5a4f3e"), "사용자 0f9e8d");
+  for (const raw of ["1234567", "fan@example.com", "member:42", null]) assert.equal(userTag(raw), "");
+  const rows = messagesOf({ messages: [{ type: "human", content: "순위 알려줘" }, { role: "assistant", content: "", tool_calls: [{ name: "get_standings", args: {} }] }] });
+  assert.deepEqual(rows.map(row => [row.role, row.text, row.calls.map(call => call.name)]), [["사용자", "순위 알려줘", []], ["AI", "", ["get_standings"]]]);
+  for (const other of ["그냥 글", { type: "constructor", content: 1 }, { answer: "x" }, [], null]) assert.equal(messagesOf(other), null);
+});
+
+test("show pretty-prints JSON strings with Hangul intact and leaves plain text", () => {
+  const { show } = apiHelpers();
   assert.equal(show('{"q":"\\uc624\\ub298"}'), '{\n  "q": "오늘"\n}');
   assert.equal(show("그냥 글"), "그냥 글");
   assert.equal(show("123"), "123");

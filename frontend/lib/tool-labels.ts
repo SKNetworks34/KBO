@@ -60,7 +60,7 @@ const NODE_NAMES: Record<string, string> = {
   "place_rag.search": "장소 자료 검색", "highlight.search_scenes": "하이라이트 조건 검색", "highlight.search_rag": "하이라이트 의미 검색",
   "knowledge.retrieve_venue": "구장 자료 검색", "knowledge.search_kbo_rows": "KBO 문서 검색", "club.retrieval.search": "구단 자료 검색",
 };
-const TYPE_LABELS: Record<string, string> = { CHAIN: "단계", AGENT: "에이전트", GENERATION: "모델 호출", TOOL: "도구", EVENT: "기록", RETRIEVER: "검색" };
+const TYPE_LABELS: Record<string, string> = { CHAIN: "단계", SPAN: "단계", AGENT: "에이전트", GENERATION: "모델 호출", TOOL: "도구", EVENT: "기록", RETRIEVER: "검색" };
 const LEVEL_LABELS: Record<string, string> = { DEFAULT: "정상", WARNING: "경고", ERROR: "오류" };
 const RULE_LABELS: Record<string, string> = { thumbs_down: "아쉬워요", jev_reject: "답변 거절", error: "오류", slow: "느린 응답" };
 
