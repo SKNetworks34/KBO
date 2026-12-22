@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { fmtCost, fmtMs, fmtNum, fmtTime, majorSteps, messagesOf, show, userTag } from "./api";
+import { PromptName } from "./ui";
 import { VERDICT, capabilityLabel, levelLabel, nodeLabel, toolLabel, typeLabel } from "@/lib/tool-labels";
 import styles from "./page.module.css";
 
@@ -139,7 +140,7 @@ function Step({ node, mark, traceId }: { node: Node; mark: Mark; traceId: string
       </>}
       <dt>시각</dt><dd>{fmtTime(node.start_time)} → {fmtTime(node.end_time)}</dd>
       <dt>상태</dt><dd>{levelLabel(node.level)}{node.status_message && ` · ${node.status_message}`}</dd>
-      {node.prompt_name && <><dt>프롬프트</dt><dd>{node.prompt_name} v{node.prompt_version ?? "?"}</dd></>}
+      {node.prompt_name && <><dt>프롬프트</dt><dd><PromptName name={node.prompt_name} suffix={` v${node.prompt_version ?? "?"}`} /></dd></>}
     </dl>
     {node.truncated && <p className={styles.muted}>입출력 잘림</p>}
     <PlaygroundLink traceId={traceId} obsId={node.id} />

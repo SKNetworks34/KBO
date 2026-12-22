@@ -6,6 +6,7 @@
 .btn { composes: btn from "../page.module.css"; }
 .status { composes: status from "../page.module.css"; }
 .error { composes: error from "../page.module.css"; }
+.promptName { display: block; min-width: 150px; word-break: keep-all; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
 .filters label, .stack { display: grid; gap: 6px; color: #354359; font-size: 13px; font-weight: 600; }
 .filters input, .filters select, .stack input, .stack select, .stack textarea { min-height: 44px; padding: 8px 10px; border: 1px solid #cbdcf5; border-radius: 8px; font: inherit; background: var(--background); }

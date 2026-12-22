@@ -5,6 +5,8 @@ import { Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ApiError } from "@/lib/api/client";
 import { failText, fmtCost, fmtMs, fmtNum, fmtTime, load, send } from "../../api";
+import { PromptName } from "../../ui";
+import { releaseLabel } from "@/lib/tool-labels";
 import { lineDiff, type Line } from "../diff";
 import { Playground } from "../playground";
 import styles from "../page.module.css";
@@ -79,7 +81,7 @@ function DetailPage() {
     setBusy(true); setError("");
     try {
       await send("/api/admin/llmops/prompts/item/labels/", "POST", { name, version: preview.target_version, labels: [preview.label] });
-      setPreview(null); await reload(); setNotice(`${preview.label}를 v${preview.target_version}로 승격했어요.`);
+      setPreview(null); await reload(); setNotice(`v${preview.target_version} 버전을 ${releaseLabel(preview.label)}으로 적용했어요.`);
     } catch (cause) { setError(failText(cause)); }
     finally { setBusy(false); }
   };
@@ -100,33 +102,33 @@ function DetailPage() {
 
   return <main>
     <Link href="/admin/llmops/prompts" className={styles.back}>← 프롬프트 목록</Link>
-    <header className={styles.header}><h2>{name || "프롬프트"}</h2></header>
+    <header className={styles.header}><h2>{name ? <PromptName name={name} /> : "프롬프트"}</h2></header>
     {error && <p className={styles.error} role="alert">{error}</p>}
     <p role="status" aria-live="polite" className={styles.status}>{notice}</p>
     {data && current && <div className={styles.split}>
       <ul className={styles.versions}>{data.versions.map(row => <li key={row.version}><button type="button" aria-current={row.version === current.version} onClick={() => { previewSeq.current++; setSelected(row.version); setEditing(false); setSaveDiff(null); }}>
-        v{row.version} {row.labels.join(", ")} · {fmtNum(row.calls)}회
+        v{row.version} {row.labels.map(releaseLabel).join(", ")} · {fmtNum(row.calls)}회
       </button></li>)}</ul>
       <section>
-        <p className={styles.muted}>{fmtTime(current.updated_at)} · {current.commit_message || "커밋 메시지 없음"} · 응답 시간 {fmtMs(current.avg_latency_ms)} · 비용 {fmtCost(current.cost)} · 아쉬워요 {fmtNum(current.thumbs_down)}</p>
+        <p className={styles.muted}>{fmtTime(current.updated_at)} · {current.commit_message || "변경 메모 없음"} · 응답 시간 {fmtMs(current.avg_latency_ms)} · 비용 {fmtCost(current.cost)} · 아쉬워요 {fmtNum(current.thumbs_down)}</p>
         <div className={styles.row}>
           <Link className={styles.btn} href={`/admin/llmops?tab=traces&prompt=${encodeURIComponent(name)}&version=${current.version}`}>이 버전을 쓴 대화 보기</Link>
-          <button type="button" disabled={busy} onClick={() => void openPromote("production")}>production 승격</button>
-          <button type="button" disabled={busy} onClick={() => void openPromote("staging")}>staging 승격</button>
-          {data.production_version && data.production_version !== current.version && <button type="button" disabled={busy} onClick={() => void openPromote("production")}>이 버전으로 롤백</button>}
+          <button type="button" disabled={busy} onClick={() => void openPromote("production")}>사용 중으로 적용</button>
+          <button type="button" disabled={busy} onClick={() => void openPromote("staging")}>시험용으로 적용</button>
+          {data.production_version && data.production_version !== current.version && <button type="button" disabled={busy} onClick={() => void openPromote("production")}>이 버전으로 되돌리기</button>}
           <button type="button" onClick={() => { setDraft(current.prompt); setEditing(true); setSaveDiff(null); }}>편집</button>
         </div>
         {!editing && <pre className={styles.pre}>{current.prompt}</pre>}
-        {editing && !saveDiff && <div className={styles.stack}><textarea value={draft} onChange={event => setDraft(event.target.value)} /><button type="button" onClick={startSave}>저장 전 diff</button></div>}
+        {editing && !saveDiff && <div className={styles.stack}><textarea value={draft} onChange={event => setDraft(event.target.value)} /><button type="button" onClick={startSave}>저장 전 변경 비교</button></div>}
         {saveDiff && <div>
           <Diff lines={saveDiff} />
-          <label className={styles.stack}>커밋 메시지 <input value={commit} onChange={event => setCommit(event.target.value)} /></label>
+          <label className={styles.stack}>변경 메모 <input value={commit} onChange={event => setCommit(event.target.value)} /></label>
           <button type="button" disabled={busy || !commit.trim()} onClick={() => void save()}>새 버전 저장</button>
         </div>}
         <div className={styles.filters}>
           <label>왼쪽 <select value={left} onChange={event => setLeft(event.target.value)}><option value="">선택</option>{data.versions.map(row => <option key={row.version} value={row.version}>{row.version}</option>)}</select></label>
           <label>오른쪽 <select value={right} onChange={event => setRight(event.target.value)}><option value="">선택</option>{data.versions.map(row => <option key={row.version} value={row.version}>{row.version}</option>)}</select></label>
-          <button type="button" disabled={!left || !right || busy} onClick={showDiff}>줄 단위 diff</button>
+          <button type="button" disabled={!left || !right || busy} onClick={showDiff}>줄 단위 변경 비교</button>
         </div>
         {diffLines && <Diff lines={diffLines} />}
         <Playground name={name} versions={data.versions.map(row => row.version)} initialVersion={current.version} />
@@ -134,9 +136,9 @@ function DetailPage() {
     </div>}
     <dialog ref={dialog} className={styles.dialog} aria-labelledby="promote-title" onClose={() => setPreview(null)}>
       {preview && <>
-        <h2 id="promote-title">{preview.label} 승격 확인</h2>
+        <h2 id="promote-title">{releaseLabel(preview.label)}으로 적용 확인</h2>
         <p className={styles.warn}>{preview.warning || "답변 동작 변경 — EVALUATION_CRITERIA.md 절차 필요"}</p>
-        <p>현재 {preview.label} 버전 {preview.current_version ?? "없음"} → 바뀔 버전 {preview.target_version}</p>
+        <p>현재 {releaseLabel(preview.label)} 버전 {preview.current_version ?? "없음"} → 바뀔 버전 {preview.target_version}</p>
         <Diff lines={lineDiff(preview.current_prompt, preview.target_prompt)} />
         <div className={styles.row}>
           <button type="button" disabled={busy} onClick={() => void confirmPromote()}>확정</button>

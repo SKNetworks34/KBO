@@ -9,7 +9,8 @@
 .nav a { display: inline-flex; align-items: center; min-height: 44px; margin-bottom: -1px; padding: 0 12px; border-bottom: 2px solid transparent; color: #52647b; }
 .nav a[aria-current="page"] { border-bottom-color: var(--blue); color: var(--foreground); font-weight: 700; }
 .header { margin: 16px 0 20px; }
-.header h2 { margin: 0 0 10px; font-size: 30px; font-weight: 750; letter-spacing: -.035em; }
+.header h2 { margin: 0 0 10px; font-size: 30px; font-weight: 750; letter-spacing: -.035em; word-break: keep-all; overflow-wrap: anywhere; }
+.promptId { display: block; color: #52647b; font-size: 12px; font-weight: 400; letter-spacing: 0; overflow-wrap: anywhere; }
 .page button, .btn, .filters button, .detail button, .actions button, .actions a { flex: none; white-space: nowrap; min-height: 44px; padding: 8px 14px; border: 1px solid #cbdcf5; border-radius: 8px; color: #245aca; background: #f4f8ff; cursor: pointer; font: inherit; text-decoration: none; display: inline-flex; align-items: center; }
 .seg { display: inline-flex; flex-wrap: wrap; border: 1px solid #cbdcf5; border-radius: 8px; }
 .page .seg button { border: 0; border-radius: 0; background: var(--background); color: #354359; }
@@ -37,6 +38,7 @@
 .table table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .table th, .table td { padding: 10px 12px; border-bottom: 1px solid #e2e8f0; text-align: left; vertical-align: top; }
 .table th { white-space: nowrap; background: #f7f9fc; color: #52647b; }
+.table tbody + tbody { border-top: 2px solid #cbd5e1; }
 .todo { display: flex; flex-wrap: wrap; align-items: center; gap: 0 20px; }
 .todo > strong { color: #52647b; font-size: 13px; }
 .todo > a, .todo > span { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; }

@@ -15,7 +15,7 @@ test("prompt admin sources keep promote warning, traces link, and label-only pat
   assert.match(detail, /version: preview\.target_version/);
   assert.match(detail, /previewSeq/);
   assert.match(detail, /"POST"/);
-  assert.match(detail, /이 버전으로 롤백/);
+  assert.match(detail, /이 버전으로 되돌리기/);
   assert.match(list, /trace.*obs|Playground trace/);
   assert.match(play, /LLMOPS_PLAYGROUND_ENABLED/);
   assert.match(play, /compare_version/);

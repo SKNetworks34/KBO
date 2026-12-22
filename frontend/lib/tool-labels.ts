@@ -72,6 +72,44 @@ export const typeLabel = (type: string) => TYPE_LABELS[type.toUpperCase()] ?? ty
 export const levelLabel = (level: string) => LEVEL_LABELS[level] ?? level;
 export const ruleLabel = (name: string) => RULE_LABELS[name] ?? name;
 
+// 프롬프트 이름 → 어느 에이전트의 무슨 프롬프트인지. 적힌 순서(총괄 → 공통 → 나머지)가 목록의 묶음 순서다.
+export const PROMPT_LABELS: Record<string, { agent: string; title: string }> = {
+  "kbo/main": { agent: "총괄 에이전트", title: "기본 역할" },
+  "kbo/persona": { agent: "공통", title: "성격" },
+  "kbo/content-rules": { agent: "공통", title: "내용 규칙" },
+  "kbo/grounding-rules": { agent: "공통", title: "근거 규칙" },
+  "kbo/tone-rules": { agent: "공통", title: "말투 규칙" },
+  "kbo/attachment-evidence": { agent: "공통", title: "첨부 자료 읽기" },
+  "kbo/agent": { agent: "공통", title: "기본" },
+  "kbo/baseball": { agent: "야구 정보 에이전트", title: "기본 역할" },
+  "kbo/travel": { agent: "여행 정보 에이전트", title: "기본 역할" },
+  "kbo/web": { agent: "웹 정보 에이전트", title: "기본 역할" },
+  "kbo/place": { agent: "장소 정보 에이전트", title: "기본 역할" },
+  "kbo/highlight": { agent: "하이라이트 에이전트", title: "기본 역할" },
+  "kbo/course": { agent: "코스 에이전트", title: "기본 역할" },
+  "kbo/course-creation": { agent: "코스 에이전트", title: "새 코스 요청 해석" },
+  "kbo/course-editing": { agent: "코스 에이전트", title: "코스 수정 요청 해석" },
+  "kbo/course-edit-choice": { agent: "코스 에이전트", title: "교체할 장소 고르기" },
+  "kbo/course-public": { agent: "코스 에이전트", title: "공개 코스 조회" },
+  "kbo/course-evidence-memory": { agent: "코스 에이전트", title: "장소 조건 나누기" },
+  "kbo/course-grounding": { agent: "코스 에이전트", title: "인용 근거 확인" },
+  "kbo/course-profile-features": { agent: "코스 에이전트", title: "후기에서 특징 찾기" },
+  "kbo/course-quality-research": { agent: "코스 에이전트", title: "매장 실내 상태 판정" },
+  "kbo/lodging-requirements": { agent: "숙소 검색", title: "숙박 조건 나누기" },
+  "kbo/lodging-pages": { agent: "숙소 검색", title: "숙소 페이지 확인" },
+  "kbo/nearby": { agent: "주변 장소 에이전트", title: "주변 장소 안내" },
+  "kbo/venue": { agent: "구장 정보 에이전트", title: "구장 안내" },
+  "kbo/club": { agent: "구단 에이전트", title: "기본 역할" },
+  "kbo/club-community": { agent: "구단 에이전트", title: "커뮤니티·승부예측 조회" },
+};
+export const promptLabel = (name: string) => {
+  const prompt = PROMPT_LABELS[name];
+  return prompt ? `${prompt.agent} · ${prompt.title}` : name;
+};
+// Langfuse 라벨의 화면 이름. API 값은 그대로 보낸다.
+export const RELEASE_LABELS: Record<string, string> = { production: "사용 중", staging: "시험용", latest: "최신" };
+export const releaseLabel = (label: string) => RELEASE_LABELS[label] ?? label;
+
 // 추적 노드 이름. 번역이 무의미한 미들웨어는 "내부 단계"로 묶는다.
 export function nodeLabel(name: string, type = "") {
   const label = TOOL_LABELS[name] ?? NODE_NAMES[name];

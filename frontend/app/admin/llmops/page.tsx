@@ -6,7 +6,7 @@ import { ApiError } from "@/lib/api/client";
 import { daysAgo, fmtCost, fmtMs, fmtTime, keyBlocked, kstRange, load, send, today, userTag } from "./api";
 import { PeriodControls, Table } from "./ui";
 import { OverviewPanel, type Overview } from "./overview";
-import { capabilityLabel, levelLabel, nodeLabel } from "@/lib/tool-labels";
+import { PROMPT_LABELS, capabilityLabel, levelLabel, nodeLabel, promptLabel } from "@/lib/tool-labels";
 import { TracePanel, type TraceDetail } from "./traces";
 import styles from "./page.module.css";
 
@@ -232,6 +232,7 @@ function LlmopsAdminPage() {
     setViews(next); localStorage.setItem(VIEWS_KEY, JSON.stringify(next)); setViewName(""); setNotice(`보기 "${name}"을 저장했어요.`);
   };
 
+  const promptFilter = drafts.prompt ?? search.get("prompt") ?? "";
   // 상세가 열리면 목록을 숨기고 전체 폭을 쓴다.
   const opened = panel && Boolean(detail || panelError);
   const errorBox = panelError && <div className={styles.error} role="alert"><p>{panelError.text}</p>
@@ -269,7 +270,8 @@ function LlmopsAdminPage() {
         <label>최소 응답 시간(ms) <input type="number" min={0} value={drafts.min_latency ?? search.get("min_latency") ?? ""} onChange={event => onText("min_latency", event.target.value)} onBlur={event => commitText("min_latency", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("min_latency", event.currentTarget.value); }} /></label>
         <label>사용자 해시 <input value={drafts.user ?? search.get("user") ?? ""} onChange={event => onText("user", event.target.value)} onBlur={event => commitText("user", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("user", event.currentTarget.value); }} /></label>
         <label>세션 <input value={drafts.session ?? search.get("session") ?? ""} onChange={event => onText("session", event.target.value)} onBlur={event => commitText("session", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("session", event.currentTarget.value); }} /></label>
-        <label>프롬프트 <input value={drafts.prompt ?? search.get("prompt") ?? ""} onChange={event => onText("prompt", event.target.value)} onBlur={event => commitText("prompt", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("prompt", event.currentTarget.value); }} /></label>
+        <label><span>프롬프트{promptLabel(promptFilter) !== promptFilter && <small className={styles.code}>{promptLabel(promptFilter)}</small>}</span> <input list="prompt-names" value={promptFilter} onChange={event => onText("prompt", event.target.value)} onBlur={event => commitText("prompt", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("prompt", event.currentTarget.value); }} /></label>
+        <datalist id="prompt-names">{Object.keys(PROMPT_LABELS).map(name => <option key={name} value={name}>{promptLabel(name)}</option>)}</datalist>
         <label>버전 <input value={drafts.version ?? search.get("version") ?? ""} onChange={event => onText("version", event.target.value)} onBlur={event => commitText("version", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("version", event.currentTarget.value); }} /></label>
         <label>대화 번호 <input value={drafts.trace_ids ?? search.get("trace_ids") ?? ""} onChange={event => onText("trace_ids", event.target.value)} onBlur={event => commitText("trace_ids", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("trace_ids", event.currentTarget.value); }} /></label>
         <label>저장된 보기 <select value="" onChange={event => { const view = views.find(item => item.name === event.target.value); if (view) router.replace(`${pathname}?tab=traces&${view.query}`); }}>
