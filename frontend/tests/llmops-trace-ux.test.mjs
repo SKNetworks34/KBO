@@ -18,7 +18,7 @@ test("trace explorer keeps list, url filters, saved views, keyboard, and detail 
   for (const token of ["user", "session", "jev_allowed", "capability", "min_latency", "feedback", "prompt", "trace_ids", "kbo-llmops-trace-views", "Escape", "j", "k", "facets"]) {
     assert.match(page, new RegExp(token));
   }
-  for (const token of ["트리", "타임라인", "대화", "로그", "검수 큐에 추가", "플레이그라운드로", "cost_input", "/admin/llmops/prompts?trace="]) {
+  for (const token of ["트리", "타임라인", "대화", "로그", "검수 대기에 추가", "플레이그라운드로", "cost_input", "/admin/llmops/prompts?trace="]) {
     assert.match(traces, new RegExp(token.replace(/[?]/g, "\\?")));
   }
   assert.match(page, /\/api\/admin\/llmops\/evals\/queue-items\//);
@@ -49,7 +49,7 @@ test("show pretty-prints JSON strings with Hangul intact and leaves plain text",
 
 test("overview shows kbo jev agent tool cache and course path tables", () => {
   const page = read("../app/admin/llmops/page.tsx");
-  for (const token of ["JEV 기능별 호출·거절", "에이전트별 비용·지연", "도구별 비용·지연", "캐시 적중률", "캐시 생성", "코스 직접 반환 vs 일반 경로"]) {
+  for (const token of ["질문 종류별 허용·거절", "에이전트별 비용·응답 시간", "도구별 비용·응답 시간", "캐시 재사용률", "캐시 생성", "코스 직접 반환 vs 일반 경로"]) {
     assert.match(page, new RegExp(token));
   }
 });

@@ -798,7 +798,7 @@ def _agent_rows(obs):
             buckets[specialist]["cost"] += _usage(row)["cost"]
             continue
         _add_span(buckets["supervisor"], row)
-    rows = [_stat_row("supervisor", "슈퍼바이저", buckets["supervisor"])]
+    rows = [_stat_row("supervisor", "총괄 에이전트", buckets["supervisor"])]
     rows.extend(_stat_row(key, SPECIALIST_TOOLS[key], buckets[key]) for key in SPECIALIST_TOOLS)
     return [row for row in rows if row["calls"]]
 

@@ -16,10 +16,12 @@ type Day = { date: string; value: number | null; median_7d: number | null; anoma
 type Cluster = { label: string; size: number; trace_ids: string[]; questions: string[]; href: string };
 
 const METRICS = [
-  ["hourly_cost", "시간당 비용"], ["p95_latency", "p95 지연"], ["error_rate", "오류율"],
-  ["thumbs_down_rate", "아쉬워요 비율"], ["jev_reject_rate", "JEV 거절률"],
+  ["hourly_cost", "시간당 비용"], ["p95_latency", "느린 응답(상위 5%)"], ["error_rate", "오류율"],
+  ["thumbs_down_rate", "아쉬워요 비율"], ["jev_reject_rate", "답변 거절률"],
 ] as const;
-const ANOMALY = [["cost", "비용"], ["p95_latency", "p95 지연"], ["error_rate", "오류율"], ["thumbs_down_rate", "아쉬워요 비율"]] as const;
+const ANOMALY = [["cost", "비용"], ["p95_latency", "느린 응답(상위 5%)"], ["error_rate", "오류율"], ["thumbs_down_rate", "아쉬워요 비율"]] as const;
+const METHODS: Record<string, string> = { keyword: "단어 기준", embed: "의미 기준" };
+const metricText = (id: string) => METRICS.find(([key]) => key === id)?.[1] ?? id;
 const emptyForm = { name: "", metric: "hourly_cost", period_hours: "1", threshold: "1", webhook_url: "https://", cooldown_minutes: "60", enabled: true };
 
 const pctText = (value: number | null) => value == null ? "—" : `${Math.round(value * 1000) / 10}%`;
@@ -74,7 +76,7 @@ export default function LlmopsOpsPage() {
           ]);
           if (controller.signal.aborted) return;
           setDays(anomaly.days); setClusters(topics.clusters);
-          setTopicMeta(`${topics.method} · ${topics.count}건${topics.cached ? " · 캐시" : ""}`);
+          setTopicMeta(`${METHODS[topics.method] ?? topics.method} · ${topics.count}건${topics.cached ? " · 저장된 결과" : ""}`);
           setKind("ok");
         } catch (cause) {
           if (!controller.signal.aborted) fail(cause);
@@ -115,7 +117,7 @@ export default function LlmopsOpsPage() {
     try {
       const range = kstRange(from, to);
       const topics = await send<{ clusters: Cluster[]; method: string; count: number }>(`/api/admin/llmops/ops/topics/?${new URLSearchParams(range)}`, "POST", range);
-      setClusters(topics.clusters); setTopicMeta(`${topics.method} · ${topics.count}건`); setKind("ok"); setNotice("군집을 다시 계산했어요.");
+      setClusters(topics.clusters); setTopicMeta(`${METHODS[topics.method] ?? topics.method} · ${topics.count}건`); setKind("ok"); setNotice("질문을 다시 묶었어요.");
     } catch (cause) { fail(cause); }
     finally { setBusy(false); }
   };
@@ -138,14 +140,14 @@ export default function LlmopsOpsPage() {
       <label>지표 <select value={form.metric} onChange={event => setForm({ ...form, metric: event.target.value })}>{METRICS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
       <label>기간(시간) <input type="number" min={1} value={form.period_hours} onChange={event => setForm({ ...form, period_hours: event.target.value })} /></label>
       <label>임계값 <input type="number" min={0} step="any" value={form.threshold} onChange={event => setForm({ ...form, threshold: event.target.value })} /></label>
-      <label>webhook <input value={form.webhook_url} onChange={event => setForm({ ...form, webhook_url: event.target.value })} /></label>
+      <label>알림 받을 주소 <input value={form.webhook_url} onChange={event => setForm({ ...form, webhook_url: event.target.value })} /></label>
       <label>재발송(분) <input type="number" min={0} value={form.cooldown_minutes} onChange={event => setForm({ ...form, cooldown_minutes: event.target.value })} /></label>
       <label>사용 <input type="checkbox" checked={form.enabled} onChange={event => setForm({ ...form, enabled: event.target.checked })} /></label>
       <button type="button" disabled={busy} onClick={() => void save()}>{editId ? "규칙 수정" : "규칙 추가"}</button>
     </div>
-    <Table label="알림 규칙"><thead><tr><th>이름</th><th>지표</th><th>기간</th><th>임계값</th><th>간격</th><th></th></tr></thead><tbody>
+    <Table label="알림 규칙"><thead><tr><th>이름</th><th>지표</th><th>기간</th><th>임계값</th><th>재발송</th><th>관리</th></tr></thead><tbody>
       {!rules.length && <tr><td colSpan={6}>등록된 알림 규칙이 없어요. 위 양식으로 추가하세요.</td></tr>}
-      {rules.map(rule => <tr key={rule.id}><td>{rule.name}{rule.enabled ? "" : " (꺼짐)"}</td><td>{rule.metric}</td><td>{rule.period_hours}h</td><td>{rule.threshold}</td><td>{rule.cooldown_minutes}분</td>
+      {rules.map(rule => <tr key={rule.id}><td>{rule.name}{rule.enabled ? "" : " (꺼짐)"}</td><td>{metricText(rule.metric)}</td><td>{rule.period_hours}시간</td><td>{rule.threshold}</td><td>{rule.cooldown_minutes}분</td>
         <td><button type="button" onClick={() => { setEditId(rule.id); setForm({ name: rule.name, metric: rule.metric, period_hours: String(rule.period_hours), threshold: String(rule.threshold), webhook_url: rule.webhook_url, cooldown_minutes: String(rule.cooldown_minutes), enabled: rule.enabled }); }}>수정</button>
           <button type="button" onClick={() => void remove(rule)}>삭제</button></td></tr>)}
     </tbody></Table>
@@ -153,16 +155,16 @@ export default function LlmopsOpsPage() {
     <h2>발송 이력</h2>
     <Table label="발송 이력"><thead><tr><th>시각</th><th>규칙</th><th>값</th><th>결과</th><th>상세</th></tr></thead><tbody>
       {!events.length && <tr><td colSpan={5}>발송 이력이 없어요.</td></tr>}
-      {events.map(row => <tr key={row.id}><td>{fmtTime(row.fired_at)}</td><td>{row.rule_name}</td><td>{fmtNum(row.metric_value)}</td><td>{row.ok ? "성공" : "실패"}</td><td>{row.detail || row.status_code || "—"}</td></tr>)}
+      {events.map(row => <tr key={row.id}><td>{fmtTime(row.fired_at)}</td><td>{row.rule_name}</td><td>{fmtNum(row.metric_value)}</td><td>{row.ok ? "성공" : "실패"}</td><td>{row.detail === "sent" ? "보냄" : row.detail || (row.status_code ? `HTTP ${row.status_code}` : "—")}</td></tr>)}
     </tbody></Table>
 
     <h2>이상 구간</h2>
     {kind !== "unconfigured" && <Chart days={days} metric={metric} />}
-    {days.some(day => day.anomaly) && <p className={styles.muted}>주황 막대는 직전 7일 중앙값 대비 배수를 넘긴 날입니다.</p>}
+    {days.some(day => day.anomaly) && <p className={styles.muted}>주황 막대: 직전 7일 중앙값의 배수를 넘긴 날</p>}
 
-    <h2>토픽 군집</h2>
-    <p className={styles.muted}>{topicMeta || "👎·JEV 거절·오류 질문을 묶습니다."}</p>
-    <button type="button" disabled={busy} onClick={() => void refreshTopics()}>군집 다시 계산</button>
+    <h2>비슷한 질문 묶음</h2>
+    <p className={styles.muted}>{topicMeta || "아쉬워요·답변 거절·오류 질문"}</p>
+    <button type="button" disabled={busy} onClick={() => void refreshTopics()}>다시 묶기</button>
     <ul className={styles.list}>
       {clusters.map(cluster => <li key={cluster.label + cluster.trace_ids.join(",")}><Link href={cluster.href || `/admin/llmops?trace_ids=${cluster.trace_ids.join(",")}`}>
         <strong>{cluster.label} · {cluster.size}건</strong>

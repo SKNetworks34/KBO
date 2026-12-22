@@ -60,6 +60,7 @@ a.card:hover { border-color: var(--blue); }
 .tlabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .actions { display: inline-flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .muted { color: #65758d; font-size: 13px; }
+.code { margin-left: 4px; color: #65758d; font-size: 11px; font-weight: 400; overflow-wrap: anywhere; }
 .error { padding: 14px 18px; border: 1px solid #dec9ce; border-radius: 8px; background: #fbf3f5; color: #853648; }
 .empty { padding: 32px 16px; text-align: center; border-block: 1px solid var(--border); color: #65758d; }
 .tree { list-style: none; padding-left: 16px; margin: 0; }

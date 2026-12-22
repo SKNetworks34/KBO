@@ -1,0 +1,28 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import ts from "typescript";
+
+const source = readFileSync(new URL("../lib/tool-labels.ts", import.meta.url), "utf8");
+const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 } }).outputText;
+const labels = {};
+new Function("exports", compiled)(labels);
+
+test("admin labels translate code names and keep unknown names as they are", () => {
+  assert.equal(labels.toolLabel("get_games"), "경기 일정 조회");
+  assert.equal(labels.toolLabel("new_tool"), "new_tool");
+  assert.equal(labels.agentLabel("supervisor"), "총괄 에이전트");
+  assert.equal(labels.agentLabel("ask_baseball"), "야구 정보 확인");
+  assert.equal(labels.capabilityLabel("carry_in"), "반입 물품");
+  assert.equal(labels.capabilityLabel("(없음)"), "분류 없음");
+  assert.equal(labels.typeLabel("generation"), "모델 호출");
+  assert.equal(labels.levelLabel("ERROR"), "오류");
+  assert.equal(labels.ruleLabel("jev_reject"), "답변 거절");
+  assert.equal(labels.nodeLabel("ModelCallLimitMiddleware.before_model", "CHAIN"), "내부 단계");
+  assert.equal(labels.nodeLabel("ChatOpenAI", "GENERATION"), "모델 호출");
+  assert.equal(labels.nodeLabel("jev_decision", "EVENT"), "답변 여부 판정");
+  assert.equal(labels.nodeLabel("some_step", "CHAIN"), "some_step");
+  // 채팅이 쓰던 기존 문구는 그대로다.
+  assert.equal(labels.TOOL_LABELS.ask_baseball, "야구 정보 확인");
+  assert.equal(labels.TOOL_LABELS.search_documents_tool, "규칙·안내 문서 검색");
+});

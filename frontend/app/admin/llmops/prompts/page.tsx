@@ -36,7 +36,7 @@ function PromptList() {
     <div className={styles.row}><Link href="/admin/llmops/prompts/playground" className={styles.btn}>플레이그라운드</Link></div>
     {kind === "unconfigured" && <p className={styles.error} role="alert">Langfuse가 설정되지 않았어요.</p>}
     {kind === "error" && <p className={styles.error} role="alert">{error}</p>}
-    {rows && <Table label="프롬프트 버전 목록"><thead><tr><th>프롬프트</th><th>버전</th><th>라벨</th><th>수정</th><th>호출</th><th>평균 지연</th><th>비용</th><th>아쉬워요</th></tr></thead><tbody>
+    {rows && <Table label="프롬프트 버전 목록"><thead><tr><th>프롬프트</th><th>버전</th><th>라벨</th><th>수정</th><th>호출</th><th>평균 응답 시간</th><th>비용</th><th>아쉬워요</th></tr></thead><tbody>
       {rows.flatMap(prompt => prompt.versions.map(version => <tr key={`${prompt.name}-${version.version}`}>
         <td><Link href={`/admin/llmops/prompts/detail?name=${encodeURIComponent(prompt.name)}`}>{prompt.name}</Link></td>
         <td>{version.version}</td><td>{version.labels.join(", ") || "—"}</td><td>{fmtTime(version.updated_at || prompt.updated_at)}</td>
