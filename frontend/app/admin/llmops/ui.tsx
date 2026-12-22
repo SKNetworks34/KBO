@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useState, type CSSProperties, type ReactNode } from "react";
+import { createContext, useContext, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { daysAgo, today } from "./api";
 import styles from "./page.module.css";
@@ -29,13 +29,6 @@ const units = (text: string) => [...text].reduce((sum, char) => sum + (".,".incl
 // HTML bar chart shared by overview and ops. Text is HTML (12px) so it never scales with the width;
 // hover shows each value, and "표로 보기" gives keyboard and touch users the same numbers.
 export function BarChart({ points, format, label }: { points: ChartPoint[]; format: (value: number | null) => string; label: string }) {
-  // 값 글자가 겹치는지는 실제 폭으로 판단한다. 재기 전에는 가장 좁은 화면(390px)으로 본다.
-  const [width, setWidth] = useState(350);
-  const measure = useCallback((node: HTMLDivElement) => {
-    const observer = new ResizeObserver(([entry]) => setWidth(entry.contentRect.width));
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
   if (!points.some(point => point.value != null)) return <p className={styles.muted}>표시할 데이터가 없어요.</p>;
   const count = points.length, every = Math.ceil(count / 4);
   const max = Math.max(0, ...points.map(point => point.value ?? 0)) || 1;
@@ -48,30 +41,19 @@ export function BarChart({ points, format, label }: { points: ChartPoint[]; form
     const half = units(text) / 2;
     return { left: `clamp(${half}ch, ${(index + 0.5) / count * 100}%, 100% - ${half}ch)`, transform: "translateX(-50%)" };
   };
-  // 최댓값·마지막 값(과 이상 표시)만 자기 막대 바로 위에 적는다.
-  const texts = points.map((point, index) =>
-    [point.anomaly ? "!" : "", (index === peak && point.value) || index === last ? format(point.value) : ""].filter(Boolean).join(" "));
-  // 마지막 값이 더 높은 막대를 덮거나 최댓값 글자와 겹칠 때만 최댓값 위로 올리고, 막대가 촘촘하면 생략한다.
-  let lastBottom: string | null = `calc(${height(last)}% + 2px)`;
-  if (last !== peak && texts[peak]) {
-    const slot = width / count, bar = Math.min(48, slot * 0.6);
-    const half = (index: number) => units(texts[index]) * 3.4; // 12px 숫자 폭 약 6.8px의 절반
-    const centre = (index: number) => Math.min(Math.max((index + 0.5) * slot, half(index)), width - half(index));
-    const above = (index: number) => (height(index) - height(last)) * 1.5; // .plot 높이 150px
-    const coversBar = points.some((_, index) => above(index) > 2 && centre(last) - half(last) < (index + 0.5) * slot + bar / 2);
-    const hitsPeak = centre(last) - centre(peak) < half(last) + half(peak) + 4 && above(peak) < 18;
-    if (coversBar || hitsPeak) lastBottom = slot < 40 ? null : "calc(100% + 20px)";
-  }
+  // 값은 자기 막대 바로 위에 적는다. 최댓값·이상 표시는 늘, 마지막 값은 7개 이하일 때만(390px에서 칸 50px, 글자 47px).
+  // ponytail: 겹침을 재지 않는다. 글자가 칸보다 넓으면(긴 값, 촘촘한 이상 표시) 이웃과 겹칠 수 있고, 값은 "표로 보기"에 있다.
   const marks = points.flatMap((point, index) => {
-    const bottom = index === last ? lastBottom : `calc(${height(index)}% + 2px)`;
-    return texts[index] && bottom ? [{ index, text: texts[index], anomaly: point.anomaly, bottom }] : [];
+    const value = (index === peak && point.value) || (index === last && count <= 7) ? format(point.value) : "";
+    const text = [point.anomaly ? "!" : "", value].filter(Boolean).join(" ");
+    return text ? [{ index, text, anomaly: point.anomaly }] : [];
   });
   return <>
-    <div ref={measure} className={styles.plot} role="img" aria-label={label}>
+    <div className={styles.plot} role="img" aria-label={label}>
       {points.map((point, index) => <div key={point.label + index} className={styles.slot} title={describe(point)}>
         {!!point.value && <span className={point.anomaly ? styles.barAnomaly : styles.barFill} style={{ height: `${height(index)}%` }} />}
       </div>)}
-      {marks.map(mark => <span key={mark.index} className={mark.anomaly ? `${styles.chartValue} ${styles.warn}` : styles.chartValue} style={{ ...place(mark.index, mark.text), bottom: mark.bottom }}>{mark.text}</span>)}
+      {marks.map(mark => <span key={mark.index} className={mark.anomaly ? `${styles.chartValue} ${styles.warn}` : styles.chartValue} style={{ ...place(mark.index, mark.text), bottom: `calc(${height(mark.index)}% + 2px)` }}>{mark.text}</span>)}
     </div>
     <div className={styles.axis} aria-hidden="true">
       {points.map((point, index) => index % every === 0 && <span key={point.label + index} style={place(index, point.label)}>{point.label}</span>)}
