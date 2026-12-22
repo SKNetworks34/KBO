@@ -241,7 +241,7 @@ function LlmopsAdminPage() {
 
   return <main>
     <PeriodControls from={from} to={to} busy={busy} onChange={setParams} onRefresh={() => setReload(value => value + 1)} />
-    {(tab === "traces" || tab === "logs") && <div ref={filtersRef} className={styles.filters}>
+    {(tab === "traces" || tab === "logs") && <div ref={filtersRef} className={styles.filters} hidden={tab === "traces" && opened}>
       {tab === "traces" && <>
         <label>답변 <select value={search.get("jev_allowed") || ""} onChange={event => setParams({ jev_allowed: event.target.value })}>
           <option value="">전체</option>

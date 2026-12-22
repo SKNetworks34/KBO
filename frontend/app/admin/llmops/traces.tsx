@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { fmtCost, fmtMs, fmtNum, fmtTime, majorSteps, messagesOf, show, userTag } from "./api";
+import { fmtCost, fmtMs, fmtNum, fmtTime, majorSteps, messagesOf, show, userTag, type Message } from "./api";
 import { PromptName } from "./ui";
 import { VERDICT, capabilityLabel, levelLabel, nodeLabel, toolLabel, typeLabel } from "@/lib/tool-labels";
 import styles from "./page.module.css";
@@ -102,8 +102,9 @@ function Tree(props: TreeProps) {
 }
 
 // 메시지 목록이면 역할별 글, 아니면 JSON 상자. 원문은 늘 볼 수 있다.
-function Io({ label, value }: { label: string; value: unknown }) {
-  const messages = messagesOf(value);
+function Io({ label, value, answer }: { label: string; value: unknown; answer?: string }) {
+  // 최상위 출력은 잘린 JSON이라 메시지로 읽히지 않는다. 답변 글을 보이고 JSON은 원문에 둔다.
+  const messages: Message[] | null = answer ? [{ role: "AI", text: answer, calls: [] }] : messagesOf(value);
   return <details className={styles.ioBlock} open>
     <summary>{label}</summary>
     {messages ? <>
@@ -122,7 +123,7 @@ function PlaygroundLink({ traceId, obsId }: { traceId: string; obsId: string }) 
   return <div className={styles.actions}><Link href={`/admin/llmops/prompts?trace=${encodeURIComponent(traceId)}&obs=${encodeURIComponent(obsId)}`}>플레이그라운드로</Link></div>;
 }
 
-function Step({ node, mark, traceId }: { node: Node; mark: Mark; traceId: string }) {
+function Step({ node, mark, traceId, answer }: { node: Node; mark: Mark; traceId: string; answer?: string }) {
   const label = nodeLabel(node.name, node.type), [kind, kindName] = kindOf(node);
   return <>
     <h3 className={styles.stepTitle}><KindIcon kind={kind} />{label}</h3>
@@ -145,7 +146,7 @@ function Step({ node, mark, traceId }: { node: Node; mark: Mark; traceId: string
     {node.truncated && <p className={styles.muted}>입출력 잘림</p>}
     <PlaygroundLink traceId={traceId} obsId={node.id} />
     <Io label="입력" value={node.input} />
-    <Io label="출력" value={node.output} />
+    <Io label="출력" value={node.output} answer={answer} />
   </>;
 }
 
@@ -255,7 +256,7 @@ export function TracePanel({ detail, onQueue, onClose, onPrev, onNext, children 
   const user = userTag(detail.user_id);
   const scope = <div className={styles.seg} role="group" aria-label="단계 범위">
     <button type="button" aria-pressed={!all} onClick={() => setAll(false)}>주요 단계만</button>
-    <button type="button" aria-pressed={all} onClick={() => setAll(true)}>전체 ({nodes.length - majorNodes.length})</button>
+    <button type="button" aria-pressed={all} onClick={() => setAll(true)}>전체 ({nodes.length})</button>
   </div>;
 
   return <section ref={section} className={styles.detail} aria-label="대화 상세">
@@ -294,7 +295,7 @@ export function TracePanel({ detail, onQueue, onClose, onPrev, onNext, children 
         <div className={styles.tree}><Tree nodes={shown} picked={node?.id} closed={closed} marks={marks} onPick={pick} onFold={fold} /></div>
       </div>
       {node && <section ref={pane} tabIndex={-1} className={styles.stepPane} aria-label={`선택한 단계: ${nodeLabel(node.name, node.type)}`}>
-        <Step key={node.id} node={node} mark={marks(node)} traceId={detail.trace_id} />
+        <Step key={node.id} node={node} mark={marks(node)} traceId={detail.trace_id} answer={roots.has(node.id) ? detail.answer : undefined} />
       </section>}
     </div>}
     {view === "timeline" && <>

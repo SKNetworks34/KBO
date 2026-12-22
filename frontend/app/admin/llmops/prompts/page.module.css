@@ -25,3 +25,5 @@
 .warn { padding: 12px 14px; border: 1px solid #e2c48a; border-radius: 8px; background: #fff8ea; color: #7a5410; }
 .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 @media (max-width: 800px) { .split, .compare { grid-template-columns: 1fr; } }
+/* 좁은 화면에서 이름·버전·라벨·호출이 스크롤 없이 보이게 한다. 수정 시각은 상세에 있다. */
+@media (max-width: 640px) { .updated { display: none; } .promptList table :is(th, td) { padding: 8px 6px; font-size: 12px; } .promptList td + td { white-space: nowrap; } .promptName { min-width: 130px; } }
