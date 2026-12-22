@@ -114,7 +114,7 @@ export default function LlmopsEvalsPage() {
 
   return <main>
     <p className={shared.muted}>단축키 1 맞음 · 2 틀림 · 3 위험</p>
-    <div className={shared.tabs} role="group" aria-label="평가 탭">
+    <div className={shared.seg} role="group" aria-label="평가 탭">
       {([["review", "검수"], ["datasets", "데이터셋"], ["experiments", "실험"], ["judge", "자동 채점"]] as const).map(([id, title]) =>
         <button key={id} type="button" aria-pressed={tab === id} onClick={() => { setTab(id); setItem(null); setCompare(null); setNotice(""); }}>{title}</button>)}
     </div>
@@ -178,10 +178,10 @@ export default function LlmopsEvalsPage() {
       </tbody></Table>}
     </>}
     {tab === "judge" && judge && <>
-      <div className={shared.cards}>
+      <dl className={shared.facts}>
         {[["상태", judge.enabled ? "켜짐" : "꺼짐"], ["샘플 비율", judge.sample_rate], ["일 예산", fmtCost(judge.daily_budget)], ["오늘 사용", fmtCost(judge.spent)], ["일치율", judge.agreement == null ? "—" : `${Math.round(judge.agreement * 1000) / 10}%`], ["비교 건수", `${judge.agree}/${judge.paired}`]].map(([name, value]) =>
-          <div key={String(name)} className={shared.card}><strong>{String(value)}</strong><span>{name}</span></div>)}
-      </div>
+          <div key={String(name)}><dt>{name}</dt><dd>{String(value)}</dd></div>)}
+      </dl>
       <button type="button" disabled={busy || !judge.enabled} onClick={() => void act(async () => setJudge(await post<Judge>("/api/admin/llmops/evals/judge/")))}>샘플 채점</button>
     </>}
   </main>;

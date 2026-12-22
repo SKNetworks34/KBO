@@ -47,9 +47,13 @@ test("show pretty-prints JSON strings with Hangul intact and leaves plain text",
   assert.equal(show(null), "");
 });
 
-test("overview shows kbo jev agent tool cache and course path tables", () => {
-  const page = read("../app/admin/llmops/page.tsx");
-  for (const token of ["질문 종류별 허용·거절", "에이전트별 비용·응답 시간", "도구별 비용·응답 시간", "캐시 재사용률", "캐시 생성", "코스 직접 반환 vs 일반 경로"]) {
-    assert.match(page, new RegExp(token));
+test("overview keeps todo, metrics, trend, spend, tool, question type, cache and course path data", () => {
+  const overview = read("../app/admin/llmops/overview.tsx");
+  for (const token of ["할 일", "추이", "돈이 쓰인 곳", "도구별 사용", "질문 종류별 허용·거절", "캐시 재사용률", "캐시 생성", "코스 직접 반환 vs 일반 경로", "모델별 호출·비용"]) {
+    assert.match(overview, new RegExp(token));
   }
+  assert.match(overview, /tools \|\| \[\]\)\.filter\(row => !agentNames\.has\(row\.name\)\)/);
+  assert.match(overview, /tab=traces&feedback=down&\$\{range\}/);
+  assert.match(overview, /tab=traces&error=true&\$\{range\}/);
+  assert.match(read("../app/admin/llmops/page.tsx"), /<OverviewPanel data=\{overview\}/);
 });

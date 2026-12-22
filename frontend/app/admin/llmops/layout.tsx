@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense, type ReactNode } from "react";
+import { Suspense, useState, type ReactNode } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useMemberAuth } from "@/lib/member-auth";
+import { HeaderSlot } from "./ui";
 import styles from "./page.module.css";
 
 const TABS = [
@@ -22,21 +23,25 @@ function LlmopsNav() {
     : path.startsWith("/admin/llmops/ops") ? "ops"
     : path.startsWith("/admin/llmops/prompts") ? "prompts"
     : tab === "traces" || tab === "logs" ? tab : "overview";
-  return <nav className={styles.tabs} aria-label="LLMOps 탭">
+  return <nav className={styles.nav} aria-label="LLMOps 탭">
     {TABS.map(item => <Link key={item.id} href={item.href} aria-current={current === item.id ? "page" : undefined}>{item.label}</Link>)}
   </nav>;
 }
 
 export default function LlmopsLayout({ children }: { children: ReactNode }) {
   const { status, user } = useMemberAuth();
+  const [actions, setActions] = useState<HTMLElement | null>(null);
   if (status === "loading") return <div className={`container ${styles.page}`}><p role="status">관리자 권한을 확인하고 있어요.</p></div>;
   if (status !== "authenticated" || user?.is_superuser !== true) {
     return <div className={`container ${styles.page}`}><h1>접근 권한이 없습니다</h1><p>최고 관리자만 LLMOps를 볼 수 있어요.</p><Link href="/admin">관리자 대시보드</Link></div>;
   }
   return <div className={`container ${styles.page}`}>
-    <Link href="/admin" className={styles.back}>← 관리자 대시보드</Link>
-    <header className={styles.header}><h1>LLMOps</h1></header>
-    <Suspense fallback={<nav className={styles.tabs} aria-label="LLMOps 탭" />}><LlmopsNav /></Suspense>
-    {children}
+    <header className={styles.topbar}>
+      <Link href="/admin" className={styles.back}>← 관리자</Link>
+      <h1>LLMOps</h1>
+      <div ref={setActions} className={styles.headerActions} />
+    </header>
+    <Suspense fallback={<nav className={styles.nav} aria-label="LLMOps 탭" />}><LlmopsNav /></Suspense>
+    <HeaderSlot.Provider value={actions}>{children}</HeaderSlot.Provider>
   </div>;
 }

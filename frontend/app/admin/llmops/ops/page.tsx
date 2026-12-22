@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError } from "@/lib/api/client";
 import { daysAgo, fmtCost, fmtMs, fmtNum, fmtTime, kstRange, load, send, today } from "../api";
-import { BarChart, Table } from "../ui";
+import { BarChart, PeriodControls, Table } from "../ui";
 import styles from "../page.module.css";
 
 type Rule = {
@@ -29,12 +29,12 @@ const valueText = (metric: string, value: number | null) => metric === "cost" ? 
 
 function Chart({ days, metric }: { days: Day[]; metric: string }) {
   if (!days.length) return <p className={styles.muted}>이상 구간 데이터가 없어요.</p>;
-  const points = days.map(day => ({ label: day.date.slice(5), value: day.value, anomaly: day.anomaly, note: `7일 중앙값 ${valueText(metric, day.median_7d)} · ${day.anomaly ? "이상" : "정상"}` }));
+  const points = days.map(day => ({ label: day.date.slice(5), value: day.value, anomaly: day.anomaly, note: `7일 중앙값 ${valueText(metric, day.median_7d)}${day.anomaly ? " · 이상" : ""}` }));
   return <BarChart points={points} format={value => valueText(metric, value)} label="일별 지표와 이상 구간" />;
 }
 
 export default function LlmopsOpsPage() {
-  const [from, setFrom] = useState(daysAgo(7));
+  const [from, setFrom] = useState(daysAgo(6));
   const [to, setTo] = useState(today());
   const [metric, setMetric] = useState("cost");
   const [multiplier, setMultiplier] = useState("2");
@@ -123,13 +123,8 @@ export default function LlmopsOpsPage() {
   };
 
   return <main>
-    <div className={styles.filters}>
-      <label>시작 <input type="date" value={from} onChange={event => setFrom(event.target.value)} /></label>
-      <label>종료 <input type="date" value={to} onChange={event => setTo(event.target.value)} /></label>
-      <label>이상 지표 <select value={metric} onChange={event => setMetric(event.target.value)}>{ANOMALY.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
-      <label>배수 <input type="number" min={1} step="any" value={multiplier} onChange={event => setMultiplier(event.target.value)} /></label>
-      <button type="button" disabled={busy} onClick={() => setReload(value => value + 1)}>새로고침</button>
-    </div>
+    <PeriodControls from={from} to={to} busy={busy} onRefresh={() => setReload(value => value + 1)}
+      onChange={range => { if ("from" in range) setFrom(range.from); if ("to" in range) setTo(range.to); }} />
     {kind === "unconfigured" && <p className={styles.error} role="alert">Langfuse가 설정되지 않았어요. 알림 규칙과 발송 이력은 볼 수 있습니다.</p>}
     {kind === "error" && <p className={styles.error} role="alert">{error}</p>}
     <p role="status" aria-live="polite" className={styles.status}>{busy ? "불러오는 중…" : notice}</p>
@@ -159,6 +154,10 @@ export default function LlmopsOpsPage() {
     </tbody></Table>
 
     <h2>이상 구간</h2>
+    <div className={styles.filters}>
+      <label>이상 지표 <select value={metric} onChange={event => setMetric(event.target.value)}>{ANOMALY.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+      <label>배수 <input type="number" min={1} step="any" value={multiplier} onChange={event => setMultiplier(event.target.value)} /></label>
+    </div>
     {kind !== "unconfigured" && <Chart days={days} metric={metric} />}
     {days.some(day => day.anomaly) && <p className={styles.muted}>주황 막대: 직전 7일 중앙값의 배수를 넘긴 날</p>}
 

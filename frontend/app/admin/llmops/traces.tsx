@@ -149,7 +149,7 @@ export function TracePanel({ detail, onQueue, onClose }: {
     <p><a href={detail.langfuse_url} target="_blank" rel="noopener noreferrer">Langfuse에서 보기</a></p>
     <Actions traceId={detail.trace_id} onQueue={onQueue} />
     {!!detail.scores.length && <p>평가: {detail.scores.map(scoreText).join(", ")}</p>}
-    <div className={styles.tabs} role="group" aria-label="상세 보기">
+    <div className={styles.seg} role="group" aria-label="상세 보기">
       {([["tree", "트리"], ["timeline", "타임라인"], ["transcript", "대화"], ["log", "로그"]] as const).map(([id, label]) =>
         <button key={id} type="button" aria-pressed={view === id} onClick={() => setView(id)}>{label}</button>)}
     </div>
