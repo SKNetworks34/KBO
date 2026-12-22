@@ -7,7 +7,7 @@ from langchain.agents.middleware import AgentMiddleware, AgentState, ModelCallLi
 from langchain_core.messages import AIMessage
 
 from ..middleware.dynamic_tools import DynamicToolMiddleware
-from ..middleware.jev_guidelines import JevGuidelineMiddleware
+from ..middleware.jev_guidelines import JevGuidelineMiddleware, TurnClockMiddleware
 
 
 # 상위 그래프와 create_agent 공용 state. 인증/세션/저장 필드는 두지 않는다.
@@ -20,6 +20,7 @@ class Decision(TypedDict):
 class V2AgentState(AgentState):
     course_memory: NotRequired[dict]  # 완료된 턴의 서버 체크포인트에서만 복원
     decision: NotRequired[Decision]
+    turn_time: NotRequired[str]  # invocation 시작에 정한 한국 시각 (시스템 프롬프트용)
     tool_group_ids: NotRequired[list[str]]
     attachment_session_id: NotRequired[str]
     attachment_window_start: NotRequired[str]
@@ -98,6 +99,7 @@ def build_agent(model, tools, rules, capability_tools=None, budget=MODEL_CALL_BU
     agent = create_agent(
         model=model, tools=tools, state_schema=V2AgentState,
         middleware=[
+            TurnClockMiddleware(),
             JevGuidelineMiddleware(rules, run_jev, prompt_name or ("kbo/main" if run_jev else "kbo/agent")),
             *([AttachmentContextMiddleware()] if run_jev else []),
             *([CourseAnswerMiddleware()] if run_jev else []),

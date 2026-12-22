@@ -3,7 +3,9 @@ import hashlib
 import json
 import logging
 import os
+from datetime import datetime, timedelta
 from io import StringIO
+from itertools import count
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
@@ -15,7 +17,10 @@ from langchain_core.language_models.fake_chat_models import GenericFakeChatModel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 
 from llm.service import langfuse_tracing, prompts
+from llm.v2.agent.common import build_agent
+from llm.v2.middleware import jev_guidelines
 from llm.v2.middleware.jev_guidelines import JevGuidelineMiddleware
+from llm.v2.tests.test_chain import ScriptedModel, call, fake_tools
 
 
 def _clear_langfuse_env():
@@ -183,6 +188,44 @@ class PromptRegistryTests(SimpleTestCase):
         result = langfuse_tracing.trace_search("club.retrieval.search", "q", lambda: seen.append(1) or ["hit"], lambda rows: "no")
         self.assertEqual(result, ["hit"])
         self.assertEqual(seen, [1])
+
+
+class PromptClockTests(SimpleTestCase):
+    """한 invocation 의 model 호출은 같은 시스템 프롬프트를 보내야 prompt cache 를 읽는다."""
+
+    def setUp(self):
+        _clear_langfuse_env()
+        ticks = count()  # 시계를 읽을 때마다 1초씩 흐른다
+        clock = patch.object(jev_guidelines, "datetime")
+        clock.start().now.side_effect = lambda tz: datetime(2026, 12, 22, 14, tzinfo=tz) + timedelta(seconds=next(ticks))
+        self.addCleanup(clock.stop)
+
+    def _invoke(self, run_jev, state):
+        model = ScriptedModel(script=[call("get_stadium", {}, "1"), AIMessage("답")], calls=[])
+        agent = build_agent(model, [fake_tools([])["get_stadium"]], "", run_jev=run_jev)
+        with patch.object(jev_guidelines, "classify", return_value={"allowed": True, "capabilities": []}):
+            out = agent.invoke(state)
+        return out, [c["system"] for c in model.calls]
+
+    def test_time_is_fixed_within_an_invocation_and_renewed_by_the_next(self):
+        for run_jev in (False, True):  # 전문·메인 에이전트
+            with self.subTest(run_jev=run_jev):
+                out, first = self._invoke(run_jev, {"messages": [HumanMessage("q")],
+                                                    "decision": {"allowed": True, "capabilities": []}})
+                self.assertEqual(len(first), 2)
+                self.assertEqual(first[0], first[1])
+                self.assertIn(f"현재 한국 시각은 {out['turn_time']} 이다.", first[0])
+                # 이전 턴 시각이 든 state 를 그대로 이어받아도 새 시각으로 덮어쓴다.
+                again, second = self._invoke(run_jev, {**out, "messages": [*out["messages"], HumanMessage("다음")]})
+                self.assertGreater(again["turn_time"], out["turn_time"])
+                self.assertIn(f"현재 한국 시각은 {again['turn_time']} 이다.", second[0])
+                self.assertEqual(second[0], second[1])
+
+    def test_middleware_alone_uses_current_time(self):
+        request = ModelRequest(model=ScriptedModel(script=[], calls=[]), messages=[HumanMessage("q")], tools=[],
+                               state={"decision": {"allowed": True, "capabilities": []}})
+        system = JevGuidelineMiddleware("").wrap_model_call(request, lambda r: r.system_message.content)
+        self.assertIn("현재 한국 시각은 2026-12-22T14:00:00+09:00 이다.", system)
 
 
 class SyncPromptsTests(SimpleTestCase):
