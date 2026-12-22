@@ -26,6 +26,7 @@ export default function LlmopsEvalsPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const saving = useRef(false);
+  const itemRef = useRef<HTMLElement>(null);
   const [busy, setBusy] = useState(false);
   const [queue, setQueue] = useState<Queue | null>(null);
   const [item, setItem] = useState<Item | null>(null);
@@ -52,8 +53,6 @@ export default function LlmopsEvalsPage() {
         const data = await load<Queue>("/api/admin/llmops/evals/queue/", signal);
         if (signal?.aborted) return;
         setQueue(data);
-        const free = data.results.find(row => !row.locked || row.locked_by_me);
-        if (!item && free) setItem(await post<Item>(`/api/admin/llmops/evals/queue/${encodeURIComponent(free.id)}/`));
       } else if (tab === "datasets") {
         const data = await load<{ results: Dataset[] }>("/api/admin/llmops/evals/datasets/", signal);
         if (signal?.aborted) return;
@@ -71,7 +70,7 @@ export default function LlmopsEvalsPage() {
       }
     } catch (cause) { if (!signal?.aborted) fail(cause); }
     finally { if (!signal?.aborted) setBusy(false); }
-  }, [tab, dataset, fail, item]);
+  }, [tab, dataset, fail]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -84,6 +83,16 @@ export default function LlmopsEvalsPage() {
     try { await fn(); } catch (cause) { fail(cause); }
     finally { setBusy(false); }
   };
+
+  const claimable = queue?.results.find(row => !row.locked || row.locked_by_me);
+  // 잠금은 이 클릭에서만 시작한다. 탭을 열거나 새로고침할 때는 claim을 보내지 않는다.
+  const start = () => act(async () => {
+    const data = await load<Queue>("/api/admin/llmops/evals/queue/");
+    setQueue(data);
+    const free = data.results.find(row => !row.locked || row.locked_by_me);
+    if (free) setItem(await post<Item>(`/api/admin/llmops/evals/queue/${encodeURIComponent(free.id)}/`));
+  });
+  useEffect(() => { itemRef.current?.focus(); }, [item?.id]);
 
   const save = async (verdict: string) => {
     if (busy || saving.current || !item) return;
@@ -131,7 +140,7 @@ export default function LlmopsEvalsPage() {
           }} /> {ruleLabel(name)} {(rule.sample_rate * 100).toFixed(0)}%</label>)}
       </div>
       {item ? <div className={styles.split}>
-        <section className={styles.panel}>
+        <section ref={itemRef} tabIndex={-1} aria-label="검수 항목" className={styles.panel}>
           <h2>대화</h2>
           <p className={shared.muted}>대화 번호 {item.trace_id}</p>
           <strong>질문</strong><pre className={shared.io}>{item.question || "없음"}</pre>
@@ -149,7 +158,8 @@ export default function LlmopsEvalsPage() {
           <label>메모<textarea value={memo} onChange={event => setMemo(event.target.value)} /></label>
           <button type="button" disabled={busy} onClick={() => void post("/api/admin/llmops/evals/dataset-items/", { dataset, trace_id: item.trace_id, item_id: item.id }).then(() => { setError(""); setNotice(`데이터셋 ${dataset}에 추가했어요.`); }).catch(fail)}>데이터셋에 추가</button>
         </section>
-      </div> : !busy && <p className={shared.muted}>대기 중인 검수 항목이 없어요.</p>}
+      </div> : claimable ? <button type="button" disabled={busy} onClick={() => void start()}>검수 시작</button>
+        : !busy && <p className={shared.muted}>대기 중인 검수 항목이 없어요.</p>}
     </>}
     {tab === "datasets" && <>
       <div className={shared.filters}>

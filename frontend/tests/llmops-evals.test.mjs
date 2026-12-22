@@ -27,3 +27,10 @@ test("evals compare marks deltas and judge shows agreement", () => {
   assert.match(readFileSync(new URL("../app/admin/llmops/layout.tsx", import.meta.url), "utf8"), /is_superuser !== true/);
   assert.match(page, /disabled=\{busy \|\| !experimentOn\}/);
 });
+
+test("evals review claims nothing and saves nothing before 검수 시작", () => {
+  const refresh = page.slice(page.indexOf("const refresh = useCallback"), page.indexOf("const act ="));
+  assert.doesNotMatch(refresh, /post\b|send\(/);
+  assert.match(page, /onClick=\{\(\) => void start\(\)\}>검수 시작</);
+  assert.match(page, /if \(busy \|\| saving\.current \|\| !item\) return;/);
+});
