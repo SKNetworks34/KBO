@@ -82,7 +82,7 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
         <BarChart points={series.map(point => ({ label: seriesLabel(point.t, daily), value: pick(point) ?? null }))} format={format} label={`${daily ? "날짜별" : "시간대별"} ${chart}`} />
       </section>
       <section aria-label="돈이 쓰인 곳">
-        <h2>돈이 쓰인 곳</h2>
+        <div className={styles.sectionHead}><h2>돈이 쓰인 곳</h2></div>
         {!agents.length && <p className={styles.muted}>비용 데이터가 없어요.</p>}
         {agents.map(row => <div key={row.name} className={styles.share}>
           <div><span>{agentLabel(row.name)}</span><span>{share(row.cost, spent)} · {fmtCost(row.cost)}</span></div>

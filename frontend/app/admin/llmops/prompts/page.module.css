@@ -12,7 +12,7 @@
 .stack textarea { min-height: 180px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 .split { display: grid; grid-template-columns: minmax(220px, 280px) 1fr; gap: 16px; }
 .versions { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
-.versions button { width: 100%; text-align: left; background: var(--background); color: var(--foreground); border-color: var(--border); }
+.versions button { width: 100%; white-space: normal; text-align: left; background: var(--background); color: var(--foreground); border-color: var(--border); }
 .versions button[aria-current="true"] { border-color: var(--blue); background: #eef4ff; }
 .pre { margin: 8px 0; padding: 12px; background: var(--soft); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; max-height: 420px; overflow: auto; }
 .diff { width: 100%; border-collapse: collapse; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }

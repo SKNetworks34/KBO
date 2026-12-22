@@ -58,24 +58,29 @@ function Actions({ traceId, obsId, onQueue }: { traceId: string; obsId?: string;
 }
 
 function Tree({ nodes, hot, traceId, onQueue }: { nodes: Node[]; hot: Set<string>; traceId: string; onQueue: (traceId: string) => void }) {
-  return <ul className={styles.tree}>{nodes.map(node => <li key={node.id}>
-    <Lazy className={hot.has(node.id) ? styles.hot : undefined} summary={<>
-      {typeLabel(node.type) !== nodeLabel(node.name, node.type) && `${typeLabel(node.type)} · `}{nodeLabel(node.name, node.type)} <Code name={node.name} label={nodeLabel(node.name, node.type)} />
-      <span className={styles.badges}>
-        <span>{fmtMs(node.latency_ms)}</span>
-        <span>토큰 {fmtNum(node.input_tokens)}/{fmtNum(node.output_tokens)}</span>
-        <span>캐시 {fmtNum(node.cache_tokens)}</span>
-        <span>비용 {fmtCost(node.cost)}</span>
-      </span>
-    </>}>{() => <>
-      <Actions traceId={traceId} obsId={node.id} onQueue={onQueue} />
-      <p className={styles.muted}>{fmtTime(node.start_time)} → {fmtTime(node.end_time)} · {node.model || "모델 없음"} · {levelLabel(node.level)}{node.status_message ? ` · ${node.status_message}` : ""}{node.prompt_name ? ` · 프롬프트 ${node.prompt_name} v${node.prompt_version ?? "?"}` : ""}{node.truncated ? " · 입출력 잘림" : ""}</p>
-      {!!node.cost && <p className={styles.muted}>비용 내역: {costBreakdown(node)}</p>}
-      <strong>입력</strong><pre className={styles.io}>{show(node.input) || "없음"}</pre>
-      <strong>출력</strong><pre className={styles.io}>{show(node.output) || "없음"}</pre>
-    </>}</Lazy>
-    {!!node.children?.length && <Tree nodes={node.children} hot={hot} traceId={traceId} onQueue={onQueue} />}
-  </li>)}</ul>;
+  return <ul className={styles.tree}>{nodes.map(node => {
+    const label = nodeLabel(node.name, node.type), type = typeLabel(node.type);
+    return <li key={node.id}>
+      <Lazy className={hot.has(node.id) ? styles.hot : undefined} summary={<>
+        {label !== "내부 단계" && type !== label && `${type} · `}{label} <Code name={node.name} label={label} />
+        <span className={styles.badges}>
+          <span>{fmtMs(node.latency_ms)}</span>
+          {!!(node.input_tokens || node.output_tokens || node.cache_tokens || node.cost) && <>
+            <span>토큰 {fmtNum(node.input_tokens)}/{fmtNum(node.output_tokens)}</span>
+            <span>캐시 {fmtNum(node.cache_tokens)}</span>
+            <span>비용 {fmtCost(node.cost)}</span>
+          </>}
+        </span>
+      </>}>{() => <>
+        <Actions traceId={traceId} obsId={node.id} onQueue={onQueue} />
+        <p className={styles.muted}>{fmtTime(node.start_time)} → {fmtTime(node.end_time)} · {node.model || "모델 없음"} · {levelLabel(node.level)}{node.status_message ? ` · ${node.status_message}` : ""}{node.prompt_name ? ` · 프롬프트 ${node.prompt_name} v${node.prompt_version ?? "?"}` : ""}{node.truncated ? " · 입출력 잘림" : ""}</p>
+        {!!node.cost && <p className={styles.muted}>비용 내역: {costBreakdown(node)}</p>}
+        <strong>입력</strong><pre className={styles.io}>{show(node.input) || "없음"}</pre>
+        <strong>출력</strong><pre className={styles.io}>{show(node.output) || "없음"}</pre>
+      </>}</Lazy>
+      {!!node.children?.length && <Tree nodes={node.children} hot={hot} traceId={traceId} onQueue={onQueue} />}
+    </li>;
+  })}</ul>;
 }
 
 function Timeline({ nodes, origin, span, hot }: { nodes: Node[]; origin: number; span: number; hot: Set<string> }) {
@@ -159,6 +164,7 @@ export function TracePanel({ detail, onQueue, onClose }: {
     </dl>
     <p className={styles.muted}>비용 내역: {costBreakdown(detail)}</p>
     <p className={styles.muted}>대화 번호 {detail.trace_id}</p>
+    {detail.truncated && <p className={styles.muted}>긴 입출력은 일부만 표시</p>}
     <p><a href={detail.langfuse_url} target="_blank" rel="noopener noreferrer">Langfuse에서 보기</a></p>
     <Actions traceId={detail.trace_id} onQueue={onQueue} />
     {!!detail.scores.length && <p>평가: {detail.scores.map(scoreText).join(", ")}</p>}

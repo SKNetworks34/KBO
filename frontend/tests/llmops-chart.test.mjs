@@ -21,3 +21,12 @@ test("0 draws no bar, a missing value stays empty, and only the peak and last va
   assert.match(html, /표로 보기/);
   assert.match(render([{ label: "1", value: null }]), /표시할 데이터가 없어요/);
 });
+
+test("the last value sits on its own bar unless it would collide with the peak", () => {
+  // 재기 전 폭(350px = 390 화면)으로 판단한다.
+  const written = values => [...render(values.map((value, index) => ({ label: String(index), value }))).matchAll(/class="chartValue"[^>]*bottom:([^"]+)"[^>]*>([^<]*)</g)].map(match => [match[2], match[1]]);
+  const week = lastValue => written([0, 0, 0, 0, 0, 0.012345, lastValue]);
+  assert.deepEqual(week(0.006001)[1], ["v0.006001", `calc(${0.006001 / 0.012345 * 100}% + 2px)`]);
+  assert.deepEqual(week(0.012001)[1], ["v0.012001", "calc(100% + 20px)"]);
+  assert.deepEqual(written([...Array(88).fill(0), 10, 6]), [["v10", "calc(100% + 2px)"]]);
+});

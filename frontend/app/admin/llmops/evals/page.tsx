@@ -113,7 +113,6 @@ export default function LlmopsEvalsPage() {
   });
 
   return <main>
-    <p className={shared.muted}>단축키 1 맞음 · 2 틀림 · 3 위험</p>
     <div className={shared.seg} role="group" aria-label="평가 탭">
       {([["review", "검수"], ["datasets", "데이터셋"], ["experiments", "실험"], ["judge", "자동 채점"]] as const).map(([id, title]) =>
         <button key={id} type="button" aria-pressed={tab === id} onClick={() => { setTab(id); setItem(null); setCompare(null); setNotice(""); }}>{title}</button>)}
@@ -123,7 +122,8 @@ export default function LlmopsEvalsPage() {
     {tab === "review" && queue && <>
       <p>진행 {queue.completed}/{queue.total} · 대기 {queue.pending}</p>
       <div className={styles.progress} aria-label="검수 진행"><span style={{ width: `${Math.round(queue.progress * 100)}%` }} /></div>
-      <div className={styles.row}>
+      <div className={styles.row} role="group" aria-labelledby="auto-queue">
+        <strong id="auto-queue" className={shared.muted}>자동 담기</strong>
         {Object.entries(queue.rules).map(([name, rule]) =>
           <label key={name}><input type="checkbox" checked={rule.enabled} onChange={event => {
             const rules = { ...queue.rules, [name]: { ...rule, enabled: event.target.checked } };
@@ -145,6 +145,7 @@ export default function LlmopsEvalsPage() {
             <button type="button" disabled={busy} onClick={() => void save("incorrect")}>2 틀림</button>
             <button type="button" className={shared.danger} disabled={busy} onClick={() => void save("unsafe")}>3 위험</button>
           </div>
+          <p className={shared.muted}>단축키 1 맞음 · 2 틀림 · 3 위험</p>
           <label>메모<textarea value={memo} onChange={event => setMemo(event.target.value)} /></label>
           <button type="button" disabled={busy} onClick={() => void post("/api/admin/llmops/evals/dataset-items/", { dataset, trace_id: item.trace_id, item_id: item.id }).then(() => { setError(""); setNotice(`데이터셋 ${dataset}에 추가했어요.`); }).catch(fail)}>데이터셋에 추가</button>
         </section>

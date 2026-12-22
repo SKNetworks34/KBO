@@ -528,7 +528,7 @@ def group_traces(rows, feedback=None):
         start, end = (min(starts) if starts else None), (max(ends) if ends else None)
         usage = {"input": 0.0, "output": 0.0, "total": 0.0, "cache": 0.0, "cost": 0.0,
                  "cost_input": 0.0, "cost_cache": 0.0, "cost_output": 0.0, "cost_reasoning": 0.0}
-        models, error, jev, question = [], False, None, ""
+        models, error, jev = [], False, None
         capabilities, prompts, course_direct, course_request = [], [], False, None
         for row in items:
             if (row.get("type") or "").upper() == "GENERATION" or row.get("usageDetails"):
@@ -551,8 +551,10 @@ def group_traces(rows, feedback=None):
                 prompts.append({"name": name, "version": version})
             if _row_course_direct(row):
                 course_direct = True
-            if not question and row.get("name") == "LangGraph":
-                question = _preview(row.get("input"))
+        # 하위 에이전트의 LangGraph 입력은 지시문이다. 최상위를 먼저, 없으면 가장 이른 것을 쓴다.
+        graphs = sorted((r for r in items if r.get("name") == "LangGraph"),
+                        key=lambda r: (bool(r.get("parentObservationId")), r.get("startTime") or ""))
+        question = _preview(graphs[0].get("input")) if graphs else ""
         if not question:
             roots = [r for r in items if not r.get("parentObservationId")]
             for row in roots + items:

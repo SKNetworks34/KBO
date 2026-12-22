@@ -156,7 +156,8 @@ function LlmopsAdminPage() {
     load<TraceDetail>(`/api/admin/llmops/traces/${encodeURIComponent(id)}/`, controller.signal)
       .then(data => {
         if (controller.signal.aborted) return;
-        setDetail(data); setTruncated(Boolean(data.truncated));
+        // data.truncated(긴 입출력 잘림)는 상세 안에서만 알린다. 목록 문구는 목록 응답이 정한다.
+        setDetail(data);
       })
       .catch(cause => { if (!controller.signal.aborted) setPanelError({ text: cause instanceof Error ? cause.message : "상세를 불러오지 못했어요.", retry: true }); })
       .finally(() => { if (!controller.signal.aborted) setBusy(false); });
