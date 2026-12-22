@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { fmtCost, fmtMs, fmtNum, fmtTime, show } from "./api";
-import { VERDICT, levelLabel, nodeLabel, toolLabel, typeLabel } from "@/lib/tool-labels";
+import { VERDICT, capabilityLabel, levelLabel, nodeLabel, toolLabel, typeLabel } from "@/lib/tool-labels";
 import styles from "./page.module.css";
 
 export type Node = {
@@ -16,12 +16,13 @@ export type Node = {
 export type TraceDetail = {
   trace_id: string; question: string; latency_ms: number | null; tokens: number; cost: number;
   cost_input?: number; cost_cache?: number; cost_output?: number; cost_reasoning?: number;
-  cache_tokens: number; langfuse_url: string; tree: Node[]; answer?: string;
+  cache_tokens: number; models?: string[]; jev_allowed?: boolean | null; capabilities?: string[];
+  langfuse_url: string; tree: Node[]; answer?: string;
   scores: { id: string; name: string; value: unknown; comment?: string }[]; truncated?: boolean;
 };
 
 type View = "tree" | "timeline" | "transcript" | "log";
-const costTitle = (row: { cost_input?: number; cost_cache?: number; cost_output?: number; cost_reasoning?: number }) =>
+const costBreakdown = (row: { cost_input?: number; cost_cache?: number; cost_output?: number; cost_reasoning?: number }) =>
   `입력 ${fmtCost(row.cost_input ?? 0)} · 캐시 ${fmtCost(row.cost_cache ?? 0)} · 출력 ${fmtCost(row.cost_output ?? 0)} · 추론 ${fmtCost(row.cost_reasoning ?? 0)}`;
 
 function flatten(nodes: Node[], acc: Node[] = []): Node[] {
@@ -29,8 +30,13 @@ function flatten(nodes: Node[], acc: Node[] = []): Node[] {
   return acc;
 }
 
-function Cost({ row }: { row: { cost: number; cost_input?: number; cost_cache?: number; cost_output?: number; cost_reasoning?: number } }) {
-  return <span className={styles.cost} title={costTitle(row)}>비용 {fmtCost(row.cost)}</span>;
+// 닫힌 동안에는 내용을 만들지 않는다(추적 하나의 입출력이 100만 자를 넘는다).
+function Lazy({ summary, className, children }: { summary: ReactNode; className?: string; children: () => ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return <details className={className} onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{summary}</summary>
+    {open && children()}
+  </details>;
 }
 
 // 원래 코드 이름은 상세에서만 작은 보조 글자로 남긴다.
@@ -53,21 +59,21 @@ function Actions({ traceId, obsId, onQueue }: { traceId: string; obsId?: string;
 
 function Tree({ nodes, hot, traceId, onQueue }: { nodes: Node[]; hot: Set<string>; traceId: string; onQueue: (traceId: string) => void }) {
   return <ul className={styles.tree}>{nodes.map(node => <li key={node.id}>
-    <details className={hot.has(node.id) ? styles.hot : undefined}>
-      <summary>
-        {typeLabel(node.type) !== nodeLabel(node.name, node.type) && `${typeLabel(node.type)} · `}{nodeLabel(node.name, node.type)} <Code name={node.name} label={nodeLabel(node.name, node.type)} />
-        <span className={styles.badges}>
-          <span>{fmtMs(node.latency_ms)}</span>
-          <span>토큰 {fmtNum(node.input_tokens)}/{fmtNum(node.output_tokens)}</span>
-          <span>캐시 {fmtNum(node.cache_tokens)}</span>
-          <Cost row={node} />
-        </span>
-      </summary>
+    <Lazy className={hot.has(node.id) ? styles.hot : undefined} summary={<>
+      {typeLabel(node.type) !== nodeLabel(node.name, node.type) && `${typeLabel(node.type)} · `}{nodeLabel(node.name, node.type)} <Code name={node.name} label={nodeLabel(node.name, node.type)} />
+      <span className={styles.badges}>
+        <span>{fmtMs(node.latency_ms)}</span>
+        <span>토큰 {fmtNum(node.input_tokens)}/{fmtNum(node.output_tokens)}</span>
+        <span>캐시 {fmtNum(node.cache_tokens)}</span>
+        <span>비용 {fmtCost(node.cost)}</span>
+      </span>
+    </>}>{() => <>
       <Actions traceId={traceId} obsId={node.id} onQueue={onQueue} />
       <p className={styles.muted}>{fmtTime(node.start_time)} → {fmtTime(node.end_time)} · {node.model || "모델 없음"} · {levelLabel(node.level)}{node.status_message ? ` · ${node.status_message}` : ""}{node.prompt_name ? ` · 프롬프트 ${node.prompt_name} v${node.prompt_version ?? "?"}` : ""}{node.truncated ? " · 입출력 잘림" : ""}</p>
+      {!!node.cost && <p className={styles.muted}>비용 내역: {costBreakdown(node)}</p>}
       <strong>입력</strong><pre className={styles.io}>{show(node.input) || "없음"}</pre>
       <strong>출력</strong><pre className={styles.io}>{show(node.output) || "없음"}</pre>
-    </details>
+    </>}</Lazy>
     {!!node.children?.length && <Tree nodes={node.children} hot={hot} traceId={traceId} onQueue={onQueue} />}
   </li>)}</ul>;
 }
@@ -105,16 +111,17 @@ function Transcript({ detail, nodes }: { detail: TraceDetail; nodes: Node[] }) {
   const jev = nodes.find(node => node.name === "jev_decision");
   const tools = nodes.filter(node => (node.type || "").toUpperCase() === "TOOL");
   const root = detail.tree[0];
-  return <div className={styles.cards}>
-    <article className={styles.card}><strong>사용자</strong><p>{detail.question || textOf(root?.input) || "질문 없음"}</p></article>
-    <article className={styles.card}><strong>답변 여부 판정</strong><p>{jev ? textOf(jev.output) || show(jev.input) || jev.status_message || "판정" : "판정 없음"}</p></article>
-    {tools.map(tool => {
-      const specialist = tool.name.startsWith("ask_");
-      const body = <><strong>{specialist ? "서브에이전트" : "도구"} · {toolLabel(tool.name)} <Code name={tool.name} label={toolLabel(tool.name)} /></strong><p>{textOf(tool.output) || textOf(tool.input) || "결과 없음"}</p></>;
-      return specialist ? <details key={tool.id} className={styles.card}><summary>{toolLabel(tool.name)}</summary>{body}</details>
-        : <article key={tool.id} className={styles.card}>{body}</article>;
-    })}
-    <article className={styles.card}><strong>최종 답</strong><p>{detail.answer || "답 없음"}</p></article>
+  const kinds = (detail.capabilities || []).map(capabilityLabel).join(", ");
+  return <div>
+    <article className={styles.turn}><strong>사용자</strong><p>{detail.question || textOf(root?.input) || "질문 없음"}</p></article>
+    <article className={styles.turn}><strong>답변 여부 판정</strong>
+      <p>{detail.jev_allowed == null ? "판정 없음" : detail.jev_allowed ? "답변 허용" : "답변 거절"}{kinds && ` · ${kinds}`}</p>
+      {jev && <Lazy summary="판정 원문">{() => <pre className={styles.io}>{show(textOf(jev.output) || jev.input) || jev.status_message || "원문 없음"}</pre>}</Lazy>}
+    </article>
+    {tools.map(tool => <Lazy key={tool.id} className={styles.turn} summary={<><strong>{tool.name.startsWith("ask_") ? "서브에이전트" : "도구"} · {toolLabel(tool.name)}</strong> <Code name={tool.name} label={toolLabel(tool.name)} /></>}>
+      {() => <pre className={styles.io}>{show(textOf(tool.output) || textOf(tool.input)) || "결과 없음"}</pre>}
+    </Lazy>)}
+    <article className={styles.turn}><strong>최종 답</strong><p>{detail.answer || "답 없음"}</p></article>
   </div>;
 }
 
@@ -139,13 +146,19 @@ export function TracePanel({ detail, onQueue, onClose }: {
   const origin = starts.length ? Math.min(...starts) : 0;
   const span = Math.max(1, detail.latency_ms || 1);
   const bottleneck = nodes.reduce((best, node) => (node.latency_ms || 0) > (best?.latency_ms || 0) ? node : best, nodes[0]);
-  const logText = nodes.map(node => `# ${node.type} ${node.name}\n입력\n${show(node.input)}\n출력\n${show(node.output)}`).join("\n\n");
   return <section className={styles.detail} aria-label="대화 상세">
     <div className={styles.detailHead}>
       <button type="button" onClick={onClose}>닫기</button>
       <h2 ref={head} tabIndex={-1}>{detail.question || detail.trace_id}</h2>
     </div>
-    <p className={styles.muted}>대화 번호 {detail.trace_id} · {fmtMs(detail.latency_ms)} · 토큰 {fmtNum(detail.tokens)} · <Cost row={detail} /></p>
+    <dl className={styles.facts}>
+      <div><dt>응답 시간</dt><dd>{fmtMs(detail.latency_ms)}</dd></div>
+      <div><dt>비용</dt><dd>{fmtCost(detail.cost)}</dd></div>
+      <div><dt>토큰 (캐시)</dt><dd>{fmtNum(detail.tokens)} ({fmtNum(detail.cache_tokens)})</dd></div>
+      <div><dt>모델</dt><dd>{detail.models?.join(", ") || "모델 없음"}</dd></div>
+    </dl>
+    <p className={styles.muted}>비용 내역: {costBreakdown(detail)}</p>
+    <p className={styles.muted}>대화 번호 {detail.trace_id}</p>
     <p><a href={detail.langfuse_url} target="_blank" rel="noopener noreferrer">Langfuse에서 보기</a></p>
     <Actions traceId={detail.trace_id} onQueue={onQueue} />
     {!!detail.scores.length && <p>평가: {detail.scores.map(scoreText).join(", ")}</p>}
@@ -159,6 +172,6 @@ export function TracePanel({ detail, onQueue, onClose }: {
       <Timeline nodes={nodes} origin={origin} span={span} hot={new Set(bottleneck ? [bottleneck.id] : [])} />
     </>}
     {view === "transcript" && <Transcript detail={detail} nodes={nodes} />}
-    {view === "log" && <pre className={styles.io}>{logText}</pre>}
+    {view === "log" && <pre className={styles.io}>{nodes.map(node => `# ${node.type} ${node.name}\n입력\n${show(node.input)}\n출력\n${show(node.output)}`).join("\n\n")}</pre>}
   </section>;
 }

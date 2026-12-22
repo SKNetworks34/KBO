@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ApiError } from "@/lib/api/client";
-import { daysAgo, fmtCost, fmtMs, fmtNum, fmtTime, kstRange, load, send, today } from "../api";
+import { dayLabel, daysAgo, fmtCost, fmtMs, fmtNum, fmtTime, kstRange, load, send, today } from "../api";
 import { BarChart, PeriodControls, Table } from "../ui";
 import styles from "../page.module.css";
 
@@ -29,7 +29,7 @@ const valueText = (metric: string, value: number | null) => metric === "cost" ? 
 
 function Chart({ days, metric }: { days: Day[]; metric: string }) {
   if (!days.length) return <p className={styles.muted}>이상 구간 데이터가 없어요.</p>;
-  const points = days.map(day => ({ label: day.date.slice(5), value: day.value, anomaly: day.anomaly, note: `7일 중앙값 ${valueText(metric, day.median_7d)}${day.anomaly ? " · 이상" : ""}` }));
+  const points = days.map(day => ({ label: dayLabel(day.date), value: day.value, anomaly: day.anomaly, note: `7일 중앙값 ${valueText(metric, day.median_7d)}${day.anomaly ? " · 이상" : ""}` }));
   return <BarChart points={points} format={value => valueText(metric, value)} label="일별 지표와 이상 구간" />;
 }
 
@@ -165,7 +165,7 @@ export default function LlmopsOpsPage() {
     <p className={styles.muted}>{topicMeta || "아쉬워요·답변 거절·오류 질문"}</p>
     <button type="button" disabled={busy} onClick={() => void refreshTopics()}>다시 묶기</button>
     <ul className={styles.list}>
-      {clusters.map(cluster => <li key={cluster.label + cluster.trace_ids.join(",")}><Link href={cluster.href || `/admin/llmops?trace_ids=${cluster.trace_ids.join(",")}`}>
+      {clusters.map(cluster => <li key={cluster.label + cluster.trace_ids.join(",")}><Link href={`${cluster.href || `/admin/llmops?tab=traces&trace_ids=${cluster.trace_ids.join(",")}`}&from=${from}&to=${to}`}>
         <strong>{cluster.label} · {cluster.size}건</strong>
         <div className={styles.muted}>{cluster.questions.join(" / ")}</div>
       </Link></li>)}

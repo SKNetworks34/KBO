@@ -71,6 +71,25 @@ class LlmopsAdminApiTests(TestCase):
         client.credentials(HTTP_AUTHORIZATION=f"Bearer {AccessToken.for_user(user)}")
         return client
 
+    def test_long_range_hourly_metrics_stay_within_the_row_limit(self):
+        queries = []
+
+        def fake_get(path, params):
+            queries.append(json.loads(params["query"]))
+            return {"data": [{"time_dimension": queries[-1]["fromTimestamp"]}]}
+
+        start, end = langfuse_admin.period({"from": "2026-09-01T00:00:00+09:00", "to": "2026-11-29T23:59:59.999+09:00"})
+        with patch("llm.service.langfuse_admin._get", side_effect=fake_get):
+            rows = langfuse_admin._metrics("observations", [{"measure": "count", "aggregation": "count"}], start, end, granularity="hour")
+        self.assertEqual(len(rows), 3)
+        self.assertTrue(all(query["config"]["row_limit"] <= 1000 for query in queries))
+        self.assertEqual(
+            [(query["fromTimestamp"], query["toTimestamp"]) for query in queries],
+            [("2026-08-31T15:00:00.000Z", "2026-09-30T14:59:59.999Z"),
+             ("2026-09-30T15:00:00.000Z", "2026-10-30T14:59:59.999Z"),
+             ("2026-10-30T15:00:00.000Z", "2026-11-29T14:59:59.999Z")],
+        )
+
     def test_auth_and_unconfigured(self):
         for client in (APIClient(), self.member(self.staff)):
             self.assertIn(client.get(self.path).status_code, (401, 403))

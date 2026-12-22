@@ -3,7 +3,7 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ApiError } from "@/lib/api/client";
-import { daysAgo, fmtCost, fmtMs, fmtNum, fmtTime, keyBlocked, kstRange, load, send, today } from "./api";
+import { daysAgo, fmtCost, fmtMs, fmtTime, keyBlocked, kstRange, load, send, today } from "./api";
 import { PeriodControls, Table } from "./ui";
 import { OverviewPanel, type Overview } from "./overview";
 import { capabilityLabel, levelLabel, nodeLabel } from "@/lib/tool-labels";
@@ -13,9 +13,8 @@ import styles from "./page.module.css";
 type Tab = "overview" | "traces" | "logs";
 type Facet = { value: string; count: number };
 type TraceRow = {
-  trace_id: string; start_time: string; question: string; latency_ms: number | null; tokens: number; cost: number;
-  cost_input?: number; cost_cache?: number; cost_output?: number; cost_reasoning?: number;
-  cache_tokens: number; models: string[]; jev_allowed: boolean | null; error: boolean; feedback: string | null; langfuse_url: string;
+  trace_id: string; start_time: string; question: string; latency_ms: number | null; cost: number;
+  jev_allowed: boolean | null; error: boolean; feedback: string | null;
 };
 type LogRow = { id: string; trace_id: string; name: string; level: string; status_message: string | null; start_time: string; langfuse_url: string };
 type SavedView = { name: string; query: string };
@@ -23,7 +22,8 @@ type SavedView = { name: string; query: string };
 const FILTERS = ["from", "to", "user", "session", "jev_allowed", "capability", "error", "model", "min_latency", "feedback", "prompt", "version", "trace_ids"] as const;
 const TEXT_FILTERS = ["user", "session", "min_latency", "prompt", "version", "trace_ids"] as const;
 const VIEWS_KEY = "kbo-llmops-trace-views";
-const EXTRA = ["user", "session", "prompt", "version", "trace_ids"] as const;
+// 기간·답변·질문 종류·오류·평가 밖의 필터는 "필터 더 보기"에 둔다.
+const MORE = ["model", "min_latency", "user", "session", "prompt", "version", "trace_ids"] as const;
 const countOf = (rows: Facet[] | undefined, value: string) => rows?.find(row => row.value === value)?.count;
 
 function LlmopsAdminPage() {
@@ -57,6 +57,7 @@ function LlmopsAdminPage() {
   const rowRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const navKey = useRef(false);
   const restoreFocus = useRef(false);
+  const filtersRef = useRef<HTMLDivElement>(null);
   const timers = useRef<Record<string, number>>({});
   const query = useMemo(() => new URLSearchParams(kstRange(from, to)).toString(), [from, to]);
   const filterQuery = useMemo(() => {
@@ -141,6 +142,12 @@ function LlmopsAdminPage() {
     timers.current[key] = window.setTimeout(() => setParams({ [key]: value }), 300);
   };
 
+  const clearFilters = () => {
+    Object.values(timers.current).forEach(id => window.clearTimeout(id));
+    setParams(Object.fromEntries(FILTERS.slice(2).map(key => [key, ""])));
+    filtersRef.current?.querySelector("select")?.focus();
+  };
+
   useEffect(() => {
     if (tab !== "traces" || !panel || !traces?.[selected]) return;
     const controller = new AbortController();
@@ -221,7 +228,7 @@ function LlmopsAdminPage() {
 
   return <main>
     <PeriodControls from={from} to={to} busy={busy} onChange={setParams} onRefresh={() => setReload(value => value + 1)} />
-    {(tab === "traces" || tab === "logs") && <div className={styles.filters}>
+    {(tab === "traces" || tab === "logs") && <div ref={filtersRef} className={styles.filters}>
       {tab === "traces" && <>
         <label>답변 <select value={search.get("jev_allowed") || ""} onChange={event => setParams({ jev_allowed: event.target.value })}>
           <option value="">전체</option>
@@ -237,16 +244,17 @@ function LlmopsAdminPage() {
           <option value="true">오류 ({countOf(facets.error, "true") ?? "—"}{truncated ? " 상한 내 표본" : ""})</option>
           <option value="false">정상 ({countOf(facets.error, "false") ?? "—"}{truncated ? " 상한 내 표본" : ""})</option>
         </select></label>
+        <label>평가 <select value={search.get("feedback") || ""} onChange={event => setParams({ feedback: event.target.value })}>
+          <option value="">전체</option>
+          <option value="down">아쉬워요 ({countOf(facets.feedback, "down") ?? "—"}{truncated ? " 상한 내 표본" : ""})</option>
+        </select></label>
+        {FILTERS.slice(2).some(key => search.get(key)) && <button type="button" onClick={clearFilters}>필터 지우기</button>}
+        <details className={styles.more} open={MORE.some(key => search.get(key)) || undefined}><summary>필터 더 보기</summary><div className={styles.moreBody}>
         <label>모델 <select value={search.get("model") || ""} onChange={event => setParams({ model: event.target.value })}>
           <option value="">전체</option>
           {(facets.model || []).map(row => <option key={row.value} value={row.value}>{row.value} ({row.count}{truncated ? " 상한 내 표본" : ""})</option>)}
         </select></label>
         <label>최소 응답 시간(ms) <input type="number" min={0} value={drafts.min_latency ?? search.get("min_latency") ?? ""} onChange={event => onText("min_latency", event.target.value)} onBlur={event => commitText("min_latency", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("min_latency", event.currentTarget.value); }} /></label>
-        <label>평가 <select value={search.get("feedback") || ""} onChange={event => setParams({ feedback: event.target.value })}>
-          <option value="">전체</option>
-          <option value="down">아쉬워요 ({countOf(facets.feedback, "down") ?? "—"}{truncated ? " 상한 내 표본" : ""})</option>
-        </select></label>
-        <details className={styles.more} open={EXTRA.some(key => search.get(key)) || undefined}><summary>추가 필터</summary><div className={styles.moreBody}>
         <label>사용자 해시 <input value={drafts.user ?? search.get("user") ?? ""} onChange={event => onText("user", event.target.value)} onBlur={event => commitText("user", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("user", event.currentTarget.value); }} /></label>
         <label>세션 <input value={drafts.session ?? search.get("session") ?? ""} onChange={event => onText("session", event.target.value)} onBlur={event => commitText("session", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("session", event.currentTarget.value); }} /></label>
         <label>프롬프트 <input value={drafts.prompt ?? search.get("prompt") ?? ""} onChange={event => onText("prompt", event.target.value)} onBlur={event => commitText("prompt", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("prompt", event.currentTarget.value); }} /></label>
@@ -272,13 +280,15 @@ function LlmopsAdminPage() {
       <ul className={styles.list}>
         {traces.map((row, index) => <li key={row.trace_id}><button type="button" ref={el => { rowRefs.current[index] = el; }} aria-current={selected === index ? "true" : undefined} aria-labelledby={`q-${row.trace_id}`} aria-describedby={`m-${row.trace_id}`} onClick={() => { setSelected(index); setPanel(true); }}>
           <strong id={`q-${row.trace_id}`}>{row.question || row.trace_id}</strong>
-          <span id={`m-${row.trace_id}`}>
-            <span className={styles.muted}>{fmtTime(row.start_time)} · {fmtMs(row.latency_ms)} · 토큰 {fmtNum(row.tokens)} · 캐시 {fmtNum(row.cache_tokens)} · <span title={`입력 ${fmtCost(row.cost_input ?? 0)} · 캐시 ${fmtCost(row.cost_cache ?? 0)} · 출력 ${fmtCost(row.cost_output ?? 0)} · 추론 ${fmtCost(row.cost_reasoning ?? 0)}`}>{fmtCost(row.cost)}</span> · {row.models.join(", ") || "모델 없음"}</span>
-            {(row.jev_allowed === false || row.error || row.feedback === "down") && <span className={styles.chips}>
+          <span id={`m-${row.trace_id}`} className={styles.traceMeta}>
+            <span className={styles.chips}>
               {row.jev_allowed === false && <span className={styles.chip}>답변 거절</span>}
               {row.error && <span className={styles.chip}>오류</span>}
               {row.feedback === "down" && <span className={styles.chip}>아쉬워요</span>}
-            </span>}
+            </span>
+            <span>{fmtMs(row.latency_ms)}</span>
+            <span>{fmtCost(row.cost)}</span>
+            <span>{fmtTime(row.start_time)}</span>
           </span>
         </button></li>)}
       </ul>

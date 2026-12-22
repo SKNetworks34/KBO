@@ -257,7 +257,7 @@ def run_alerts(now=None):
 
 
 def _day_start(value):
-    return value.astimezone(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    return value.astimezone(langfuse_admin.KST).replace(hour=0, minute=0, second=0, microsecond=0)
 
 
 def _day_metric(traces, metric):
@@ -326,12 +326,17 @@ def _keywords(text):
     return [token for token in TOKEN.findall(text or "") if token not in STOP]
 
 
+def _href(trace_ids):
+    return "/admin/llmops?tab=traces&trace_ids=" + ",".join(trace_ids)
+
+
 def _cluster(label, rows):
+    trace_ids = [row["trace_id"] for row in rows]
     return {
         "label": label, "size": len(rows),
-        "trace_ids": [row["trace_id"] for row in rows],
+        "trace_ids": trace_ids,
         "questions": [row["question"] for row in rows[:5]],
-        "href": "/admin/llmops?trace_ids=" + ",".join(row["trace_id"] for row in rows),
+        "href": _href(trace_ids),
     }
 
 
@@ -409,6 +414,8 @@ def topics(params, refresh=False):
     cached = LlmopsTopicCache.objects.filter(period_from=start, period_to=end, limit=limit, method=method).first()
     if cached and not refresh:
         payload = dict(cached.payload)
+        # Cached rows may hold the old link without the tab parameter.
+        payload["clusters"] = [{**row, "href": _href(row["trace_ids"])} for row in payload.get("clusters", [])]
         payload["cached"] = True
         return payload
     items, truncated = _topic_items(start, end, limit)

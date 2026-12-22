@@ -110,7 +110,7 @@ function DetailPage() {
       <section>
         <p className={styles.muted}>{fmtTime(current.updated_at)} · {current.commit_message || "커밋 메시지 없음"} · 응답 시간 {fmtMs(current.avg_latency_ms)} · 비용 {fmtCost(current.cost)} · 아쉬워요 {fmtNum(current.thumbs_down)}</p>
         <div className={styles.row}>
-          <Link className={styles.btn} href={`/admin/llmops?prompt=${encodeURIComponent(name)}&version=${current.version}`}>이 버전을 쓴 대화 보기</Link>
+          <Link className={styles.btn} href={`/admin/llmops?tab=traces&prompt=${encodeURIComponent(name)}&version=${current.version}`}>이 버전을 쓴 대화 보기</Link>
           <button type="button" disabled={busy} onClick={() => void openPromote("production")}>production 승격</button>
           <button type="button" disabled={busy} onClick={() => void openPromote("staging")}>staging 승격</button>
           {data.production_version && data.production_version !== current.version && <button type="button" disabled={busy} onClick={() => void openPromote("production")}>이 버전으로 롤백</button>}

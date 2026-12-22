@@ -11,7 +11,7 @@ test("ops page covers alert CRUD, history, anomaly chart, and topic links", () =
   assert.match(page, /\/api\/admin\/llmops\/ops\/anomalies\//);
   assert.match(page, /\/api\/admin\/llmops\/ops\/topics\//);
   assert.match(page, /cluster\.href/);
-  assert.match(page, /\/admin\/llmops\?trace_ids=/);
+  assert.match(page, /\/admin\/llmops\?tab=traces&trace_ids=/);
   assert.match(page, /<BarChart /);
   assert.match(readFileSync(new URL("../app/admin/llmops/ui.tsx", import.meta.url), "utf8"), /role="img"/);
   assert.equal(page.includes("LANGFUSE_SECRET"), false);

@@ -7,22 +7,20 @@ export type ChartPoint = { label: string; value: number | null; note?: string; a
 
 // 기간·새로고침 같은 화면 조작은 레이아웃의 제목 줄에 그린다(DOM 순서도 화면과 같게).
 export const HeaderSlot = createContext<HTMLElement | null>(null);
-export function HeaderActions({ children }: { children: ReactNode }) {
-  const slot = useContext(HeaderSlot);
-  return slot ? createPortal(children, slot) : null;
-}
 
 const PRESETS = [["오늘", 0], ["7일", 6], ["30일", 29]] as const;
 
 export function PeriodControls({ from, to, busy, onChange, onRefresh }: { from: string; to: string; busy: boolean; onChange: (range: Record<string, string>) => void; onRefresh: () => void }) {
-  return <HeaderActions>
+  const slot = useContext(HeaderSlot);
+  return slot && createPortal(<>
     <div className={styles.seg} role="group" aria-label="기간">
       {PRESETS.map(([label, days]) => <button key={label} type="button" aria-pressed={from === daysAgo(days) && to === today()} onClick={() => onChange({ from: daysAgo(days), to: today() })}>{label}</button>)}
     </div>
     <label>시작 <input type="date" value={from} onChange={event => onChange({ from: event.target.value })} /></label>
     <label>종료 <input type="date" value={to} onChange={event => onChange({ to: event.target.value })} /></label>
-    <button type="button" disabled={busy} onClick={onRefresh}>새로고침</button>
-  </HeaderActions>;
+    {/* disabled는 초점을 body로 떨어뜨리므로 aria-disabled로 막는다. */}
+    <button type="button" aria-disabled={busy} onClick={() => { if (!busy) onRefresh(); }}>새로고침</button>
+  </>, slot);
 }
 
 // HTML bar chart shared by overview and ops. Text is HTML (12px) so it never scales with the width;
@@ -49,16 +47,14 @@ export function BarChart({ points, format, label }: { points: ChartPoint[]; form
     return text ? [{ index, text, anomaly: point.anomaly, bottom: lifted ? "calc(100% + 18px)" : `calc(${height(index)}% + 2px)` }] : [];
   });
   return <>
-    <div className={styles.chart}>
-      <div className={styles.plot} role="img" aria-label={label}>
-        {points.map((point, index) => <div key={point.label + index} className={styles.slot} title={describe(point)}>
-          {!!point.value && <span className={point.anomaly ? styles.barAnomaly : styles.barFill} style={{ height: `${height(index)}%` }} />}
-        </div>)}
-        {marks.map(mark => <span key={mark.index} className={mark.anomaly ? `${styles.chartValue} ${styles.warn}` : styles.chartValue} style={{ ...place(mark.index), bottom: mark.bottom }}>{mark.text}</span>)}
-      </div>
-      <div className={styles.axis} aria-hidden="true">
-        {points.map((point, index) => index % every === 0 && <span key={point.label + index} style={place(index)}>{point.label}</span>)}
-      </div>
+    <div className={styles.plot} role="img" aria-label={label}>
+      {points.map((point, index) => <div key={point.label + index} className={styles.slot} title={describe(point)}>
+        {!!point.value && <span className={point.anomaly ? styles.barAnomaly : styles.barFill} style={{ height: `${height(index)}%` }} />}
+      </div>)}
+      {marks.map(mark => <span key={mark.index} className={mark.anomaly ? `${styles.chartValue} ${styles.warn}` : styles.chartValue} style={{ ...place(mark.index), bottom: mark.bottom }}>{mark.text}</span>)}
+    </div>
+    <div className={styles.axis} aria-hidden="true">
+      {points.map((point, index) => index % every === 0 && <span key={point.label + index} style={place(index)}>{point.label}</span>)}
     </div>
     <details className={styles.asTable}>
       <summary>표로 보기</summary>
