@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { ApiError, deferred, screen, within } from "./fixtures/llmops-screen.mjs";
+import { ApiError, deferred, screen, text, within } from "./fixtures/llmops-screen.mjs";
 
 const page = readFileSync(new URL("../app/admin/llmops/evals/page.tsx", import.meta.url), "utf8");
 
@@ -200,7 +200,11 @@ test("the item shows why it came in and links to the conversation", async () => 
   const view = await openEvals();
   await view.click("검수 시작");
   assert.match(view.text(), /아쉬워요 · 27\.1초/);
-  assert.equal(within(view.tree, node => node.type === "a").props.href, "/admin/llmops?tab=traces&trace_ids=t-a&open=1");
+  const { props } = within(view.tree, node => node.type === "a");
+  assert.equal(props.href, "/admin/llmops?tab=traces&trace_ids=t-a&open=1");
+  // 새 탭으로 열어 쓰던 메모를 남긴다. opener 여야 새 탭이 로그인을 이어받는다.
+  assert.deepEqual([props.target, props.rel], ["_blank", "opener"]);
+  assert.match(text(within(view.tree, node => node.type === "a")), /^t-a 새 탭$/);
 });
 
 test("experiments cannot run without an answer dataset", async () => {

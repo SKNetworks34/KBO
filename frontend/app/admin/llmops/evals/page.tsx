@@ -217,7 +217,8 @@ export default function LlmopsEvalsPage() {
         <section ref={itemRef} tabIndex={-1} aria-label="검수 항목" className={styles.panel}>
           <h2>대화</h2>
           {why && <p><strong>{why}</strong></p>}
-          <p className={shared.muted}>대화 번호 <Link href={`/admin/llmops?tab=traces&trace_ids=${encodeURIComponent(item.trace_id)}&open=1`}>{item.trace_id}</Link></p>
+          {/* 메모가 남게 새 탭으로 연다. opener 를 두어야 새 탭이 sessionStorage 의 로그인을 복사받는다(같은 사이트 링크). */}
+          <p className={shared.muted}>대화 번호 <Link href={`/admin/llmops?tab=traces&trace_ids=${encodeURIComponent(item.trace_id)}&open=1`} target="_blank" rel="opener">{item.trace_id}<span className="sr-only"> 새 탭</span></Link></p>
           <strong>질문</strong><pre className={shared.io}>{item.question || "없음"}</pre>
           <strong>답</strong><pre className={shared.io}>{show(item.answer) || "없음"}</pre>
           <strong>도구 요약</strong><p>{item.tools.map(toolLabel).join(", ") || "없음"}</p>
