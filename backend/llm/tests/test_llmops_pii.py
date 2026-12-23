@@ -236,6 +236,22 @@ class LabelTests(EnvTestCase):
             self.assertNotIn("홍길동", "\n".join(logs.output))
         self.assertEqual(post.call_count, 4)
 
+    def test_a_malformed_model_url_is_treated_as_no_model(self):
+        post = self.patch(llmops_pii.httpx, "post")
+        for url in ("http://[::1", "http://127.0.0.1:abc", "http://127.0.0.1:99999"):
+            os.environ["LLMOPS_PII_URL"] = url
+            with self.assertLogs("llm.service.llmops_pii", "WARNING"):
+                self.assertIs(llmops_pii.label("안녕")["model"], False, url)
+                self.assertIs(llmops_pii.model_ready(), False, url)
+        post.assert_not_called()
+
+    def test_longer_texts_get_more_time_up_to_a_limit(self):
+        os.environ.update(MODEL_ENV)
+        post = self.patch(llmops_pii.httpx, "post", side_effect=fake_model({}))
+        for texts, seconds in ((["안녕"], 10.002), (["가" * 20_000] * 1, 30), (["가" * 20_000] * 4, 45)):
+            llmops_pii.label_many(texts)
+            self.assertAlmostEqual(post.call_args.kwargs["timeout"], seconds, msg=len(texts))
+
     def test_a_public_plain_http_model_url_is_ignored(self):
         os.environ["LLMOPS_PII_URL"] = "http://pii.example.com:8765"
         post = self.patch(llmops_pii.httpx, "post")

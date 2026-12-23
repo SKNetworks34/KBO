@@ -14,7 +14,8 @@ from baseball.models import Player, Stadium
 from llm.service import langfuse_admin, langfuse_tracing
 
 log = logging.getLogger(__name__)
-TIMEOUT = 10.0  # 로컬 CPU 추론 한 번. 모델이 느린 기기면 늘린다.
+TIMEOUT = 10.0  # 로컬 CPU 추론 한 번. 모델이 느린 기기면 늘린다. 글 1,000자마다 1초를 더한다.
+MAX_TIMEOUT = 45.0  # 화면 요청이 nginx /api/ 기본 60초 안에 끝나야 한다.
 LOW_SCORE = 0.7  # 이보다 낮은 모델 점수가 있으면 "확인 필요"
 STATUS_LABELS = {"none": "없음", "masked": "가림", "check": "확인 필요"}
 ROSTER_EMPTY = "선수 명단이 비어 있어 선수 이름도 가려져요"
@@ -105,9 +106,13 @@ def _model_url():
     url = os.environ.get("LLMOPS_PII_URL", "").strip().rstrip("/")
     if not url:
         return ""
-    docker_host = urlsplit(url).hostname == "host.docker.internal" and langfuse_admin._http_url(url)
-    if langfuse_admin._secure_host(url) or docker_host:
-        return url
+    try:
+        urlsplit(url).port  # 잘못된 대괄호·포트는 ValueError
+        docker_host = urlsplit(url).hostname == "host.docker.internal" and langfuse_admin._http_url(url)
+        if langfuse_admin._secure_host(url) or docker_host:
+            return url
+    except ValueError:
+        pass
     log.warning("LLMOPS_PII_URL ignored: use https or a private address")
     return ""
 
@@ -132,8 +137,9 @@ def _model_spans(texts):
     url = _model_url()
     if not url:
         return None
+    timeout = min(TIMEOUT + sum(map(len, texts)) / 1000, MAX_TIMEOUT)
     try:
-        response = httpx.post(f"{url}/label", json={"texts": texts}, timeout=TIMEOUT, trust_env=False)
+        response = httpx.post(f"{url}/label", json={"texts": texts}, timeout=timeout, trust_env=False)
         response.raise_for_status()
         results = response.json()["results"]
         if len(results) != len(texts):
