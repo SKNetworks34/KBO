@@ -70,6 +70,8 @@ function LlmopsAdminPage() {
   const rowRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const navKey = useRef(false);
   const restoreFocus = useRef(false);
+  // 대화를 여는 뜻. 응답을 기다리는 동안 닫을 수 있는데, effect 가 쥔 주소값은 옛것이라 여기서 본다.
+  const openWanted = useRef(false);
   const filtersRef = useRef<HTMLDivElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
@@ -131,6 +133,7 @@ function LlmopsAdminPage() {
           if (controller.signal.aborted) return;
           setOverview(data); setTruncated(Boolean(data.truncated)); setKind(data.traces || data.llm_calls ? "ok" : "empty");
         } else if (tab === "traces") {
+          openWanted.current = search.get("open") === "1";
           const data = await load<{ results: TraceRow[]; next_cursor: string | null; truncated: boolean; facets?: Record<string, Facet[]> }>(`/api/admin/llmops/traces/?${apiSearch}`, controller.signal);
           if (controller.signal.aborted) return;
           // 링크로 연 대화(open=1)가 이 기간에 없으면 상세에서 날짜를 읽어 그날로 옮긴다. 검수 화면은 날짜를 모른다.
@@ -139,11 +142,11 @@ function LlmopsAdminPage() {
             const found = await load<{ start_time?: string }>(`/api/admin/llmops/traces/${encodeURIComponent(only)}/`, controller.signal);
             if (controller.signal.aborted) return;
             const day = found.start_time ? kstDay(Date.parse(found.start_time)) : "";
-            if (day && (day !== from || day !== to)) { router.replace(`${pathname}?${new URLSearchParams({ tab: "traces", trace_ids: only, open: "1", from: day, to: day })}`); return; }
+            if (day && (day !== from || day !== to)) { router.replace(`${pathname}?${new URLSearchParams({ tab: "traces", trace_ids: only, ...(openWanted.current && { open: "1" }), from: day, to: day })}`); return; }
           }
           setTraces(data.results); setTraceCursor(data.next_cursor); setFacets(data.facets || {}); setTruncated(Boolean(data.truncated)); setKind(data.results.length ? "ok" : "empty");
           // "판정이 애매한 질문" 같은 링크(open=1)는 그 대화의 상세를 바로 연다.
-          setSelected(0); setPanel(search.get("open") === "1" && data.results.length === 1); setDetail(null); setPanelError(null);
+          setSelected(0); setPanel(openWanted.current && data.results.length === 1); setDetail(null); setPanelError(null);
         } else {
           const params = new URLSearchParams({ ...kstRange(from, to), level });
           const data = await load<{ results: LogRow[]; next_cursor: string | null; truncated: boolean }>(`/api/admin/llmops/logs/?${params}`, controller.signal);
@@ -234,6 +237,7 @@ function LlmopsAdminPage() {
   }, [traces, selected]);
 
   const closePanel = useCallback(() => {
+    openWanted.current = false;
     restoreFocus.current = true; setPanel(false); setDetail(null); setPanelError(null);
     if (search.get("open")) setParams({ open: "" }, { scroll: false });
   }, [search, setParams]);

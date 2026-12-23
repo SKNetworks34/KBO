@@ -458,6 +458,26 @@ test("changing the period drops open=1 instead of jumping back to the linked con
   assert.match(screen.url, /from=2026-12-01&to=2026-12-02/);
 });
 
+test("closing while the linked conversation loads keeps it closed, without reading the list again", async () => {
+  const late = deferred();
+  const screen = await board((method, path) => isList(path) ? late.promise : { trace_id: "t1" }, "/admin/llmops?tab=traces&trace_ids=t1&open=1");
+  await screen.press("Escape");
+  await screen.act(() => late.resolve(listPage([traceRow("t1")])));
+  assert.equal(panel(screen), undefined);
+  assert.doesNotMatch(screen.url, /open=/);
+  assert.equal(listCalls(screen).length, 1);
+});
+
+test("closing while the linked conversation's day is looked up moves there without opening it", async () => {
+  const late = deferred();
+  const screen = await board((method, path) => !isList(path) ? late.promise : listPage(path.includes("from=2026-10-01") ? [traceRow("old")] : []),
+    "/admin/llmops?tab=traces&trace_ids=old&open=1");
+  await screen.press("Escape");
+  await screen.act(() => late.resolve({ trace_id: "old", start_time: "2026-10-01T05:00:00+00:00" }));
+  assert.equal(screen.url, "/admin/llmops?tab=traces&trace_ids=old&from=2026-10-01&to=2026-10-01");
+  assert.equal(panel(screen), undefined);
+});
+
 const step = (name, level, children = []) => ({ id: String(name), type: "SPAN", name, level, children, input: `${name} 입력`, output: "out",
   start_time: "2026-12-22T00:00:00Z", end_time: "2026-12-22T00:00:01Z", latency_ms: 1, cost: 0, input_tokens: 0, output_tokens: 0, cache_tokens: 0 });
 const traceDetail = tree => ({ trace_id: "t1", question: "q", latency_ms: 1, tokens: 0, cost: 0, cache_tokens: 0, langfuse_url: "#", scores: [], tree });
