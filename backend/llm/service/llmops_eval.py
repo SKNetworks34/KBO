@@ -325,7 +325,7 @@ def submit_review(item_id, user, verdict, memo="", change=False):
             raise LlmopsEvalError("검수 잠금이 없거나 만료되었습니다.", 409)
     config_id = (getattr(queue, "score_config_ids", None) or [None])[0] or _score_config_id(lf)
     from langfuse.api.scores.types.create_score_request import CreateScoreRequest
-    lf.api.scores.create(request=[CreateScoreRequest(
+    response = lf.api.scores.create(request=[CreateScoreRequest(
         id=f"review-{item.id}",
         trace_id=item.object_id,
         name=SCORE_CONFIG,
@@ -337,6 +337,8 @@ def submit_review(item_id, user, verdict, memo="", change=False):
         comment=memo or None,
         metadata={"reviewer": reviewer, "item_id": item.id, "queue_id": queue.id},
     )])
+    if getattr(response, "rejected", 0):  # 207: 요청은 받았지만 이 score 는 거절됐다
+        raise LlmopsEvalError("Langfuse가 판정을 거절해 저장하지 못했어요.", 502)
     if not change:
         lf.api.annotation_queues.update_queue_item(queue.id, item.id, status="COMPLETED")
         LlmopsReviewLock.objects.filter(item_id=item_id).delete()

@@ -106,6 +106,7 @@ class LlmopsEvalApiTests(TestCase):
         client = MagicMock()
         client.api.annotation_queues.get_queue_item.return_value = item
         client.api.annotation_queues.list_queue_items.return_value = _page([])
+        client.api.scores.create.return_value = SimpleNamespace(message="Accepted")
         with patch.object(llmops_eval, "_lf", return_value=client), \
              patch.object(llmops_eval, "_queue", return_value=queue):
             response = self.member(self.admin).post(
@@ -119,11 +120,12 @@ class LlmopsEvalApiTests(TestCase):
         self.assertEqual(created.value, "incorrect")
         client.api.annotation_queues.update_queue_item.assert_called()
 
-    def _review(self, user, status, previous_reviewer=None, **body):
+    def _review(self, user, status, previous_reviewer=None, rejected=0, **body):
         queue = SimpleNamespace(id="q1", name="feedback-review", score_config_ids=["cfg-1"])
         client = MagicMock()
         client.api.annotation_queues.get_queue_item.return_value = SimpleNamespace(id="item-1", object_id="t1", status=status)
         client.api.annotation_queues.list_queue_items.return_value = _page([])
+        client.api.scores.create.return_value = SimpleNamespace(rejected=rejected)  # 202 응답에는 rejected 가 없다
         client.api.scores.get_many.return_value = SimpleNamespace(data=[SimpleNamespace(
             value="incorrect", metadata={"reviewer": previous_reviewer})] if previous_reviewer else [])
         with patch.object(llmops_eval, "_lf", return_value=client), patch.object(llmops_eval, "_queue", return_value=queue):
@@ -162,6 +164,15 @@ class LlmopsEvalApiTests(TestCase):
         client.api.scores.create.assert_not_called()
         response, _ = self._review(self.other, "COMPLETED", llmops_eval.reviewer_hash(self.admin), change=True)
         self.assertEqual(response.data["detail"], "완료한 판정은 판정한 관리자 본인만 바꿀 수 있어요.")
+
+    def test_a_verdict_langfuse_rejects_does_not_complete_the_item(self):
+        _enable()
+        LlmopsReviewLock.objects.create(item_id="item-1", queue_id="q1", reviewer=llmops_eval.reviewer_hash(self.admin),
+                                        expires_at=timezone.now() + timedelta(seconds=60))
+        response, client = self._review(self.admin, "PENDING", rejected=1)
+        self.assertEqual(response.status_code, 502)
+        client.api.annotation_queues.update_queue_item.assert_not_called()
+        self.assertTrue(LlmopsReviewLock.objects.filter(item_id="item-1").exists())  # 그대로 다시 저장할 수 있다
 
     def test_saving_with_an_expired_lock_is_refused(self):
         _enable()
