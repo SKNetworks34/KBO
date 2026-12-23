@@ -7,7 +7,7 @@ import { screen } from "./fixtures/llmops-screen.mjs";
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 const source = read("../app/admin/llmops/api.ts").replace(/^import .*$/gm, "").replace(/export async function load[\s\S]*?\n}\n\nexport async function send[\s\S]*?\n}\n/, "");
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText.replace(/export /g, "");
-const api = new Function(compiled + "\nreturn { fmtNum, fmtCost, fmtMs, fmtTime, kstDay, kstRange, keyBlocked, today, daysAgo, validRange, readRange };")();
+const api = new Function(compiled + "\nreturn { fmtNum, fmtCost, fmtMs, fmtTime, kstDay, kstRange, keyBlocked, today, daysAgo, validRange, readRange, messagesOf };")();
 const day = api.daysAgo;
 
 test("number, cost, latency and time formats", () => {
@@ -99,4 +99,18 @@ test("date inputs keep half-typed values to themselves", async () => {
 test("an out-of-contract range in the address falls back to the last 7 days", async () => {
   const board = await screen("app/admin/llmops/dashboard", { url: `/admin/llmops?from=0002-12-17&to=${day(0)}`, server: () => ({}) }).dive("LlmopsAdminPage");
   assert.match(board.calls[0].path, new RegExp(`^/api/admin/llmops/overview/\\?from=${day(6)}T`));
+});
+
+test("model input messages name tool definitions and non-text parts, and survive odd tool calls", () => {
+  const messages = api.messagesOf([
+    { role: "user", content: [{ type: "image_url", image_url: { url: "x" } }] },
+    { role: "tool", content: { type: "function", function: { name: "get_weather" } } },
+    { role: "tool", content: "맑음" },
+    { role: "assistant", content: "네", tool_calls: {} },
+    { role: "assistant", content: "", tool_calls: [null, { name: "get_weather", args: {} }] },
+  ]);
+  assert.deepEqual(messages.map(message => message.role), ["사용자", "도구 정의", "도구", "AI", "AI"]);
+  assert.equal(messages[0].text, "[image_url]");
+  assert.deepEqual(messages[3].calls, []);
+  assert.deepEqual(messages[4].calls.map(call => call.name), ["get_weather"]);
 });

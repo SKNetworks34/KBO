@@ -117,9 +117,9 @@ export const RELEASE_LABELS: Record<string, string> = { production: "사용 중"
 export const releaseLabel = (label: string) => RELEASE_LABELS[label] ?? label;
 
 // 추적 노드 이름. 번역이 무의미한 미들웨어는 "내부 단계"로 묶는다.
-export function nodeLabel(name: string, type = "") {
-  const label = agentName(name) ?? TOOL_LABELS[name] ?? NODE_NAMES[name];
+export function nodeLabel(name: string | null | undefined, type: string | null = "") {
+  const label = name ? agentName(name) ?? TOOL_LABELS[name] ?? NODE_NAMES[name] : undefined;
   if (label) return label;
-  if (name.includes("Middleware")) return "내부 단계";
-  return type.toUpperCase() === "GENERATION" ? "모델 호출" : name;
+  if (name?.includes("Middleware")) return "내부 단계";
+  return (type || "").toUpperCase() === "GENERATION" ? "모델 호출" : name || "이름 없음";
 }

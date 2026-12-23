@@ -14,7 +14,8 @@ const changed = (a, b) => !a || !b || a.length !== b.length || a.some((value, in
 const nodes = node => node == null || typeof node === "boolean" ? [] : Array.isArray(node) ? node.flatMap(nodes)
   : typeof node === "object" ? [node, ...nodes(node.props?.children)] : [node];
 export const text = node => nodes(node).filter(item => typeof item === "string" || typeof item === "number").join("");
-export const within = (node, predicate) => nodes(node).find(item => typeof item === "object" && predicate(item));
+export const every = (node, predicate) => nodes(node).filter(item => typeof item === "object" && predicate(item));
+export const within = (node, predicate) => every(node, predicate)[0];
 // 훅이 없는 자식 컴포넌트만 이름을 골라 펼친다.
 export const expand = (node, names) => Array.isArray(node) ? node.map(item => expand(item, names))
   : node && typeof node === "object" ? typeof node.type === "function" && names.includes(node.type.name) ? expand(node.type(node.props), names)

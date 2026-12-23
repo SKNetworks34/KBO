@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import ts from "typescript";
-import { ApiError, deferred, screen as mount, text, within } from "./fixtures/llmops-screen.mjs";
+import { ApiError, deferred, every, expand, screen as mount, text, within } from "./fixtures/llmops-screen.mjs";
 
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -420,4 +420,38 @@ test("a linked conversation outside the period opens on its own day", async () =
   }, "/admin/llmops?tab=traces&trace_ids=old&open=1");
   assert.equal(screen.url, "/admin/llmops?tab=traces&trace_ids=old&open=1&from=2026-10-01&to=2026-10-01");
   assert.equal(panel(screen).props.detail.trace_id, "old");
+});
+
+const step = (name, level, children = []) => ({ id: String(name), type: "SPAN", name, level, children, input: `${name} 입력`, output: "out",
+  start_time: "2026-12-22T00:00:00Z", end_time: "2026-12-22T00:00:01Z", latency_ms: 1, cost: 0, input_tokens: 0, output_tokens: 0, cache_tokens: 0 });
+const traceDetail = tree => ({ trace_id: "t1", question: "q", latency_ms: 1, tokens: 0, cost: 0, cache_tokens: 0, langfuse_url: "#", scores: [], tree });
+const openPanel = tree => mount("app/admin/llmops/traces", { component: "TracePanel", props: { detail: traceDetail(tree), onQueue() {}, onClose() {} } }).mount();
+
+test("failed steps are marked in the tree and timeline, and on a folded step that hides one", async () => {
+  const view = await openPanel([step("LangGraph", "DEFAULT", [step("get_weather", "ERROR")])]);
+  const shown = () => expand(view.tree, ["Tree", "Timeline", "ErrorMark"]);
+  const marked = () => every(shown(), node => node.props.className === "pick" || node.props.className === "tlabel")
+    .filter(node => every(node, chip => chip.props.className === "chip" && text(chip) === "오류").length)
+    .map(node => text(within(node, item => item.props.className === "nodeName")));
+  assert.deepEqual(marked(), ["날씨 조회"]);
+  await view.act(() => within(shown(), node => node.props.className === "fold").props.onClick());
+  assert.deepEqual(marked(), ["전체 흐름"]);
+  await view.click("타임라인");
+  assert.deepEqual(marked(), ["날씨 조회"]);
+});
+
+test("the log view folds each step and builds only the opened one", async () => {
+  const view = await openPanel([step("LangGraph", "DEFAULT", [step("get_weather", "DEFAULT")])]);
+  await view.click("로그");
+  const folds = every(view.tree, node => node.type?.name === "Lazy");
+  assert.equal(folds.length, 2);
+  assert.doesNotMatch(view.text(), /get_weather 입력/);
+  assert.match(text(folds[1].props.children()), /get_weather 입력/);
+  assert.doesNotMatch(text(folds[1].props.children()), /LangGraph 입력/);
+});
+
+test("steps without a name do not break the detail", () => {
+  const render = screen("traces");
+  const html = render("TracePanel", { detail: traceDetail([step(null, "DEFAULT", [step(null, "ERROR")])]), onQueue: () => {}, onClose: () => {} });
+  assert.match(html, /이름 없음/);
 });

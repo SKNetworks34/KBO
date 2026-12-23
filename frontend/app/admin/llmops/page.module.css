@@ -196,7 +196,7 @@
 .stepFacts dd { margin: 0; overflow-wrap: anywhere; }
 .ioBlock { border-top: 1px solid var(--border); }
 .ioBlock > summary, .ioBlock details > summary { min-height: 44px; line-height: 44px; cursor: pointer; color: #345783; font-size: 13px; }
-.ioBlock > summary { color: var(--foreground); font-weight: 700; }
+.ioBlock > summary { color: var(--foreground); font-weight: 700; overflow-wrap: anywhere; }
 .messages { list-style: none; margin: 0; padding: 0; }
 .messages > li { padding: 4px 0 8px; border-top: 1px solid var(--border); }
 .messages > li > strong { display: block; color: #354359; font-size: 12px; }
