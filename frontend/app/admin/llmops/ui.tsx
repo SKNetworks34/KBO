@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { daysAgo, fmtNum, today, validRange } from "./api";
+import { daysAgo, fmtNum, rangeProblem, today, validRange } from "./api";
 import { PROMPT_LABELS, promptLabel } from "@/lib/tool-labels";
 import styles from "./page.module.css";
 
@@ -21,10 +21,14 @@ export function PeriodControls({ from, to, busy, onChange, onRefresh, inline }: 
   const [draft, setDraft] = useState({ from, to });
   const [seen, setSeen] = useState(`${from}~${to}`);
   if (seen !== `${from}~${to}`) { setSeen(`${from}~${to}`); setDraft({ from, to }); }
+  // 안 먹는 값은 날짜 칸을 벗어난 뒤에 안내한다. 연도를 치는 중에 깜빡이지 않게.
+  const [left, setLeft] = useState(false);
+  const problem = left ? rangeProblem(draft.from, draft.to) : "";
+  const described = problem ? "period-problem" : undefined;
   const showDates = datesOpen ?? !PRESETS.some(([, days]) => from === daysAgo(days) && to === today());
   const type = (patch: Partial<typeof draft>) => {
     const range = { ...draft, ...patch };
-    setDatesOpen(true); setDraft(range);
+    setDatesOpen(true); setDraft(range); setLeft(false);
     if (validRange(range.from, range.to)) onChange(range);
   };
   const preset = (days: number) => { const range = { from: daysAgo(days), to: today() }; setDraft(range); onChange(range); };
@@ -34,8 +38,9 @@ export function PeriodControls({ from, to, busy, onChange, onRefresh, inline }: 
     </div>
     <button type="button" className={styles.dateToggle} aria-expanded={showDates} onClick={() => setDatesOpen(!showDates)}>날짜 지정</button>
     <div className={showDates ? styles.dates : styles.datesFolded}>
-      <label>시작 <input type="date" min="2020-01-01" max={today()} value={draft.from} onChange={event => type({ from: event.target.value })} /></label>
-      <label>종료 <input type="date" min="2020-01-01" max={today()} value={draft.to} onChange={event => type({ to: event.target.value })} /></label>
+      <label>시작 <input type="date" min="2020-01-01" max={today()} value={draft.from} aria-describedby={described} onBlur={() => setLeft(true)} onChange={event => type({ from: event.target.value })} /></label>
+      <label>종료 <input type="date" min="2020-01-01" max={today()} value={draft.to} aria-describedby={described} onBlur={() => setLeft(true)} onChange={event => type({ to: event.target.value })} /></label>
+      {problem && <span id="period-problem" role="alert" className={styles.dateProblem}>{problem}</span>}
     </div>
   </>;
   // disabled는 초점을 body로 떨어뜨리므로 aria-disabled로 막는다.

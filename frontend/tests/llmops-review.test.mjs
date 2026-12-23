@@ -7,7 +7,7 @@ import { screen } from "./fixtures/llmops-screen.mjs";
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 const source = read("../app/admin/llmops/api.ts").replace(/^import .*$/gm, "").replace(/export async function load[\s\S]*?\n}\n\nexport async function send[\s\S]*?\n}\n/, "");
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText.replace(/export /g, "");
-const api = new Function(compiled + "\nreturn { fmtNum, fmtCost, fmtMs, fmtTime, kstDay, kstRange, keyBlocked, today, daysAgo, validRange, readRange, messagesOf };")();
+const api = new Function(compiled + "\nreturn { fmtNum, fmtCost, fmtMs, fmtTime, kstDay, kstRange, keyBlocked, today, daysAgo, validRange, rangeProblem, readRange, messagesOf };")();
 const day = api.daysAgo;
 
 test("number, cost, latency and time formats", () => {
@@ -94,6 +94,24 @@ test("date inputs keep half-typed values to themselves", async () => {
   // 밖에서 기간이 바뀌면 칸도 그 값을 따른다.
   await controls.setProps({ from: day(29) });
   assert.equal(start().props.value, day(29));
+});
+
+test("a date that is not applied is explained after leaving the field", async () => {
+  for (const [from, to, message] of [[day(6), day(0), ""], ["", day(0), "날짜를 모두 입력해 주세요."], ["2019-12-31", day(0), "2020-01-01부터 고를 수 있어요."],
+    [day(1), day(-1), "오늘까지만 고를 수 있어요."], [day(0), day(1), "시작일이 종료일보다 늦어요."], [day(366), day(0), "기간은 366일까지예요."]]) {
+    assert.equal(api.rangeProblem(from, to), message, `${from}~${to}`);
+  }
+  const controls = await screen("app/admin/llmops/ui", { component: "PeriodControls", props: { from: day(6), to: day(0), busy: false, onChange() {}, onRefresh() {} } }).mount();
+  const inputs = () => controls.all().filter(node => node.type === "input" && node.props.type === "date");
+  const hint = () => controls.find(node => node.props.role === "alert");
+  await controls.change(inputs()[0], "0002-12-17");
+  assert.equal(hint(), undefined);
+  await controls.fire(inputs()[0], "onBlur", {});
+  assert.match(controls.text(), /2020-01-01부터 고를 수 있어요\./);
+  for (const input of inputs()) assert.equal(input.props["aria-describedby"], hint().props.id);
+  await controls.change(inputs()[0], "0020-12-17"); // 다시 치면 벗어날 때까지 감춘다
+  assert.equal(hint(), undefined);
+  assert.equal(inputs()[0].props["aria-describedby"], undefined);
 });
 
 test("an out-of-contract range in the address falls back to the last 7 days", async () => {

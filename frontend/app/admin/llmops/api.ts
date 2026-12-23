@@ -60,8 +60,15 @@ export const kstRange = (from: string, to: string) => ({ from: `${from}T00:00:00
 
 // 서버가 받는 기간: 2020-01-01 이후, 오늘 이하, 시작<=종료, 366일 이내. 날짜 칸은 치는 중에도 0002-12-17 같은 값을 낸다.
 const isDay = (value: string) => { const at = Date.parse(value); return !Number.isNaN(at) && new Date(at).toISOString().slice(0, 10) === value; };
-export const validRange = (from: string, to: string) =>
-  isDay(from) && isDay(to) && from >= "2020-01-01" && from <= to && to <= today() && Date.parse(to) - Date.parse(from) < 366 * 86400000;
+// 받지 않는 까닭. 받는 기간이면 "".
+export function rangeProblem(from: string, to: string) {
+  if (!isDay(from) || !isDay(to)) return "날짜를 모두 입력해 주세요.";
+  if (from < "2020-01-01" || to < "2020-01-01") return "2020-01-01부터 고를 수 있어요.";
+  if (from > today() || to > today()) return "오늘까지만 고를 수 있어요.";
+  if (from > to) return "시작일이 종료일보다 늦어요.";
+  return Date.parse(to) - Date.parse(from) < 366 * 86400000 ? "" : "기간은 366일까지예요.";
+}
+export const validRange = (from: string, to: string) => !rangeProblem(from, to);
 // 주소의 기간. 빠진 쪽은 기본값으로 채우고, 서버가 받지 않는 기간이면 기본 7일을 쓴다.
 export function readRange(from: string | null, to: string | null) {
   const range = { from: from || daysAgo(6), to: to || today() };
