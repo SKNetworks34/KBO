@@ -152,7 +152,7 @@ export function screen(file, { server = () => { throw new Error("no server"); },
       const found = typeof label === "string" ? button(label) : label;
       if (!found) throw new Error(`no button ${label}`);
       if (found.props.disabled) throw new Error(`disabled ${label}`);
-      found.props.onClick?.({ preventDefault() {} });
+      found.props.onClick?.({ preventDefault() {}, currentTarget: { parentElement: null } });
     }),
     change: (node, value) => act(() => node.props.onChange({ target: { value, checked: value }, currentTarget: { value, checked: value } })),
     fire: (node, handler, event) => act(() => node.props[handler](event)),
