@@ -537,12 +537,18 @@ def _specialist_span(row, index):
     return next((item for item in _ancestors(row, index) if item.get("name") in SPECIALIST_TOOLS), None)
 
 
+def _owner(row):
+    """ask_* 실행 밖으로 보이는 관측의 주인. 하위 에이전트 안의 관측은 parent_id 메타데이터를 갖는데(sub_agents._delegate),
+    실행이 안 보이면 조회 범위 밖이므로 총괄로 돌리지 않는다."""
+    return "unknown" if _meta(row).get("parent_id") else "supervisor"
+
+
 def _agent_call(row, index):
     """이 관측이 어떤 에이전트의 호출 1번이면 그 이름. 총괄은 모델 호출, 하위 에이전트는 실행(ask_*) 단위다."""
     kind = (row.get("type") or "").upper()
     if kind == "TOOL" and row.get("name") in SPECIALIST_TOOLS:
         return row["name"]
-    return "supervisor" if kind == "GENERATION" and not _specialist_span(row, index) else None
+    return _owner(row) if kind == "GENERATION" and not _specialist_span(row, index) else None
 
 
 def _score_trace(score):
@@ -937,11 +943,11 @@ def _agent_rows(obs, traces=None):
     index = _by_id(obs)
     buckets = {name: {**_span_stats(), "errors": set(), "input": 0.0, "cache": 0.0, "tools": Counter(),
                       "days": defaultdict(lambda: [0, 0.0]), "spans": defaultdict(list), "failed": set()}
-               for name in AGENTS}
+               for name in (*AGENTS, "unknown")}
     for row in obs:
         kind = (row.get("type") or "").upper()
         span = _specialist_span(row, index)
-        owner = buckets[span["name"] if span else "supervisor"]
+        owner = buckets[span["name"] if span else _owner(row)]
         day = _kst_day(span or row)  # 하위 에이전트의 비용은 그 실행이 시작한 날에 센다
         call = _agent_call(row, index)
         if call:
@@ -968,7 +974,7 @@ def _agent_rows(obs, traces=None):
     rows = []
     for name, bucket in buckets.items():
         calls = bucket["calls"]
-        if traces is None and not calls:
+        if not calls and (traces is None or name == "unknown"):
             continue
         item = {
             **_stat_row(name, bucket),

@@ -639,6 +639,17 @@ class LlmopsAdminServiceTests(TestCase):
         many = llmops_agents.borderline([_classifier(f"t{i}", nouls={"weather": 0.5}) for i in range(25)], {})
         self.assertEqual(len(many), 20)
 
+    def test_a_sub_agent_call_whose_run_is_missing_is_unknown_not_supervisor(self):
+        # 자정을 넘긴 대화를 다음 날만 조회하면 ask_course 실행 없이 그 안의 모델 호출만 온다.
+        rows = [
+            {"id": "main", "traceId": "t", "type": "GENERATION", "parentObservationId": "root", "costDetails": {"total": 0.1}},
+            {"id": "sub", "traceId": "t", "type": "GENERATION", "parentObservationId": "run", "costDetails": {"total": 0.5},
+             "metadata": {"parent_id": "call_1"}},
+        ]
+        agents = {row["name"]: (row["calls"], row["cost"]) for row in langfuse_admin._agent_rows(rows)}
+        self.assertEqual(agents, {"supervisor": (1, 0.1), "unknown": (1, 0.5)})
+        self.assertEqual(langfuse_admin.group_traces(rows)[0]["agents"], ["supervisor", "unknown"])
+
     def test_agent_cache_ratio_sums_tokens_and_errors_count_once_per_run(self):
         def row(oid, parent, kind="GENERATION", name="ChatOpenAI", **extra):
             return {"id": oid, "parentObservationId": parent, "type": kind, "name": name, **extra}
