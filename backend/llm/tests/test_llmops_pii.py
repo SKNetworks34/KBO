@@ -532,10 +532,9 @@ class LabelerServerTests(SimpleTestCase):
         self.assertEqual(response.status_code, 500)
         self.assertNotIn("홍길동", response.text + "\n".join(logs.output))
 
-    def test_decode_joins_bioes_tokens_and_trims_spaces(self):
-        text = "김 민수 님 010"
+    def test_decode_joins_bioes_tokens(self):
         spans = self.module.decode(
-            text, ["O", "B-private_person", "E-private_person", "O", "S-private_phone"],
+            ["O", "B-private_person", "E-private_person", "O", "S-private_phone"],
             [(0, 0), (0, 1), (1, 4), (4, 6), (6, 10)], [0.1, 0.9, 0.7, 0.99, 0.8])
         self.assertEqual(spans, [{"start": 0, "end": 4, "label": "private_person", "score": 0.8},
-                                 {"start": 7, "end": 10, "label": "private_phone", "score": 0.8}])
+                                 {"start": 6, "end": 10, "label": "private_phone", "score": 0.8}])  # 공백은 backend 가 뺀다
