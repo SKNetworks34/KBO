@@ -323,7 +323,7 @@ function LlmopsAdminPage() {
     {!detail && <button type="button" onClick={closePanel}>← 목록</button>}</div>;
 
   return <main>
-    <PeriodControls from={from} to={to} busy={working} onChange={setParams} onRefresh={() => setReload(value => value + 1)} />
+    <PeriodControls from={from} to={to} busy={working} onChange={setFilter} onRefresh={() => setReload(value => value + 1)} />
     {(tab === "traces" || tab === "logs") && <h2 className="sr-only">{tab === "traces" ? "사용자 대화" : "오류 기록"}</h2>}
     {(tab === "traces" || tab === "logs") && <div ref={filtersRef} className={tab === "traces" && !filtersOpen ? `${styles.filters} ${styles.filtersFolded}` : styles.filters} hidden={tab === "traces" && opened}>
       {tab === "traces" && <>

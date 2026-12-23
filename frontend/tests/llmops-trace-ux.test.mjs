@@ -422,6 +422,14 @@ test("a linked conversation outside the period opens on its own day", async () =
   assert.equal(panel(screen).props.detail.trace_id, "old");
 });
 
+test("changing the period drops open=1 instead of jumping back to the linked conversation's day", async () => {
+  const screen = await board((method, path) => !isList(path) ? { trace_id: "t1", start_time: "2026-12-22T05:00:00Z" }
+    : listPage(path.includes("from=2026-12-01") ? [] : [traceRow("t1")]), "/admin/llmops?tab=traces&trace_ids=t1&open=1");
+  await screen.act(() => screen.find(node => node.type?.name === "PeriodControls").props.onChange({ from: "2026-12-01", to: "2026-12-02" }));
+  assert.doesNotMatch(screen.url, /open=/);
+  assert.match(screen.url, /from=2026-12-01&to=2026-12-02/);
+});
+
 const step = (name, level, children = []) => ({ id: String(name), type: "SPAN", name, level, children, input: `${name} 입력`, output: "out",
   start_time: "2026-12-22T00:00:00Z", end_time: "2026-12-22T00:00:01Z", latency_ms: 1, cost: 0, input_tokens: 0, output_tokens: 0, cache_tokens: 0 });
 const traceDetail = tree => ({ trace_id: "t1", question: "q", latency_ms: 1, tokens: 0, cost: 0, cache_tokens: 0, langfuse_url: "#", scores: [], tree });
