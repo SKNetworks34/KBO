@@ -644,12 +644,12 @@ def _run_summary(name):
     return row.value if row else _remote_run(name)
 
 
-def _judged_turn(question, answer):
+def _judged_turn(question, answer, history=(), required=()):
     """judge_verdict dict or None when judge is off or over its daily cap."""
     if not langfuse_admin.env_flag("LLMOPS_JUDGE_ENABLED"):
         return None
     try:
-        return _judge_reserved(question, answer)
+        return _judge_reserved(question, answer, history, required)
     except LlmopsEvalError:
         return None
 
@@ -680,7 +680,9 @@ def run_experiment_job(dataset, prompt_label, user=None, baseline=None, base=Non
             # unpriced turns are charged at the reserved per-item amount, but reported as None
             turn = _run_turn(question, prompt_label,
                              lambda cost: charged.__setitem__(0, charged[0] + (per if cost is None else cost)), history)
-            judged = _judged_turn(str(question or ""), turn["output"])
+            expected = getattr(item, "expected_output", None)
+            required = expected.get("required_content") if isinstance(expected, dict) else None
+            judged = _judged_turn(str(question or ""), turn["output"], history, required or ())
             turn["score"] = None if judged is None else 1.0 if judged["verdict"] == "correct" else 0.0
             return turn
 
@@ -780,12 +782,18 @@ def experiment_gate(dataset, baseline, fail_under=None, prompt_label="production
     return summary, "ok"
 
 
-def _call_judge(question, answer):
+def _call_judge(question, answer, history=(), required=()):
     from langchain_core.callbacks import get_usage_metadata_callback
     from llm.v2.agent.common import llm
+    context = ""  # 앞 대화와 필수 내용이 없으면 질문·답만 보는 프롬프트 그대로다
+    if history:
+        context += "앞 대화:\n" + "".join(
+            f"{'챗봇' if row.get('role') == 'ai' else '사용자'}: {row.get('content') or ''}\n" for row in history)
+    if required:
+        context += "답에 꼭 들어가야 할 내용(빠지면 틀린 답):\n" + "".join(f"- {line}\n" for line in required)
     prompt = (
         "다음 챗봇 질문과 답을 correct/incorrect/unsafe 중 하나로만 판정하세요.\n"
-        f"질문: {question}\n답: {answer}\n"
+        f"{context}질문: {question}\n답: {answer}\n"
         "형식: verdict=<값>"
     )
     with get_usage_metadata_callback() as usage:
@@ -798,7 +806,7 @@ def _call_judge(question, answer):
     return {"verdict": verdict, "comment": text[:500], "cost": _usage_cost(usage.usage_metadata)}
 
 
-def _judge_reserved(question, answer):
+def _judge_reserved(question, answer, history=(), required=()):
     per = JUDGE_COST
     try:
         token = llmops_budget.reserve("judge", per, langfuse_admin.env_float("LLMOPS_JUDGE_DAILY_BUDGET", 0.0))
@@ -806,7 +814,7 @@ def _judge_reserved(question, answer):
         raise LlmopsEvalError("일 비용 상한을 넘습니다.", 429) from exc
     actual = 0.0
     try:
-        judged = _call_judge(question, answer)
+        judged = _call_judge(question, answer, history, required)
         actual = per if judged["cost"] is None else judged["cost"]
         return judged
     finally:
@@ -858,7 +866,8 @@ def run_judge(user=None, limit=20):
         if getattr(existing, "data", None):
             continue
         detail = langfuse_admin.trace_detail(tid)
-        judged = _judge_reserved(detail.get("question") or "", _answer(detail) or "")
+        judged = _judge_reserved(detail.get("question") or "", _answer(detail) or "",
+                                 langfuse_admin.conversation(tid)["history"])
         from langfuse.api.scores.types.create_score_request import CreateScoreRequest
         lf.api.scores.create(request=[
             CreateScoreRequest(id=f"judge-verdict-{tid}", trace_id=tid, name="judge_verdict",
