@@ -70,6 +70,52 @@ docker compose -f docker-compose.langfuse.yml --env-file .env.langfuse down
 
 질문·답변 원문이 로컬 Langfuse에 저장될 수 있다. 공용/클라우드로 보내지 말고, 로컬 인스턴스와 접근 권한을 제한한다. 피드백 레코드에는 기존처럼 private 프롬프트·도구 인자를 넣지 않으며 `trace_id`만 메타데이터에 추가한다.
 
+## 개인정보 자동 라벨링
+
+대화의 질문·답변에 개인정보가 있는지 규칙과 로컬 모델로 판정해 Langfuse score `pii_status`(없음/가림/확인 필요)로 남긴다. 찾은 값은 저장하지 않고 comment에는 종류별 개수만 넣는다. LLMOps "사용자 대화" 목록과 상세에 라벨이 작게 보이고, 라벨이 없으면 아무것도 표시하지 않는다.
+
+### 라벨러 실행
+
+```bash
+python3 -m venv tools/pii-labeler/.venv
+tools/pii-labeler/.venv/bin/pip install -r tools/pii-labeler/requirements.txt
+tools/pii-labeler/.venv/bin/python tools/pii-labeler/server.py
+```
+
+torch/transformers는 `backend/requirements.txt`에 넣지 않는다. 첫 실행 때 공개 모델 `Prakani-Harness/privacy-filter-korean`(Apache-2.0)을 revision `e3706081aa61d8e49db75cd3f733bfa1ea074eb3`로 고정해 내려받는다. 앱 `.env`에 `LLMOPS_PII_URL=http://127.0.0.1:8765`를 넣는다. 원문을 보내므로 https나 사설·로컬 주소만 받는다.
+
+backend가 Docker면 컨테이너의 `127.0.0.1`은 호스트가 아니다. 라벨러를 `PII_HOST=0.0.0.0`로 띄우고 `LLMOPS_PII_URL=http://host.docker.internal:8765`를 쓸 수 있지만, 라벨러에는 인증이 없으므로 외부에 열지 않는다.
+
+| 환경변수 | 읽는 곳 | 뜻 |
+|---|---|---|
+| `LLMOPS_PII_URL` | backend | 라벨러 주소. 비우면 규칙만 쓰고 상태는 "확인 필요" |
+| `PII_MODEL`, `PII_REVISION` | 라벨러 | 다른 모델·revision |
+| `PII_HOST`, `PII_PORT` | 라벨러 | 기본 `127.0.0.1`, `8765` |
+
+### 라벨 붙이기
+
+```bash
+cd backend && python manage.py label_pii --days 1 --limit 50 --dry-run
+cd backend && python manage.py label_pii --days 1 --limit 50
+```
+
+score id가 `pii-status-<trace_id>`로 고정이라 다시 돌려도 중복되지 않는다. 라벨러에 연결할 수 없으면 아무것도 쓰지 않고 이유를 알린다. 도중에 모델 호출이 실패한 대화는 건너뛴다. 자동 일정은 넣지 않았다.
+
+### 자동과 사람의 역할
+
+- 자동: 이메일·전화·주민등록번호·카드(Luhn 확인)·차량번호·자주 붙여 넣는 비밀키는 규칙으로, 이름·주소·계좌번호·링크는 모델로 가린다. DB의 선수·구장 이름과 구장 주소와 정확히 같으면 가리지 않고 `kept`로 표시한다. 날짜는 경기 날짜와 구분할 수 없어 가리지 않고 표시만 한다.
+- 사람: "확인 필요"(모델 꺼짐·실패, 선수·구장 이름이 있음, 점수가 낮음)인 대화는 직접 본다.
+
+### 한계
+
+- 규칙과 모델 모두 이름·주소 등을 놓칠 수 있다. 익명화를 보장하지 않는다.
+- 선수·구장 이름과 같은 일반인 이름은 `kept`로 남고 "확인 필요"가 된다.
+- 한국어 모델에는 비밀값 라벨이 없어, 비밀값은 규칙에 있는 키 모양만 가린다.
+- 구장 대표전화처럼 공개된 번호도 전화번호로 가린다.
+- Langfuse 원본 추적은 이메일·전화·주민등록번호만 가린다. 라벨러는 원본 추적을 바꾸지 않는다.
+
+추후: 쌓인 데이터로 해당 모델을 파인튜닝해 고도화할 예정.
+
 ## 평가 후보 내보내기
 
 👎만 JSONL로 쓴다. 각 줄 `"status": "needs-review"`. 골든/평가 정답 파일에 자동으로 넣지 않는다.

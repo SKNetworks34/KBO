@@ -14,7 +14,7 @@ type Tab = "overview" | "traces" | "logs";
 type Facet = { value: string; count: number };
 type TraceRow = {
   trace_id: string; start_time: string; question: string; latency_ms: number | null; cost: number;
-  jev_allowed: boolean | null; error: boolean; feedback: string | null; user_id?: string | null;
+  jev_allowed: boolean | null; error: boolean; feedback: string | null; user_id?: string | null; pii_status?: string | null;
 };
 type LogRow = { id: string; trace_id: string; name: string; level: string; status_message: string | null; start_time: string; langfuse_url: string };
 type SavedView = { name: string; query: string };
@@ -299,6 +299,7 @@ function LlmopsAdminPage() {
               {row.jev_allowed === false && <span className={styles.chip}>답변 거절</span>}
               {row.error && <span className={styles.chip}>오류</span>}
               {row.feedback === "down" && <span className={styles.chip}>아쉬워요</span>}
+              {row.pii_status && <span className={row.pii_status === "확인 필요" ? styles.chip : styles.quietChip}>개인정보 {row.pii_status}</span>}
               {userTag(row.user_id) && <span className={styles.userTag}>{userTag(row.user_id)}</span>}
             </span>
             <span>{fmtMs(row.latency_ms)}</span>

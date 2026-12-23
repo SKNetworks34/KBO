@@ -22,6 +22,7 @@ SPECIALIST_TOOLS = {
     "ask_place_data": "장소 확인",
 }
 SCORE_FIELDS = "core,details,subject,annotation"
+PII_SCORE = "pii_status"  # llm.management.commands.label_pii 가 남긴다: 없음 / 가림 / 확인 필요
 PAGE_SIZE = 100
 LIST_PAGE = 20
 MAX_PAGES = 20  # ponytail: 2000 observations; raise when traces regularly exceed this
@@ -516,6 +517,70 @@ def _feedback_map(score_rows):
         value = score.get("value")
         mapped[tid] = "up" if _num(value) >= 1 else "down"
     return mapped
+
+
+def _pii_map(score_rows):
+    return {_score_trace(s): s.get("value") for s in score_rows if s.get("name") == PII_SCORE and _score_trace(s)}
+
+
+def _messages(value):
+    """LangGraph 입력에서 사람·AI 글만 [{role, content}] 로."""
+    data = _parse_jsonish(value)
+    rows = data.get("messages") if isinstance(data, dict) else None
+    out = []
+    for msg in rows if isinstance(rows, list) else []:
+        if not isinstance(msg, dict):
+            continue
+        kind = str(msg.get("type") or msg.get("role") or "").lower()
+        role = "human" if kind in ("human", "user") else "ai" if kind in _AI_TYPES else None
+        text = _text(msg.get("content")).strip()
+        if role and text:
+            out.append({"role": role, "content": text})
+    return out
+
+
+def _tree(nodes):
+    """parent_id 로 부모·자식을 잇고 시작 시각 순으로 정렬한 최상위 목록."""
+    by_id = {node["id"]: node for node in nodes if node.get("id")}
+    roots = []
+    for node in by_id.values():
+        parent = by_id.get(node["parent_id"])
+        if parent and parent is not node:
+            parent["children"].append(node)
+        else:
+            roots.append(node)
+
+    def sort(items):
+        items.sort(key=lambda n: n.get("start_time") or "")
+        for child in items:
+            sort(child["children"])
+
+    sort(roots)
+    return roots
+
+
+def conversation(trace_id):
+    """개인정보 판정·데이터셋용: 질문 전문, 앞 대화(HISTORY_WINDOW 개), 답변, 분류 모델 판정."""
+    if not TRACE_ID.match(trace_id or ""):
+        raise LangfuseAdminError("trace_id가 올바르지 않습니다.", 400)
+    rows, _ = _pages("/api/public/v2/observations", {"limit": PAGE_SIZE, "fields": OBS_FIELDS, "traceId": trace_id})
+    if not rows:
+        raise LangfuseAdminError("해당 대화를 찾지 못했습니다.", 404)
+    from llm.v2.middleware.jev_guidelines import HISTORY_WINDOW
+    graphs = sorted((r for r in rows if r.get("name") == "LangGraph"),
+                    key=lambda r: (bool(r.get("parentObservationId")), r.get("startTime") or ""))
+    messages = _messages(graphs[0].get("input")) if graphs else []
+    asked = next((i for i in range(len(messages) - 1, -1, -1) if messages[i]["role"] == "human"), None)
+    summary = group_traces(rows)[0]
+    tree = _tree([{**r, "parent_id": r.get("parentObservationId"), "start_time": r.get("startTime"), "children": []}
+                  for r in rows])
+    return {
+        "question": "" if asked is None else messages[asked]["content"],
+        "history": [] if asked is None else messages[:asked][-HISTORY_WINDOW:],
+        "answer": final_answer(tree),
+        "jev_allowed": summary["jev_allowed"], "capabilities": summary["capabilities"],
+        "course_request": summary["course_request"],
+    }
 
 
 def group_traces(rows, feedback=None):
@@ -1018,6 +1083,12 @@ def list_traces(params):
     traces = [trace for trace in traces if _matches(trace, params)]
     offset = _offset(params)
     page = traces[offset:offset + LIST_PAGE]
+    # 라벨은 대화보다 늦게 붙으므로 기간 끝(to)으로 자르지 않는다.
+    labels, _ = _pages("/api/public/v3/scores", {
+        "limit": PAGE_SIZE, "fields": SCORE_FIELDS, "name": PII_SCORE, "fromTimestamp": _iso(start)})
+    labels = _pii_map(labels)
+    for trace in page:
+        trace["pii_status"] = labels.get(trace["trace_id"])
     nxt = offset + LIST_PAGE if offset + LIST_PAGE < len(traces) else None
     return {
         "configured": True,
@@ -1075,19 +1146,8 @@ def trace_detail(trace_id):
     })
     if not payload_rows:
         raise LangfuseAdminError("해당 trace를 찾지 못했습니다.", 404)
-    nodes = {row.get("id"): _node(row) for row in payload_rows if row.get("id")}
-    roots = []
-    for node in nodes.values():
-        parent = nodes.get(node["parent_id"])
-        if parent and parent is not node:
-            parent["children"].append(node)
-        else:
-            roots.append(node)
-    def sort_tree(items):
-        items.sort(key=lambda n: n.get("start_time") or "")
-        for child in items:
-            sort_tree(child["children"])
-    sort_tree(roots)
+    nodes = [_node(row) for row in payload_rows if row.get("id")]
+    roots = _tree(nodes)
     score_rows, _ = _pages("/api/public/v3/scores", {"limit": PAGE_SIZE, "fields": SCORE_FIELDS, "traceId": trace_id})
     project_id = _project_id(payload_rows)
     summary = group_traces(payload_rows, _feedback_map(score_rows))[0]
@@ -1096,11 +1156,12 @@ def trace_detail(trace_id):
         **summary,
         "tree": roots,
         "answer": final_answer(roots),
+        "pii_status": _pii_map(score_rows).get(trace_id),
         "scores": [{
             "id": s.get("id"), "name": s.get("name"), "value": s.get("value"),
             "data_type": s.get("dataType"), "comment": s.get("comment"),
         } for s in score_rows],
-        "truncated": truncated or any(node.get("truncated") for node in nodes.values()),
+        "truncated": truncated or any(node.get("truncated") for node in nodes),
         "langfuse_url": trace_url(project_id, trace_id),
     }
 

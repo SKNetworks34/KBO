@@ -17,7 +17,7 @@ export type Node = {
 export type TraceDetail = {
   trace_id: string; question: string; latency_ms: number | null; tokens: number; cost: number;
   cost_input?: number; cost_cache?: number; cost_output?: number; cost_reasoning?: number;
-  cache_tokens: number; models?: string[]; jev_allowed?: boolean | null; capabilities?: string[]; user_id?: string | null;
+  cache_tokens: number; models?: string[]; jev_allowed?: boolean | null; capabilities?: string[]; user_id?: string | null; pii_status?: string | null;
   langfuse_url: string; tree: Node[]; answer?: string;
   scores: { id: string; name: string; value: unknown; comment?: string }[]; truncated?: boolean;
 };
@@ -254,6 +254,7 @@ export function TracePanel({ detail, onQueue, onClose, onPrev, onNext, children 
   const origin = starts.length ? Math.min(...starts) : 0;
   const span = Math.max(1, detail.latency_ms || 1);
   const user = userTag(detail.user_id);
+  const graded = detail.scores.filter(score => score.name !== "pii_status"); // 개인정보 라벨은 따로 보인다
   const scope = <div className={styles.seg} role="group" aria-label="단계 범위">
     <button type="button" aria-pressed={!all} onClick={() => setAll(false)}>주요 단계만</button>
     <button type="button" aria-pressed={all} onClick={() => setAll(true)}>전체 ({nodes.length})</button>
@@ -279,7 +280,8 @@ export function TracePanel({ detail, onQueue, onClose, onPrev, onNext, children 
       <span>토큰 {fmtNum(detail.tokens)} (캐시 {fmtNum(detail.cache_tokens)})</span>
       <span>{detail.models?.join(", ") || "모델 없음"}</span>
       {user && <span>{user}</span>}
-      {!!detail.scores.length && <span>평가: {detail.scores.map(scoreText).join(", ")}</span>}
+      {!!graded.length && <span>평가: {graded.map(scoreText).join(", ")}</span>}
+      {detail.pii_status && <span>개인정보 {detail.pii_status}</span>}
     </p>
     <p className={styles.muted}>비용 내역: {costBreakdown(detail)} · 대화 번호 {detail.trace_id}{detail.truncated && " · 긴 입출력은 일부만 표시"}</p>
     <div className={styles.seg} role="group" aria-label="상세 보기">
