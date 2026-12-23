@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { ApiError, deferred, screen, within } from "./fixtures/llmops-screen.mjs";
 
 const page = readFileSync(new URL("../app/admin/llmops/evals/page.tsx", import.meta.url), "utf8");
 
@@ -25,7 +26,7 @@ test("evals compare marks deltas and judge shows agreement", () => {
   assert.match(page, /styles.down/);
   assert.match(page, /일치율/);
   assert.match(readFileSync(new URL("../app/admin/llmops/layout.tsx", import.meta.url), "utf8"), /is_superuser !== true/);
-  assert.match(page, /disabled=\{busy \|\| !experimentOn\}/);
+  assert.match(page, /disabled=\{busy \|\| !experimentOn \|\| !ready\}/);
 });
 
 test("dataset adds go through the masked preview form with a required confirmation", () => {
@@ -48,4 +49,123 @@ test("evals review claims nothing and saves nothing before 검수 시작", () =>
   assert.doesNotMatch(refresh, /post\b|send\(/);
   assert.match(page, /onClick=\{\(\) => void start\(\)\}>검수 시작</);
   assert.match(page, /if \(busy \|\| saving\.current \|\| !item\) return;/);
+});
+
+const row = (id, extra) => ({ id, trace_id: `t-${id}`, locked: false, locked_by_me: false, ...extra });
+const queueOf = rows => ({ pending: rows.length, completed: 0, total: rows.length, progress: 0, rules: {}, results: rows });
+const itemOf = id => ({ id, trace_id: `t-${id}`, question: `질문 ${id}`, answer: "답", tools: [], latency_ms: 27100, feedback: "down" });
+function api({ rows = () => [row("a"), row("b")], review = () => ({ next_id: null }), claim = itemOf, datasets = [] } = {}) {
+  return (method, path, body) => {
+    const match = /\/queue\/([^/]+)\/(review\/)?$/.exec(path);
+    if (method === "POST" && match) return match[2] ? review(match[1], body) : claim(match[1]);
+    if (path.endsWith("/evals/queue/")) return queueOf(rows());
+    if (path.endsWith("/evals/datasets/")) return { results: datasets };
+    if (path.includes("/evals/experiments/")) return { results: [], enabled: true };
+    return { results: [] };
+  };
+}
+const openEvals = options => screen("app/admin/llmops/evals/page", { server: api(options) }).mount();
+const posts = view => view.calls.filter(call => call.method === "POST");
+const reviews = view => posts(view).filter(call => call.path.endsWith("/review/"));
+const memoBox = view => view.find(node => node.type === "textarea");
+const lock = () => Promise.reject(new ApiError("검수 잠금이 없거나 만료되었습니다.", 409));
+// 검수 영역에 초점이 있을 때 누른 키.
+const shortcut = (view, key) => {
+  const area = view.find(node => node.props.onKeyDown && node.props.className === "split");
+  const nativeEvent = { key, target: { tagName: "SECTION" }, repeat: false, ctrlKey: false, metaKey: false, altKey: false, isComposing: false };
+  return view.fire(area, "onKeyDown", { nativeEvent });
+};
+
+test("opening the tab and pressing 1·2·3 before 검수 시작 sends no POST", async () => {
+  const view = await openEvals();
+  for (const key of ["1", "2", "3"]) await view.press(key);
+  for (const node of view.all().filter(node => node.props.onKeyDown)) {
+    for (const key of ["1", "2", "3"]) await view.fire(node, "onKeyDown", { nativeEvent: { key, target: {} }, key, target: {} });
+  }
+  assert.deepEqual(posts(view), []);
+});
+
+test("1·2·3 work only while the focus is inside the review area", async () => {
+  const view = await openEvals();
+  await view.click("검수 시작");
+  await view.press("1");
+  assert.equal(reviews(view).length, 0);
+  await shortcut(view, "2");
+  assert.deepEqual(reviews(view).map(call => call.body), [{ verdict: "incorrect", memo: "" }]);
+});
+
+test("the last verdict can be changed without a lock or moving on", async () => {
+  const view = await openEvals({ review: () => ({ next_id: "b" }) });
+  await view.click("검수 시작");
+  await view.change(memoBox(view), "확인");
+  await view.click("2 틀림");
+  assert.match(view.text(), /직전: 질문 a → 틀림/);
+  await view.click("판정 바꾸기");
+  assert.equal(view.button("틀림"), undefined);
+  const claims = posts(view).length;
+  await view.click("위험");
+  assert.deepEqual(posts(view).slice(claims), [{ method: "POST", path: "/api/admin/llmops/evals/queue/a/review/", body: { verdict: "unsafe", memo: "확인", change: true } }]);
+  assert.match(view.text(), /직전: 질문 a → 위험/);
+  assert.equal(view.button("위험"), undefined);
+});
+
+test("an expired lock keeps the memo and offers 다시 잠그기; the memo never reaches another item", async () => {
+  let expired = true, first = "a";
+  const view = await openEvals({ rows: () => [row(first), row("b")].filter((item, index, list) => list.findIndex(other => other.id === item.id) === index), review: () => expired ? lock() : { next_id: null } });
+  await view.click("검수 시작");
+  await view.change(memoBox(view), "A 메모");
+  await view.click("1 맞음");
+  assert.equal(memoBox(view).props.value, "A 메모");
+  await view.click("다시 잠그기");
+  assert.equal(posts(view).at(-1).path, "/api/admin/llmops/evals/queue/a/");
+  assert.equal(memoBox(view).props.value, "A 메모");
+  assert.equal(view.button("다시 잠그기"), undefined);
+  // 다른 탭에 다녀온 사이 A는 남의 것이 되고 B가 열린다.
+  await view.click("데이터셋");
+  first = "b"; expired = false;
+  await view.click("검수");
+  await view.click("검수 시작");
+  assert.match(view.text(), /질문 b/);
+  assert.equal(memoBox(view).props.value, "");
+  await view.click("1 맞음");
+  assert.deepEqual(reviews(view).at(-1).body, { verdict: "correct", memo: "" });
+});
+
+test("a saved item leaves the screen even when the next one cannot be claimed", async () => {
+  const view = await openEvals({ review: () => ({ next_id: "b" }), claim: id => id === "b" ? lock() : itemOf(id) });
+  await view.click("검수 시작");
+  await view.click("1 맞음");
+  assert.doesNotMatch(view.text(), /질문 a[^→]*답/);
+  assert.equal(view.button("1 맞음"), undefined);
+  assert.equal(view.button("다시 잠그기"), undefined);
+});
+
+test("leaving the review tab while saving claims no next item", async () => {
+  const late = deferred();
+  const view = await openEvals({ review: () => late.promise });
+  await view.click("검수 시작");
+  await view.click("1 맞음");
+  await view.click("데이터셋");
+  await view.act(() => late.resolve({ next_id: "b" }));
+  assert.equal(posts(view).filter(call => call.path.endsWith("/queue/b/")).length, 0);
+});
+
+test("items locked by others are not called empty", async () => {
+  const view = await openEvals({ rows: () => [row("a", { locked: true })] });
+  assert.match(view.text(), /다른 관리자가 검수 중이에요\./);
+  assert.doesNotMatch(view.text(), /대기 중인 검수 항목이 없어요/);
+});
+
+test("the item shows why it came in and links to the conversation", async () => {
+  const view = await openEvals();
+  await view.click("검수 시작");
+  assert.match(view.text(), /아쉬워요 · 27\.1초/);
+  assert.equal(within(view.tree, node => node.type === "a").props.href, "/admin/llmops?tab=traces&trace_ids=t-a&open=1");
+});
+
+test("experiments cannot run without an answer dataset", async () => {
+  const view = await openEvals({ datasets: [{ name: "kbo-user-classifier" }] });
+  await view.click("실험");
+  assert.match(view.text(), /답변용 데이터셋이 없어요\./);
+  assert.equal(view.button("실행").props.disabled, true);
 });

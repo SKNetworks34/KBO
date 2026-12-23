@@ -2,11 +2,13 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import ts from "typescript";
+import { screen } from "./fixtures/llmops-screen.mjs";
 
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 const source = read("../app/admin/llmops/api.ts").replace(/^import .*$/gm, "").replace(/export async function load[\s\S]*?\n}\n\nexport async function send[\s\S]*?\n}\n/, "");
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText.replace(/export /g, "");
-const api = new Function(compiled + "\nreturn { fmtNum, fmtCost, fmtMs, fmtTime, kstDay, kstRange, keyBlocked };")();
+const api = new Function(compiled + "\nreturn { fmtNum, fmtCost, fmtMs, fmtTime, kstDay, kstRange, keyBlocked, today, daysAgo, validRange, readRange, messagesOf };")();
+const day = api.daysAgo;
 
 test("number, cost, latency and time formats", () => {
   assert.equal(api.fmtNum(1234567), "1,234,567");
@@ -63,4 +65,52 @@ test("promote confirmation uses native dialog", () => {
   assert.match(page, /<dialog/);
   assert.match(page, /showModal\(\)/);
   assert.doesNotMatch(page, /aria-modal/);
+});
+
+test("a range counts only between 2020-01-01 and today, in order, within 366 days", () => {
+  assert.equal(api.validRange(day(6), day(0)), true);
+  assert.equal(api.validRange(day(0), day(0)), true);
+  assert.equal(api.validRange(day(365), day(0)), true);
+  for (const [from, to] of [[day(366), day(0)], ["0002-12-17", day(0)], ["2019-12-31", "2020-01-05"], [day(0), day(1)], [day(1), day(-1)], ["2026-02-30", day(0)], ["", day(0)]]) {
+    assert.equal(api.validRange(from, to), false, `${from}~${to}`);
+  }
+  assert.deepEqual(api.readRange(day(3), null), { from: day(3), to: day(0) });
+  assert.deepEqual(api.readRange("0002-12-17", day(0)), { from: day(6), to: day(0) });
+  assert.deepEqual(api.readRange(null, "1999-01-01"), { from: day(6), to: day(0) });
+});
+
+test("date inputs keep half-typed values to themselves", async () => {
+  const changes = [];
+  const controls = await screen("app/admin/llmops/ui", { component: "PeriodControls", props: { from: day(6), to: day(0), busy: false, onChange: range => changes.push(range), onRefresh() {} } }).mount();
+  const start = () => controls.find(node => node.type === "input" && node.props.type === "date");
+  // 연도를 치면 0002-…, 0020-…, 0202-… 이 차례로 온다.
+  for (const typed of ["0002-12-17", "0020-12-17", "0202-12-17"]) {
+    await controls.change(start(), typed);
+    assert.equal(start().props.value, typed);
+  }
+  assert.deepEqual(changes, []);
+  await controls.change(start(), day(3));
+  assert.deepEqual(changes, [{ from: day(3), to: day(0) }]);
+  // 밖에서 기간이 바뀌면 칸도 그 값을 따른다.
+  await controls.setProps({ from: day(29) });
+  assert.equal(start().props.value, day(29));
+});
+
+test("an out-of-contract range in the address falls back to the last 7 days", async () => {
+  const board = await screen("app/admin/llmops/dashboard", { url: `/admin/llmops?from=0002-12-17&to=${day(0)}`, server: () => ({}) }).dive("LlmopsAdminPage");
+  assert.match(board.calls[0].path, new RegExp(`^/api/admin/llmops/overview/\\?from=${day(6)}T`));
+});
+
+test("model input messages name tool definitions and non-text parts, and survive odd tool calls", () => {
+  const messages = api.messagesOf([
+    { role: "user", content: [{ type: "image_url", image_url: { url: "x" } }] },
+    { role: "tool", content: { type: "function", function: { name: "get_weather" } } },
+    { role: "tool", content: "맑음" },
+    { role: "assistant", content: "네", tool_calls: {} },
+    { role: "assistant", content: "", tool_calls: [null, { name: "get_weather", args: {} }] },
+  ]);
+  assert.deepEqual(messages.map(message => message.role), ["사용자", "도구 정의", "도구", "AI", "AI"]);
+  assert.equal(messages[0].text, "[image_url]");
+  assert.deepEqual(messages[3].calls, []);
+  assert.deepEqual(messages[4].calls.map(call => call.name), ["get_weather"]);
 });

@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { failText, fmtCost, keyBlocked, load, send, show } from "../api";
+import { ApiError } from "@/lib/api/client";
+import { failText, fmtCost, fmtMs, keyBlocked, load, send, show } from "../api";
 import { Table } from "../ui";
 import { DatasetForm, PURPOSES, SPLITS } from "../dataset-form";
 import { RELEASE_LABELS, VERDICT, releaseLabel, ruleLabel, toolLabel } from "@/lib/tool-labels";
@@ -11,7 +12,9 @@ import styles from "./page.module.css";
 
 type Tab = "review" | "datasets" | "experiments" | "judge";
 type Queue = { pending: number; completed: number; total: number; progress: number; results: { id: string; trace_id: string; locked: boolean; locked_by_me: boolean }[]; rules: Record<string, { enabled: boolean; sample_rate: number }> };
-type Item = { id: string; trace_id: string; question: string; answer: string; tools: string[] };
+type Item = { id: string; trace_id: string; question: string; answer: string; tools: string[]; latency_ms?: number | null; feedback?: "up" | "down" | null };
+type Verdict = keyof typeof VERDICT;
+type Last = { id: string; title: string; verdict: Verdict; memo: string };
 type Dataset = { name: string };
 type DatasetItem = { id: string; input: unknown; metadata: Record<string, unknown>; source_trace_id: string | null };
 type Run = { run_name: string; dataset: string; prompt_label: string; score: number | null };
@@ -39,6 +42,10 @@ const num = (value: number | null) => value == null ? "—" : value;
 const tone = (value: number | null, invert = false) => value == null ? shared.muted : (invert ? value > 0 : value < 0) ? styles.down : value === 0 ? shared.muted : styles.up;
 
 const post = <T,>(path: string, body?: unknown) => send<T>(path, "POST", body);
+const claim = (id: string) => post<Item>(`/api/admin/llmops/evals/queue/${encodeURIComponent(id)}/`);
+const review = (id: string, body: { verdict: Verdict; memo: string; change?: boolean }) =>
+  post<{ next_id: string | null }>(`/api/admin/llmops/evals/queue/${encodeURIComponent(id)}/review/`, body);
+const FEEDBACK = { up: "좋아요", down: "아쉬워요" };
 
 export default function LlmopsEvalsPage() {
   const [tab, setTab] = useState<Tab>("review");
@@ -49,7 +56,13 @@ export default function LlmopsEvalsPage() {
   const [busy, setBusy] = useState(false);
   const [queue, setQueue] = useState<Queue | null>(null);
   const [item, setItem] = useState<Item | null>(null);
-  const [memo, setMemo] = useState("");
+  // 메모는 항목 id와 묶는다. 다른 항목이 열리면 보이지도 저장되지도 않는다.
+  const [memo, setMemo] = useState({ id: "", text: "" });
+  const [expired, setExpired] = useState(""); // 저장할 때 잠금이 만료된 항목
+  const [last, setLast] = useState<Last | null>(null);
+  const [changing, setChanging] = useState(false);
+  const tabRef = useRef(tab);
+  useEffect(() => { tabRef.current = tab; }, [tab]);
   const [addingFor, setAddingFor] = useState("");
   const datasetButton = useRef<HTMLButtonElement>(null);
   const [datasets, setDatasets] = useState<Dataset[] | null>(null);
@@ -113,59 +126,86 @@ export default function LlmopsEvalsPage() {
 
   const items = datasetItems?.name === dataset ? datasetItems.rows : null;
   const claimable = queue?.results.find(row => !row.locked || row.locked_by_me);
-  // 잠금은 이 클릭에서만 시작한다. 탭을 열거나 새로고침할 때는 claim을 보내지 않는다.
+  // 첫 잠금은 이 클릭에서, 이후는 판정을 저장한 뒤 다음 항목을 자동으로 잠근다. 탭을 열거나 새로고침할 때는 claim을 보내지 않는다.
   const start = () => act(async () => {
     const data = await load<Queue>("/api/admin/llmops/evals/queue/");
     setQueue(data);
     const free = data.results.find(row => !row.locked || row.locked_by_me);
-    if (free) setItem(await post<Item>(`/api/admin/llmops/evals/queue/${encodeURIComponent(free.id)}/`));
+    if (free) setItem(await claim(free.id));
   });
   useEffect(() => { itemRef.current?.focus(); }, [item?.id]);
 
-  const save = async (verdict: string) => {
+  const save = async (verdict: Verdict) => {
     if (busy || saving.current || !item) return;
     saving.current = true;
-    setBusy(true); setError(""); setNotice("");
+    setBusy(true); setError(""); setNotice(""); setExpired("");
+    const text = memo.id === item.id ? memo.text : "";
     try {
-      const saved = await post<{ next_id: string | null }>(`/api/admin/llmops/evals/queue/${encodeURIComponent(item.id)}/review/`, { verdict, memo });
-      setMemo("");
-      setNotice(`직전: ${(item.question || item.trace_id).slice(0, 30)} → ${VERDICT[verdict as keyof typeof VERDICT]}`);
-      const data = await load<Queue>("/api/admin/llmops/evals/queue/");
-      setQueue(data);
-      setItem(saved.next_id ? await post<Item>(`/api/admin/llmops/evals/queue/${encodeURIComponent(saved.next_id)}/`) : null);
+      // 409는 잠금 만료다. 쓴 메모를 둔 채 다시 잠글 수 있게 한다.
+      const saved = await review(item.id, { verdict, memo: text }).catch(cause => {
+        if (cause instanceof ApiError && cause.status === 409) setExpired(item.id);
+        throw cause;
+      });
+      // 저장한 항목은 바로 비운다. 다음 항목을 못 열어도 저장에 실패한 것처럼 남지 않는다.
+      setItem(null); setMemo({ id: "", text: "" }); setChanging(false);
+      setLast({ id: item.id, title: (item.question || item.trace_id).slice(0, 30), verdict, memo: text });
+      setQueue(await load<Queue>("/api/admin/llmops/evals/queue/"));
+      // 저장하는 사이 다른 탭으로 갔으면 보지 않는 항목을 잠그지 않는다.
+      if (saved.next_id && tabRef.current === "review") setItem(await claim(saved.next_id));
     } catch (cause) { fail(cause); }
     finally { saving.current = false; setBusy(false); }
   };
-
-  useEffect(() => {
-    if (tab !== "review") return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.repeat || keyBlocked(event)) return;
-      if (event.key === "1") void save("correct");
-      if (event.key === "2") void save("incorrect");
-      if (event.key === "3") void save("unsafe");
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+  const relock = () => act(async () => {
+    setItem(await claim(expired));
+    setExpired("");
+    itemRef.current?.focus();
   });
+  // 본인이 끝낸 항목은 잠금 없이 다시 판정한다. 다음 항목으로 넘어가지 않는다.
+  const changeVerdict = (verdict: Verdict) => act(async () => {
+    if (!last) return;
+    await review(last.id, { verdict, memo: last.memo, change: true });
+    setLast({ ...last, verdict }); setChanging(false);
+  });
+
+  // 단축키는 초점이 검수 영역 안에 있을 때만 받는다.
+  const onShortcut = ({ nativeEvent: event }: { nativeEvent: KeyboardEvent }) => {
+    if (event.repeat || keyBlocked(event)) return;
+    if (event.key === "1") void save("correct");
+    if (event.key === "2") void save("incorrect");
+    if (event.key === "3") void save("unsafe");
+  };
+  const why = item && [item.feedback && FEEDBACK[item.feedback], item.latency_ms != null && fmtMs(item.latency_ms)].filter(Boolean).join(" · ");
+  const choices = answerable(datasets || []);
+  const ready = choices.some(row => row.name === dataset);
 
   return <main>
     <h2 className="sr-only">평가</h2>
     <div className={shared.seg} role="group" aria-label="평가 탭">
       {([["review", "검수"], ["datasets", "데이터셋"], ["experiments", "실험"], ["judge", "자동 채점"]] as const).map(([id, title]) =>
-        <button key={id} type="button" aria-pressed={tab === id} onClick={() => { setTab(id); setItem(null); setCompare(null); setNotice(""); }}>{title}</button>)}
+        <button key={id} type="button" aria-pressed={tab === id} onClick={() => { setTab(id); setItem(null); setCompare(null); setNotice(""); setExpired(""); setLast(null); }}>{title}</button>)}
     </div>
     {error && <p className={shared.error} role="alert">{error}</p>}
     <p role="status" aria-live="polite" className={shared.status}>{busy ? "처리하는 중…" : notice}</p>
+    {tab === "review" && <div className={styles.row}>
+      <span role="status">{last && `직전: ${last.title} → ${VERDICT[last.verdict]}`}</span>
+      {last && <button type="button" aria-expanded={changing} onClick={() => setChanging(!changing)}>판정 바꾸기</button>}
+      {last && changing && (Object.keys(VERDICT) as Verdict[]).filter(value => value !== last.verdict).map(value =>
+        <button key={value} type="button" disabled={busy} onClick={event => {
+          // 저장하면 이 버튼이 사라지므로 초점을 먼저 "판정 바꾸기"로 옮긴다.
+          event.currentTarget.parentElement?.querySelector("button")?.focus();
+          void changeVerdict(value);
+        }}>{VERDICT[value]}</button>)}
+    </div>}
     {tab === "review" && queue && <>
       {queue.total > 0 && <>
         <p>검수 진행 {queue.completed}/{queue.total} · 대기 {queue.pending}</p>
         <div className={styles.progress} aria-hidden="true"><span style={{ width: `${Math.round(queue.progress * 100)}%` }} /></div>
       </>}
-      {item ? <div className={styles.split}>
+      {item ? <div className={styles.split} tabIndex={-1} onKeyDown={onShortcut}>
         <section ref={itemRef} tabIndex={-1} aria-label="검수 항목" className={styles.panel}>
           <h2>대화</h2>
-          <p className={shared.muted}>대화 번호 {item.trace_id}</p>
+          {why && <p><strong>{why}</strong></p>}
+          <p className={shared.muted}>대화 번호 <Link href={`/admin/llmops?tab=traces&trace_ids=${encodeURIComponent(item.trace_id)}&open=1`}>{item.trace_id}</Link></p>
           <strong>질문</strong><pre className={shared.io}>{item.question || "없음"}</pre>
           <strong>답</strong><pre className={shared.io}>{show(item.answer) || "없음"}</pre>
           <strong>도구 요약</strong><p>{item.tools.map(toolLabel).join(", ") || "없음"}</p>
@@ -177,14 +217,15 @@ export default function LlmopsEvalsPage() {
             <button type="button" disabled={busy} onClick={() => void save("incorrect")}>2 틀림</button>
             <button type="button" className={shared.danger} disabled={busy} onClick={() => void save("unsafe")}>3 위험</button>
           </div>
+          {expired === item.id && <div className={styles.row}><button type="button" onClick={() => void relock()}>다시 잠그기</button></div>}
           <p className={shared.muted}>단축키 1 맞음 · 2 틀림 · 3 위험</p>
-          <label>메모<textarea value={memo} onChange={event => setMemo(event.target.value)} /></label>
+          <label>메모<textarea value={memo.id === item.id ? memo.text : ""} onChange={event => setMemo({ id: item.id, text: event.target.value })} /></label>
           <button type="button" ref={datasetButton} aria-expanded={addingFor === item.trace_id} onClick={() => setAddingFor(addingFor === item.trace_id ? "" : item.trace_id)}>데이터셋에 추가</button>
         </section>
       </div> : claimable ? <button type="button" className={shared.primary} disabled={busy} onClick={() => void start()}>검수 시작</button>
-        : !busy && <p className={shared.muted}>대기 중인 검수 항목이 없어요.</p>}
+        : !busy && <p className={shared.muted}>{queue.pending > 0 ? "다른 관리자가 검수 중이에요." : "대기 중인 검수 항목이 없어요."}</p>}
       {item && addingFor === item.trace_id && <DatasetForm key={item.trace_id} traceId={item.trace_id} onClose={() => { setAddingFor(""); datasetButton.current?.focus(); }} />}
-      <div className={styles.row} role="group" aria-labelledby="auto-queue">
+      <div className={`${styles.row} ${shared.choices}`} role="group" aria-labelledby="auto-queue">
         <strong id="auto-queue" className={shared.muted}>자동 추가</strong>
         {Object.entries(queue.rules).map(([name, rule]) =>
           <label key={name}><input type="checkbox" checked={rule.enabled} onChange={event => {
@@ -206,12 +247,13 @@ export default function LlmopsEvalsPage() {
     </>}
     {tab === "experiments" && runs && <>
       <p className={`${shared.muted} ${styles.note}`}>{experimentOn ? "실험 실행이 켜져 있어요." : "실험 실행이 꺼져 있어요."}</p>
+      {datasets && !choices.length && <p className={shared.muted}>답변용 데이터셋이 없어요.</p>}
       <div className={shared.filters}>
         {experimentOn && <>
           <label>데이터셋 <select value={dataset} onChange={event => setDataset(event.target.value)}>{answerable(datasets || [{ name: dataset }]).map(row => <option key={row.name} value={row.name}>{datasetLabel(row.name)}</option>)}</select></label>
           <label>프롬프트 라벨 <select value={label} onChange={event => setLabel(event.target.value)}>{Object.entries(RELEASE_LABELS).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
         </>}
-        <button type="button" disabled={busy || !experimentOn} onClick={() => void act(async () => { await post("/api/admin/llmops/evals/experiments/", { dataset, prompt_label: label, baseline }); await refresh(); })}>실행</button>
+        <button type="button" disabled={busy || !experimentOn || !ready} onClick={() => void act(async () => { await post("/api/admin/llmops/evals/experiments/", { dataset, prompt_label: label, baseline }); await refresh(); })}>실행</button>
       </div>
       {!runs.length ? experimentOn && <p className={shared.muted}>실행한 실험이 없어요.</p> : <>
         <Table label="실험 실행 목록"><thead><tr><th>실행</th><th>데이터셋</th><th>라벨</th><th>점수</th></tr></thead><tbody>

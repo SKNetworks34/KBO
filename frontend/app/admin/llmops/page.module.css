@@ -26,11 +26,11 @@
 .page :where(h2):first-child { margin-top: 0; }
 .page > a, .page :is(p, td) > a { display: inline-flex; align-items: center; min-height: 24px; color: var(--blue-dark); text-decoration: underline; text-underline-offset: 3px; }
 .page input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--blue); }
-.status { margin: 0 0 12px; }
-.status:empty { margin: 0; }
+/* 불러올 때마다 본문이 밀리지 않게 빈 상태 줄의 자리를 남긴다. */
+.status { min-height: 1.65em; margin: 0 0 12px; }
 .filters { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; padding-bottom: 16px; align-items: flex-end; border-bottom: 1px solid var(--border); }
 .filters label { display: grid; gap: 6px; color: #354359; font-size: 13px; font-weight: 600; }
-.filters input, .filters select, .headerActions input, .agentPick select { min-height: 44px; padding: 8px 10px; border: 1px solid #cbdcf5; border-radius: 8px; font: inherit; background: var(--background); }
+.filters input, .filters select, .headerActions input, .agentPick select { min-height: 44px; padding: 8px 10px; border: 1px solid #7b8798; border-radius: 8px; font: inherit; background: var(--background); }
 .turn { padding: 10px 0; border-bottom: 1px solid var(--border); }
 .turn > p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .turn summary { min-height: 32px; cursor: pointer; overflow-wrap: anywhere; }
@@ -55,6 +55,7 @@
 .dash h2 { margin: 0 0 8px; font-size: 16px; font-weight: 700; }
 .sectionHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-height: 46px; }
 .sectionHead h2 { margin: 0; }
+.trendHead { margin: 24px 0 8px; }
 .bar { display: flex; height: 10px; background: #e6eef9; border-radius: 999px; overflow: hidden; }
 .bar > span { display: block; height: 100%; background: var(--blue); }
 .bar > span.barMiss { background: #c2410c; }
@@ -134,7 +135,7 @@
 .dataset fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .dataset legend, .dataset form > label, .dataset form > div > label { color: #354359; font-size: 13px; font-weight: 600; }
 .dataset form > label, .dataset form > div > label { display: grid; gap: 6px; }
-.dataset textarea, .dataset select { width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid #cbdcf5; border-radius: 8px; font: inherit; font-weight: 400; background: var(--background); }
+.dataset textarea, .dataset select { width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid #7b8798; border-radius: 8px; font: inherit; font-weight: 400; background: var(--background); }
 .dataset select { max-width: 240px; }
 .choices { display: flex; flex-wrap: wrap; gap: 0 16px; }
 .choices label, .dataset form > label.confirm { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
@@ -196,7 +197,7 @@
 .stepFacts dd { margin: 0; overflow-wrap: anywhere; }
 .ioBlock { border-top: 1px solid var(--border); }
 .ioBlock > summary, .ioBlock details > summary { min-height: 44px; line-height: 44px; cursor: pointer; color: #345783; font-size: 13px; }
-.ioBlock > summary { color: var(--foreground); font-weight: 700; }
+.ioBlock > summary { color: var(--foreground); font-weight: 700; overflow-wrap: anywhere; }
 .messages { list-style: none; margin: 0; padding: 0; }
 .messages > li { padding: 4px 0 8px; border-top: 1px solid var(--border); }
 .messages > li > strong { display: block; color: #354359; font-size: 12px; }
@@ -211,7 +212,7 @@
 .page :is(button, input, a, select, summary, textarea, [tabindex]):focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
 @media (max-width: 900px), (pointer: coarse) { .tree { --row: 44px; } }
 @media (max-width: 900px) { .dash { grid-template-columns: minmax(0, 1fr); } .dash > section + section { padding-top: 16px; border-top: 1px solid var(--border); } .list button { grid-template-columns: minmax(0, 1fr); } .traceMeta { display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 2px 10px; } .chips:empty { display: none; } .tree { --pad: 4px; --indent: 16px; } .trace { grid-template-columns: minmax(0, 1fr); } .treePane, .stepPane { max-height: none; overflow: visible; } .treePane { border-right: 0; border-bottom: 1px solid var(--border); } .treePane > .toolbar { position: static; border-radius: 9px 9px 0 0; } .stepPane { padding: 12px; } .timeline li { grid-template-columns: minmax(0, 1fr) auto; } .timeline .time { grid-row: 2; grid-column: 1 / -1; } }
-@media (max-width: 640px) { .page { padding-block: 12px 40px; } .headerActions { flex-basis: 100%; justify-content: flex-start; margin-left: 0; gap: 6px 8px; } .headerActions input { width: 136px; } .page .seg button { padding-inline: 10px; } .nav a { padding: 0 5px; font-size: 13px; } .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .stats > div:nth-child(odd) { border-left: 0; padding-left: 0; } .stats > div:nth-child(n+3) { border-top: 1px solid var(--border); } }
+@media (max-width: 640px) { .turn > summary { padding-block: 10px; } .page { padding-block: 12px 40px; } .headerActions { flex-basis: 100%; justify-content: flex-start; margin-left: 0; gap: 6px 8px; } .headerActions input { width: 136px; } .page .seg button { padding-inline: 10px; } .nav a { padding: 0 5px; font-size: 13px; } .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .stats > div:nth-child(odd) { border-left: 0; padding-left: 0; } .stats > div:nth-child(n+3) { border-top: 1px solid var(--border); } }
 /* 좁은 화면에서는 날짜 칸과 대화 필터를 접는다. */
 .dates, .datesFolded { display: contents; }
 .page .dateToggle, .page .filterToggle { display: none; }
