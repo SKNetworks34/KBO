@@ -501,9 +501,16 @@ test("the log view folds each step and builds only the opened one", async () => 
   await view.click("로그");
   const folds = every(view.tree, node => node.type?.name === "Lazy");
   assert.equal(folds.length, 2);
-  assert.doesNotMatch(view.text(), /get_weather 입력/);
-  assert.match(text(folds[1].props.children()), /get_weather 입력/);
-  assert.doesNotMatch(text(folds[1].props.children()), /LangGraph 입력/);
+  // 실제 Lazy 둘을 한 화면에 펼치고, 어느 쪽 내용을 만들었는지 적는다.
+  const built = new Set();
+  await view.dive({ type: () => ({ type: "div", props: { children: folds.map((fold, index) => fold.type({ ...fold.props, children: () => { built.add(index); return fold.props.children(); } })) } }), props: {} });
+  assert.deepEqual([...built], []);
+  assert.doesNotMatch(view.text(), /입력/);
+  const [, child] = every(view.tree, node => node.type === "details");
+  await view.fire(child, "onToggle", { currentTarget: { open: true } });
+  assert.deepEqual([...built], [1]);
+  assert.match(view.text(), /get_weather 입력/);
+  assert.doesNotMatch(view.text(), /LangGraph 입력/);
 });
 
 test("steps without a name do not break the detail", () => {

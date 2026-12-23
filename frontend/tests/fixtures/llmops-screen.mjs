@@ -139,10 +139,10 @@ export function screen(file, { server = () => { throw new Error("no server"); },
     get url() { return here.pathname + here.search; },
     text: () => text(tree),
     async mount() { render(); await settle(); return this; },
-    // 감싼 컴포넌트(Suspense 안쪽 등) 하나를 이 런타임의 루트로 바꿔 실행한다.
-    async dive(name) {
+    // 감싼 컴포넌트(Suspense 안쪽 등) 하나나 직접 만든 요소를 이 런타임의 루트로 바꿔 실행한다.
+    async dive(target) {
       render();
-      const element = find(node => typeof node.type === "function" && node.type.name === name);
+      const element = typeof target === "string" ? find(node => typeof node.type === "function" && node.type.name === target) : target;
       Component = element.type; current = element.props; slots = []; pending.clear();
       return this.mount();
     },
