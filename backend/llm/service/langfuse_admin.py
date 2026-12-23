@@ -36,9 +36,10 @@ TRACE_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
 
 class LangfuseAdminError(Exception):
-    def __init__(self, message, status=502):
+    def __init__(self, message, status=502, configured=False):
         super().__init__(message)
         self.status = status
+        self.configured = configured or status != 503  # 503 은 대개 Langfuse 미설정이다
 
 
 def _http_url(value):

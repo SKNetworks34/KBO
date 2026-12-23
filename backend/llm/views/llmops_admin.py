@@ -15,7 +15,7 @@ class LlmopsAdminView(APIView):
         try:
             return Response(loader(), status=status)
         except langfuse_admin.LangfuseAdminError as exc:
-            return Response({"configured": exc.status != 503, "detail": str(exc)}, status=exc.status)
+            return Response({"configured": exc.configured, "detail": str(exc)}, status=exc.status)
 
 
 class LlmopsOverviewView(LlmopsAdminView):

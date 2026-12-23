@@ -492,6 +492,9 @@ def save_dataset_item(user, data):
     lf = _lf()
     talk = langfuse_admin.conversation(trace_id)  # 있는 대화인지 확인하고 모델 판정과 비교한다
     results = llmops_pii.label_many([question, *contents, *expected.get("required_content", [])])
+    if llmops_pii._model_url() and not all(result["model"] for result in results):
+        raise LlmopsEvalError("개인정보 분류 모델이 응답하지 않아 저장하지 않았어요. 잠시 뒤 다시 저장해 주세요.", 503,
+                              configured=True)
     masked = [result["masked"] for result in results]
     question, history = masked[0], [{"role": row["role"], "content": text} for row, text in zip(history, masked[1:])]
     if purpose == "answer":

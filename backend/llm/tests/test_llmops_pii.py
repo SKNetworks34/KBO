@@ -425,6 +425,17 @@ class DatasetItemTests(EnvTestCase):
             self.assertEqual(self.save(**extra).status_code, 400, extra)
         self.lf.api.dataset_items.create.assert_not_called()
 
+    def test_a_failing_model_refuses_to_save_but_an_unset_one_still_saves(self):
+        llmops_pii.httpx.post.side_effect = httpx.ReadTimeout("slow")
+        response = self.save()
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("개인정보 분류 모델", response.json()["detail"])
+        self.assertIs(response.json()["configured"], True)  # Langfuse 는 설정돼 있다
+        self.lf.api.dataset_items.create.assert_not_called()
+        del os.environ["LLMOPS_PII_URL"]  # 주소가 없으면 지금처럼 규칙만으로 저장한다
+        self.assertEqual(self.save().status_code, 201)
+        self.assertEqual(self.created()["metadata"]["pii_status"], "확인 필요")
+
     def test_only_superusers_can_preview_or_save(self):
         staff = get_user_model().objects.create_user(username="pii-staff", password="x", is_staff=True)
         for url, body in ((self.preview_url, {"trace_id": "t1"}), (self.save_url, self.payload())):
