@@ -95,8 +95,9 @@ backend가 Docker면 컨테이너의 `127.0.0.1`은 호스트가 아니다. 라�
 ### 라벨 붙이기
 
 ```bash
-cd backend && python manage.py label_pii --days 1 --limit 50 --dry-run
-cd backend && python manage.py label_pii --days 1 --limit 50
+cd backend
+python manage.py label_pii --days 1 --limit 50 --dry-run
+python manage.py label_pii --days 1 --limit 50
 ```
 
 score id가 `pii-status-<trace_id>`로 고정이라 다시 돌려도 중복되지 않는다. 라벨러에 연결할 수 없으면 아무것도 쓰지 않고 이유를 알린다. 도중에 모델 호출이 실패하거나, 대화를 읽지 못하거나, 글이 라벨러 상한 20,000자를 넘는 대화는 건너뛰고 이유별 개수를 알린다. 자동 일정은 넣지 않았다.
@@ -172,8 +173,9 @@ cd backend && python manage.py export_feedback_candidates --output /tmp/feedback
 1. 👎와 `trace_id`가 있는 피드백만 어노테이션 큐로 보낸다. 큐가 없으면 score config `review_verdict`(`correct`/`incorrect`/`unsafe`)와 함께 만든다. 이미 들어간 trace는 다시 넣지 않는다.
 
 ```bash
-cd backend && python manage.py queue_feedback_reviews --dry-run
-cd backend && python manage.py queue_feedback_reviews
+cd backend
+python manage.py queue_feedback_reviews --dry-run
+python manage.py queue_feedback_reviews
 # 큐 이름 변경: --queue feedback-review
 ```
 
@@ -203,8 +205,9 @@ cd backend && python manage.py sync_review_dataset --pii-confirmed
 시스템 프롬프트는 코드 상수(fallback)를 유지한 채 Langfuse 이름 `kbo/<역할>`의 `production` 라벨을 읽는다. 키 없음·조회 실패·SDK fallback이면 코드 문자열을 그대로 쓰므로 답변 동작은 바뀌지 않는다. `kbo/club`의 `{today}`, `kbo/nearby`의 `{kinds}`/`{kind_label}`만 Langfuse 템플릿 `{{var}}`로 저장하고, 렌더 결과는 기존 `.format`/`.replace`와 같다.
 
 ```bash
-cd backend && python manage.py sync_prompts --dry-run
-cd backend && python manage.py sync_prompts --label production
+cd backend
+python manage.py sync_prompts --dry-run
+python manage.py sync_prompts --label production
 ```
 
 `--dry-run`은 올리거나 새 버전을 만들 이름만 출력한다. 저장된 최신 내용이 코드 fallback과 같으면 새 버전을 만들지 않는다. `--label`은 그 라벨만 붙인다. 이미 어떤 버전에 `production`이 있으면 이후 업로드는 `production`을 옮기지 않는다. 첫 업로드 때만 `production`이 붙는다. 롤백은 Langfuse UI에서 이전 버전에 `production`을 다시 붙인다. 런타임 캐시는 60초다.
