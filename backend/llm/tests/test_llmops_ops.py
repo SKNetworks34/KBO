@@ -316,6 +316,7 @@ class LlmopsOpsServiceTests(TestCase):
             ("error_rate", 0.07, 0.125, "오류율 12.5% > 기준 7%"),
             ("p95_latency", 3000, 4200, "느린 응답 4.2초 > 기준 3초"),
             ("hourly_cost", 0.00001, 1.5, "시간당 비용 $1.5 > 기준 $0.00001"),
+            ("p95_latency", 12000, 12004, "느린 응답 12.004초 > 기준 12초"),  # 4자리면 "12초 > 기준 12초"
         )
         for metric, threshold, value, expected in cases:
             rule = LlmopsAlertRule.objects.create(name="r", metric=metric, period_hours=2, threshold=threshold,

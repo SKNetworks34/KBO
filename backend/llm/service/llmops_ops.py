@@ -228,12 +228,12 @@ def send_webhook(url, text):
 
 
 def _amount(metric, value):
-    """저장값(비율 0~1, ms, USD)을 화면 단위(%, 초, $)의 글로. 유효숫자 4자리, 지수 표기 없음."""
+    """저장값(비율 0~1, ms, USD)을 화면 단위(%, 초, $)의 글로. 유효숫자 6자리, 지수 표기 없음."""
     if metric in RATIO_METRICS:
         value *= 100
     elif metric == "p95_latency":
         value /= 1000
-    text = format(Decimal(format(value, ".4g")), "f")
+    text = format(Decimal(format(value, ".6g")), "f")
     if metric == "hourly_cost":
         return f"${text}"
     return f"{text}{'%' if metric in RATIO_METRICS else '초'}"
