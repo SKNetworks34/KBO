@@ -83,6 +83,22 @@ class LlmopsOpsApiTests(TestCase):
         self.assertEqual(deleted.status_code, 200)
         self.assertFalse(LlmopsAlertRule.objects.filter(pk=rule.id).exists())
 
+    def test_ratio_thresholds_stay_below_one_and_old_rows_stay_readable(self):
+        admin = self.member(self.admin)
+        path = "/api/admin/llmops/ops/rules/"
+        base = {"name": "r", "period_hours": 1, "webhook_url": "https://hooks.example.com/x", "cooldown_minutes": 5}
+        for metric in llmops_ops.RATIO_METRICS:
+            for threshold in (-0.1, 1, 7):
+                response = admin.post(path, {**base, "metric": metric, "threshold": threshold}, format="json")
+                self.assertEqual(response.status_code, 400, (metric, threshold))
+        for metric, threshold in (("error_rate", 0), ("jev_reject_rate", 0.999), ("p95_latency", 3000), ("hourly_cost", 5)):
+            response = admin.post(path, {**base, "metric": metric, "threshold": threshold}, format="json")
+            self.assertEqual(response.status_code, 201, (metric, threshold, response.data))
+        old = LlmopsAlertRule.objects.create(name="옛", metric="error_rate", threshold=1, webhook_url="https://hooks.example.com/x")
+        listed = admin.get(path)
+        self.assertEqual(listed.status_code, 200, listed.data)
+        self.assertEqual(next(row["threshold"] for row in listed.data["results"] if row["id"] == old.id), 1)
+
     def _handler(self, observations, scores=None, fail=None):
         scores = scores or []
 
@@ -129,8 +145,13 @@ class LlmopsOpsApiTests(TestCase):
         self.assertEqual(topics.status_code, 200, topics.data)
         self.assertEqual(topics.data["method"], "keyword")
         self.assertTrue(topics.data["clusters"])
-        self.assertTrue(topics.data["clusters"][0]["href"].startswith("/admin/llmops?trace_ids="))
-        self.assertTrue(LlmopsTopicCache.objects.exists())
+        self.assertTrue(topics.data["clusters"][0]["href"].startswith("/admin/llmops?tab=traces&trace_ids="))
+        cached = LlmopsTopicCache.objects.get()
+        cached.payload["clusters"][0]["href"] = "/admin/llmops?trace_ids=old"
+        cached.save()
+        again = admin.get("/api/admin/llmops/ops/topics/", {"from": "2026-12-18", "to": "2026-12-18", "limit": "10"})
+        self.assertTrue(again.data["cached"])
+        self.assertEqual(again.data["clusters"][0]["href"], topics.data["clusters"][0]["href"])
         with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(self._handler([], fail=500))):
             failed = admin.get("/api/admin/llmops/ops/anomalies/", {"from": "2026-12-17", "to": "2026-12-18"})
         self.assertEqual(failed.status_code, 502)
@@ -138,6 +159,33 @@ class LlmopsOpsApiTests(TestCase):
         self.assertIn("Langfuse HTTP 500", failed.data.get("detail", ""))
         dumped = json.dumps(anomaly.data)
         self.assertNotIn("sk-secret-test", dumped)
+
+    def test_days_without_traces_do_not_flag_normal_cost(self):
+        _enable()
+        observations = []
+        for day in (15, 18, 20):
+            stamp = f"2026-12-{day}T03:00:00.000Z"
+            observations += [
+                _obs(f"r{day}", f"t{day}", start=stamp, end=stamp),
+                _obs(f"g{day}", f"t{day}", type="GENERATION", name="ChatOpenAI", parent=f"r{day}",
+                     cost={"total": 1.0}, start=stamp, end=stamp),
+            ]
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(self._handler(observations))):
+            response = self.member(self.admin).get("/api/admin/llmops/ops/anomalies/", {
+                "from": "2026-12-15T00:00:00+09:00", "to": "2026-12-20T23:59:59.999+09:00", "metric": "cost"})
+        days = {row["date"][8:]: (row["value"], row["median_7d"], row["anomaly"]) for row in response.data["days"]}
+        self.assertEqual(days["15"], (1.0, None, False))  # 비교할 날이 없다
+        self.assertEqual(days["19"], (None, 1.0, False))  # 대화가 없는 날은 0원이 아니라 값 없음
+        self.assertEqual(days["20"], (1.0, 1.0, False))  # 비어 있던 날이 중앙값을 0으로 끌어내리지 않는다
+        self.assertEqual(response.data["anomalies"], [])
+
+    def test_anomaly_days_follow_kst(self):
+        _enable()
+        stamp = "2026-12-20T15:30:00.000Z"  # 2026-12-21 00:30 KST
+        observations = [_obs("a", "t", start=stamp, end=stamp)]
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(self._handler(observations, []))):
+            response = self.member(self.admin).get("/api/admin/llmops/ops/anomalies/", {"from": "2026-12-20T00:00:00+09:00", "to": "2026-12-21T23:59:59.999+09:00"})
+        self.assertEqual([(row["date"], row["traces"]) for row in response.data["days"]], [("2026-12-20", 0), ("2026-12-21", 1)])
 
     def test_unconfigured_anomalies_are_503(self):
         admin = self.member(self.admin)
@@ -240,6 +288,21 @@ class LlmopsOpsServiceTests(TestCase):
             llmops_ops.LlmopsTopicCache.objects.all().delete()  # replacing the cache row must not reset the cap
             with self.assertRaises(llmops_ops.OpsError):
                 llmops_ops.topics(params, refresh=True)
+
+    def test_webhook_text_uses_korean_names_and_screen_units(self):
+        cases = (
+            ("error_rate", 0.07, 0.125, "오류율 12.5% > 기준 7%"),
+            ("p95_latency", 3000, 4200, "느린 응답 4.2초 > 기준 3초"),
+            ("hourly_cost", 0.00001, 1.5, "시간당 비용 $1.5 > 기준 $0.00001"),
+        )
+        for metric, threshold, value, expected in cases:
+            rule = LlmopsAlertRule.objects.create(name="r", metric=metric, period_hours=2, threshold=threshold,
+                                                  webhook_url="https://hooks.example.com/x")
+            sent = []
+            with patch("llm.service.llmops_ops.window_metrics", return_value={metric: value, "truncated": False}), \
+                    patch("llm.service.llmops_ops.send_webhook", side_effect=lambda url, text: sent.append(text) or 200):
+                llmops_ops.evaluate_rule(rule)
+            self.assertEqual(sent, [f"[LLMOps] r: {expected} (최근 2시간)"])
 
     def test_alert_command_runs(self):
         _enable()

@@ -1,27 +1,33 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { test } from "node:test";
 import ts from "typescript";
 
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 
-test("llmops layout links overview traces logs evals ops prompts", () => {
+test("llmops layout links overview agents traces logs evals ops prompts", () => {
   const layout = read("../app/admin/llmops/layout.tsx");
-  for (const href of ["/admin/llmops", "/admin/llmops?tab=traces", "/admin/llmops?tab=logs", "/admin/llmops/evals", "/admin/llmops/ops", "/admin/llmops/prompts"]) {
+  assert.match(layout, /label: "개요" \},\n[^\n]*label: "에이전트" \},\n[^\n]*label: "질문 분류"/);
+  for (const href of ["/admin/llmops", "/admin/llmops?tab=agents", "/admin/llmops?tab=classifier", "/admin/llmops?tab=traces", "/admin/llmops?tab=logs", "/admin/llmops/evals", "/admin/llmops/ops", "/admin/llmops/prompts"]) {
     assert.match(layout, new RegExp(href.replace(/[?]/g, "\\?")));
   }
 });
 
 test("trace explorer keeps list, url filters, saved views, keyboard, and detail modes", () => {
-  const page = read("../app/admin/llmops/page.tsx");
+  const page = read("../app/admin/llmops/dashboard.tsx");
   const traces = read("../app/admin/llmops/traces.tsx");
   for (const token of ["user", "session", "jev_allowed", "capability", "min_latency", "feedback", "prompt", "trace_ids", "kbo-llmops-trace-views", "Escape", "j", "k", "facets"]) {
     assert.match(page, new RegExp(token));
   }
-  for (const token of ["트리", "타임라인", "대화", "로그", "검수 큐에 추가", "플레이그라운드로", "cost_input", "/admin/llmops/prompts?trace="]) {
+  for (const token of ["트리", "타임라인", "대화", "로그", "검수 대기에 추가", "프롬프트 시험으로", "cost_input", "/admin/llmops/prompts?trace="]) {
     assert.match(traces, new RegExp(token.replace(/[?]/g, "\\?")));
   }
   assert.match(page, /\/api\/admin\/llmops\/evals\/queue-items\//);
+  assert.match(page, /\/api\/admin\/llmops\/agents\//);
+  assert.match(page, /\/api\/admin\/llmops\/classifier\//);
+  assert.match(page, /"trace_ids", "agent"\] as const/);
+  assert.match(page, /search\.get\("open"\) === "1"/);
   assert.doesNotMatch(page, /v2\/chat\/admin|observation_id/);
   assert.match(page, /더 보기/);
   assert.match(page, /next_cursor/);
@@ -35,21 +41,192 @@ test("trace explorer keeps list, url filters, saved views, keyboard, and detail 
   assert.match(traces, /obsId=\{node\.id\}/);
   assert.match(traces, /detail\.answer/);
   assert.match(traces, /rel="noopener noreferrer"/);
+  // 개인정보 라벨은 있을 때만 목록과 상세에 보이고, 평가 점수 줄에는 섞지 않는다.
+  assert.match(page, /\{row\.pii_status && <span[^\n]*>개인정보 \{row\.pii_status\}<\/span>\}/);
+  assert.match(traces, /\{detail\.pii_status && <span>개인정보 \{detail\.pii_status\}<\/span>\}/);
+  assert.match(traces, /score\.name !== "pii_status"/);
+});
+
+function apiHelpers() {
+  const source = read("../app/admin/llmops/api.ts").replace(/^import .*$/gm, "").replace(/export async function load[\s\S]*?\n}\n\nexport async function send[\s\S]*?\n}\n/, "");
+  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText.replace(/export /g, "");
+  return new Function(compiled + "\nreturn { show, majorSteps, userTag, messagesOf };")();
+}
+
+test("major steps lift children of hidden shells to the nearest visible ancestor and keep errors", () => {
+  const { majorSteps } = apiHelpers();
+  const step = (name, children = [], level = "DEFAULT") => ({ name, level, children });
+  const tree = [step("LangGraph", [
+    step("JevGuidelineMiddleware.before_agent", [step("jev_decision")]),
+    step("model", [step("ChatOpenAI")]),
+    step("tools", [step("ask_baseball", [step("LangGraph", [step("model", [step("ChatOpenAI")])])])]),
+    step("ModelCallLimitMiddleware.before_model", [], "ERROR"),
+  ])];
+  const names = nodes => nodes.map(node => node.children.length ? [node.name, names(node.children)] : node.name);
+  assert.deepEqual(names(majorSteps(tree)), [["LangGraph", [
+    "jev_decision", "ChatOpenAI", ["ask_baseball", ["ChatOpenAI"]], "ModelCallLimitMiddleware.before_model",
+  ]]]);
+});
+
+test("user tag shows only a hashed id and message lists read by role", () => {
+  const { userTag, messagesOf } = apiHelpers();
+  assert.equal(userTag("member:a1b2c3d4e5f6a7b8"), "사용자 a1b2c3");
+  assert.equal(userTag("guest:0f9e8d7c6b5a4f3e"), "사용자 0f9e8d");
+  for (const raw of ["1234567", "fan@example.com", "member:42", null]) assert.equal(userTag(raw), "");
+  const rows = messagesOf({ messages: [{ type: "human", content: "순위 알려줘" }, { role: "assistant", content: "", tool_calls: [{ name: "get_standings", args: {} }] }] });
+  assert.deepEqual(rows.map(row => [row.role, row.text, row.calls.map(call => call.name)]), [["사용자", "순위 알려줘", []], ["AI", "", ["get_standings"]]]);
+  for (const other of ["그냥 글", { type: "constructor", content: 1 }, { answer: "x" }, [], null]) assert.equal(messagesOf(other), null);
 });
 
 test("show pretty-prints JSON strings with Hangul intact and leaves plain text", () => {
-  const source = read("../app/admin/llmops/api.ts").replace(/^import .*$/gm, "").replace(/export async function load[\s\S]*?\n}\n\nexport async function send[\s\S]*?\n}\n/, "");
-  const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText.replace(/export /g, "");
-  const { show } = new Function(compiled + "\nreturn { show };")();
+  const { show } = apiHelpers();
   assert.equal(show('{"q":"\\uc624\\ub298"}'), '{\n  "q": "오늘"\n}');
   assert.equal(show("그냥 글"), "그냥 글");
   assert.equal(show("123"), "123");
   assert.equal(show(null), "");
 });
 
-test("overview shows kbo jev agent tool cache and course path tables", () => {
-  const page = read("../app/admin/llmops/page.tsx");
-  for (const token of ["JEV 기능별 호출·거절", "에이전트별 비용·지연", "도구별 비용·지연", "캐시 적중률", "캐시 생성", "코스 직접 반환 vs 일반 경로"]) {
-    assert.match(page, new RegExp(token));
+test("overview keeps todo, metrics, trend, spend, tool, question type, cache and course path data", () => {
+  const overview = read("../app/admin/llmops/overview.tsx");
+  for (const token of ["할 일", "추이", "에이전트별 비용", "도구별 사용", "질문 종류", "캐시 적중률", "캐시 생성", "코스 바로 답변과 일반 답변", "모델별 호출·비용"]) {
+    assert.match(overview, new RegExp(token));
   }
+  // 캐시 적중률은 첫 화면 핵심 숫자 한 곳에만 있고, 추이에도 고를 수 있다.
+  assert.match(overview, /<dt>캐시 적중률<\/dt>/);
+  assert.doesNotMatch(overview, /캐시 재사용률/);
+  assert.match(overview, /label: "캐시", chart: "캐시 적중률", format: pct, pick: \(point: Series\) => point\.cache_ratio/);
+  assert.match(overview, /tools \|\| \[\]\)\.filter\(row => !agentNames\.has\(row\.name\)\)/);
+  assert.match(overview, /tab=traces&feedback=down&\$\{range\}/);
+  assert.match(overview, /tab=traces&error=true&\$\{range\}/);
+  assert.match(read("../app/admin/llmops/dashboard.tsx"), /<OverviewPanel data=\{overview\}/);
+  assert.equal(overview.match(/tab=agents&\$\{range\}/g).length, 1);
+  assert.equal(overview.match(/tab=classifier&\$\{range\}/g).length, 1);
+});
+
+// 화면 모듈을 그대로 옮겨 서버 렌더한다. 링크·CSS·API 클라이언트만 흉내낸다.
+function screen(name) {
+  const require = createRequire(import.meta.url);
+  const React = require("react");
+  const mocks = {
+    "./page.module.css": { __esModule: true, default: new Proxy({}, { get: (_, key) => String(key) }) },
+    "next/link": { __esModule: true, default: ({ children, ...props }) => React.createElement("a", props, children) },
+    "@/lib/api/client": {}, "@/lib/member-auth-request": {},
+    "@/styles/chat-answer.css": {}, "@/components/youtube-video-player": { YouTubeVideoPlayer: () => React.createElement("iframe") },
+  };
+  const cache = {};
+  const load = id => {
+    if (id in mocks) return mocks[id];
+    if (!id.startsWith("./") && !id.startsWith("@/")) return require(id);
+    if (!cache[id]) {
+      const base = id.startsWith("@/") ? `../${id.slice(2)}` : `../app/admin/llmops/${id.slice(2)}`;
+      const file = [".tsx", ".ts"].map(ext => new URL(base + ext, import.meta.url)).find(url => existsSync(url));
+      const code = ts.transpileModule(readFileSync(file, "utf8"), { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
+      const loaded = { exports: {} };
+      new Function("require", "module", "exports", code)(load, loaded, loaded.exports);
+      cache[id] = loaded.exports;
+    }
+    return cache[id];
+  };
+  const component = load(`./${name}`);
+  return (key, props) => require("react-dom/server").renderToStaticMarkup(React.createElement(component[key], props));
+}
+
+test("trace detail opens on this question and answer, with earlier turns folded and no auto media", () => {
+  const messages = [{ role: "user", content: "지난 질문" }, { role: "assistant", content: "지난 답" }, { role: "user", content: "주차 알려줘" }];
+  const node = { id: "r", type: "CHAIN", name: "LangGraph", start_time: "2026-12-22T05:00:00Z", end_time: "2026-12-22T05:00:01Z", latency_ms: 1000, model: null,
+    input_tokens: 0, output_tokens: 0, cache_tokens: 0, cost: 0, level: "DEFAULT", status_message: null, input: { messages }, output: null, prompt_name: null, prompt_version: null, children: [] };
+  const detail = { trace_id: "t1", question: "주차 알려줘", latency_ms: 1000, tokens: 0, cost: 0, cache_tokens: 0, langfuse_url: "#", scores: [], tree: [node],
+    answer: "**주차장**은 [영상](https://www.youtube.com/watch?v=vid1AAAAAAA) 참고 ![지도](https://image.tving.com/a.png)" };
+  const html = screen("traces")("TracePanel", { detail, onQueue: () => {}, onClose: () => {} });
+  for (const token of ["이번 질문", "<p>주차 알려줘</p>", "<strong>주차장</strong>", "이전 대화 2개", "입력 원문", "[이미지: 지도]"]) assert.ok(html.includes(token), token);
+  assert.doesNotMatch(html, /\*\*|<iframe|<img|지난 답/);
+  assert.ok(html.indexOf("이번 질문") < html.indexOf("<dt>시각</dt>"));
+});
+
+test("agents tab lists every agent, opens the costliest one and keeps prompts for unused ones", () => {
+  const render = screen("agents");
+  const agent = (name, calls, cost, extra) => ({ name, calls, cost, p50_latency_ms: calls ? 3000 : null, error_rate: calls ? 0 : null,
+    cache_ratio: calls ? 0.216 : null, tools: [], days: [], recent: [], ...extra });
+  const data = { truncated: false, agents: [
+    agent("supervisor", 29, 0.0314),
+    agent("ask_travel_research", 2, 0.0067, {
+      p50_latency_ms: 13000, tools: [{ name: "search_places", calls: 4 }, { name: "get_stadium", calls: 2 }],
+      days: [{ date: "2026-12-23", calls: 2, cost: 0.0067 }],
+      recent: [{ trace_id: "t1", question: "잠실 맛집 알려줘", start_time: "2026-12-23T05:00:00Z", latency_ms: 13000, error: true }],
+    }),
+    agent("ask_course", 0, 0),
+  ] };
+  const view = picked => render("AgentsPanel", { data, from: "2026-12-17", to: "2026-12-23", picked, onPick: () => {} });
+  const words = html => html.replace(/<[^>]+>/g, " ");
+  // 주소에 없거나 모르는 이름이면 비용이 가장 큰 에이전트.
+  for (const picked of ["", "nobody"]) assert.match(view(picked), /aria-current="true"[^>]*><span>총괄 에이전트</);
+  assert.ok(words(view("")).includes("모델 호출 29"));
+  const travel = view("ask_travel_research");
+  for (const token of ["실행 2", "이 에이전트 13.0초", "보통 응답 13.0초", "비용 $0.0067(18%)", "오류율 0%", "캐시 적중률 21.6%", "장소 검색", "4회", "구장 정보 조회", "잠실 맛집 알려줘", "기본 역할"]) {
+    assert.ok(words(travel).includes(token), token);
+  }
+  assert.match(travel, /href="\/admin\/llmops\?tab=traces&amp;trace_ids=t1&amp;open=1&amp;from=2026-12-17&amp;to=2026-12-23"/);
+  assert.match(travel, /href="\/admin\/llmops\/prompts\/detail\?name=kbo%2Ftravel"/);
+  // 기록이 없는 날도 0으로 채워 기간의 모든 날짜를 보인다.
+  assert.equal(travel.match(/<tr><td>12\/\d+<\/td>/g).length, 7);
+  assert.doesNotMatch(words(travel), /[a-z]+_[a-z]+|supervisor/);
+  const course = view("ask_course");
+  assert.match(course, /class="unused"[^>]*><span>코스 에이전트</);
+  assert.ok(words(course).includes("이 기간에 호출이 없어요."));
+  assert.ok(course.includes("name=kbo%2Fcourse-editing"));
+  assert.doesNotMatch(words(course), /최근 대화|사용한 도구/);
+});
+
+test("overview links only the counts above zero and keeps the cache saving next to the cache hit rate", () => {
+  const data = { traces: 1, llm_calls: 1, input_tokens: 10, output_tokens: 0, total_tokens: 10, cache_tokens: 2, cache_creation_tokens: 0, cache_ratio: 0.2,
+    cost: 0.01, latency_p50_ms: 100, latency_p95_ms: 200, errors: 0, models: [], jev_reject_rate: null, jev_total: 0, jev_rejected: 0, jev_capabilities: [],
+    thumbs_up: 0, thumbs_down: 2, review_queue_pending: 3, truncated: false, langfuse_url: "#" };
+  const render = screen("overview");
+  const view = cache_saving => render("OverviewPanel", { data: { ...data, cache_saving }, from: "2026-12-17", to: "2026-12-23" });
+  const html = view(null);
+  // 할 일은 숫자 줄보다 위의 버튼 줄이고, 0건은 링크 없는 흐린 글자로 뒤에 온다.
+  assert.match(html, /<a[^>]*href="\/admin\/llmops\/evals"[^>]*class="btn"[^>]*>검수 대기 3<\/a><a[^>]*feedback=down[^>]*>아쉬워요 2<\/a><span class="muted">오류 0<\/span>/);
+  assert.doesNotMatch(html, /error=true/);
+  assert.ok(html.indexOf("검수 대기 3") < html.indexOf("<dt>대화</dt>"));
+  const judged = render("OverviewPanel", { data: { ...data, jev_total: 16, jev_rejected: 4, jev_capabilities: [{ name: "(없음)", calls: 6, rejected: 4 }, { name: "standings", calls: 10, rejected: 0 }] }, from: "2026-12-17", to: "2026-12-23" });
+  assert.ok(judged.includes("답변 거절 4/16"));
+  assert.match(judged, /분류 없음<\/span>.*?>2회</);
+  assert.doesNotMatch(judged, /허용 \d|거절 0/);
+  assert.ok(view({ saved: -0.002, calls: 3, skipped: 1 }).includes("절감액(추정) -$0.002 · 1건 제외"));
+  assert.ok(view({ saved: null, calls: 0, skipped: 2 }).includes("계산 안 함"));
+  assert.doesNotMatch(html, /절감액/);
+});
+
+test("classifier tab shows denominators, unmeasured scores and Korean names only", () => {
+  const render = screen("classifier");
+  const data = {
+    truncated: false,
+    classifier: {
+      runs: 16, p50_ms: 233, p95_ms: 521, allowed: 12, rejected: 4,
+      capabilities: [{ name: "standings", calls: 4 }, { name: "weather", calls: 0 }],
+      course_requests: [{ name: "NONE", calls: 16 }, { name: "NEW", calls: 0 }, { name: "EDIT", calls: 0 }],
+      borderline: [{ trace_id: "t1", question: "잠실 주차 돼?", judgments: [{ name: "parking_transport", score: 0.57, chosen: true }, { name: "guard", score: 0.45, chosen: false }] }],
+    },
+    scores: null, gold_questions: 59,
+  };
+  const html = render("ClassifierPanel", { data, from: "2026-12-17", to: "2026-12-23" });
+  const text = html.replace(/<[^>]+>/g, " ");
+  for (const token of ["아직 측정 안 함 · 정답 문항 59개", "기록 안 됨", "12/16", "4/16", "16/16", "주차·교통 0.57 · 고름", "답변 허용 0.45 · 거절", "안 나온 종류 1개"]) {
+    assert.ok(text.includes(token), token);
+  }
+  assert.doesNotMatch(text, /[a-z]+_[a-z]+|supervisor|NON_PASS/);
+  assert.match(html, /href="\/admin\/llmops\?tab=traces&amp;trace_ids=t1&amp;open=1&amp;from=2026-12-17&amp;to=2026-12-23"/);
+
+  const scores = {
+    measured_at: "2026-12-22T16:00:00+00:00", count: 5, errors: 0, total: 59, guard: [5, 5], false_allow: [0, 2], false_deny: [0, 3],
+    precision: [4, 5], recall: [4, 4], exact: [4, 5], course: [5, 5],
+    wrong: [{ id: "q1", question: "날씨 어때?", capabilities: [["weather"], ["weather", "schedule"]] }],
+  };
+  const measured = render("ClassifierPanel", { data: { ...data, scores }, from: "2026-12-17", to: "2026-12-23" });
+  for (const token of ["12월 23일", "5/59문항", ">5/5<", "거절해야 할 질문 2/2 · 잘못 거절 0/3", "과다 선택 1 · 누락 0", "오답 1개", "날씨 → 날씨, 경기 일정"]) assert.ok(measured.includes(token), token);
+  // 만점인 줄은 주황이 없고, 못 맞힌 줄만 주황 글자와 조각이 남는다.
+  assert.match(measured, /class="warnText">4\/5</);
+  assert.equal(measured.match(/barMiss/g).length, 1);
+  const leaked = render("ClassifierPanel", { data: { ...data, scores: { ...scores, false_allow: [1, 2] } }, from: "2026-12-17", to: "2026-12-23" });
+  assert.match(leaked, /거절해야 할 질문 1\/2 ·/);
 });

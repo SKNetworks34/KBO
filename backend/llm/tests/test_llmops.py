@@ -470,6 +470,9 @@ class SyncReviewDatasetTests(TestCase):
         _clear_langfuse_env()
         self.addCleanup(_clear_langfuse_env)
         _enable_langfuse()
+        pii = patch.dict(os.environ, {"LLMOPS_PII_URL": ""})  # 라벨러 없이(규칙만)
+        pii.start()
+        self.addCleanup(pii.stop)
         User = get_user_model()
         self.owner = User.objects.create_user(username="dataset-owner", password="test-only-password")
         self.session = ChatSession.objects.create(user=self.owner)
@@ -510,7 +513,7 @@ class SyncReviewDatasetTests(TestCase):
         client = self._client({"t-reviewed": "incorrect"})
         with patch.object(langfuse_tracing, "client", return_value=client), \
              patch.object(langfuse_tracing, "configured", return_value=True):
-            call_command("sync_review_dataset")
+            call_command("sync_review_dataset", pii_confirmed=True)
             calls = client.api.dataset_items.create.call_args_list
             self.assertEqual(len(calls), 1)
             kwargs = calls[0].kwargs
@@ -526,7 +529,7 @@ class SyncReviewDatasetTests(TestCase):
                 self.assertEqual(call.kwargs.get("queue_id"), "q-1")
                 self.assertEqual(call.kwargs.get("name"), "review_verdict")
             first_id = kwargs["id"]
-            call_command("sync_review_dataset")
+            call_command("sync_review_dataset", pii_confirmed=True)
             self.assertEqual(client.api.dataset_items.create.call_count, 2)
             self.assertEqual(client.api.dataset_items.create.call_args.kwargs["id"], first_id)
             synced_ids = {c.kwargs.get("metadata", {}).get("trace_id") for c in client.api.dataset_items.create.call_args_list}
@@ -541,18 +544,37 @@ class SyncReviewDatasetTests(TestCase):
                 call_command("sync_review_dataset", dataset="bad/name")
         client.api.dataset_items.create.assert_not_called()
 
+    def test_writes_nothing_without_the_pii_confirmation(self):
+        client = self._client({"t-reviewed": "incorrect"})
+        with patch.object(langfuse_tracing, "client", return_value=client), \
+             patch.object(langfuse_tracing, "configured", return_value=True):
+            with self.assertRaises(CommandError):
+                call_command("sync_review_dataset")
+        client.api.dataset_items.create.assert_not_called()
+
+    def test_stores_the_masked_question(self):
+        AnswerFeedback.objects.filter(answer_id="a-reviewed").update(question="010-1234-5678 로 알려 줘")
+        client = self._client({"t-reviewed": "incorrect"})
+        with patch.object(langfuse_tracing, "client", return_value=client), \
+             patch.object(langfuse_tracing, "configured", return_value=True):
+            call_command("sync_review_dataset", pii_confirmed=True, stderr=StringIO())
+        kwargs = client.api.dataset_items.create.call_args.kwargs
+        self.assertEqual(kwargs["input"], "[전화번호] 로 알려 줘")
+        self.assertEqual(kwargs["metadata"]["pii_status"], "확인 필요")  # 모델 없이는 "없음"·"가림"이 아니다
+        self.assertEqual(kwargs["metadata"]["pii_counts"], {"전화번호": 1})
+
     def test_skips_unreviewed_queue_items(self):
         client = self._client({})
         with patch.object(langfuse_tracing, "client", return_value=client), \
              patch.object(langfuse_tracing, "configured", return_value=True):
-            call_command("sync_review_dataset")
+            call_command("sync_review_dataset", pii_confirmed=True)
         client.api.dataset_items.create.assert_not_called()
 
     def test_get_many_requests_annotation_scores_for_queue_only(self):
         client = self._client({"t-reviewed": "incorrect"})
         with patch.object(langfuse_tracing, "client", return_value=client), \
              patch.object(langfuse_tracing, "configured", return_value=True):
-            call_command("sync_review_dataset")
+            call_command("sync_review_dataset", pii_confirmed=True)
         self.assertTrue(client.api.scores.get_many.called)
         for call in client.api.scores.get_many.call_args_list:
             self.assertEqual(call.kwargs.get("source"), "ANNOTATION")

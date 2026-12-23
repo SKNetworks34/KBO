@@ -3,7 +3,7 @@ from django.urls import include, path, re_path
 from llm.views.message import ChatMessageView, ChatUsageView
 from llm.views.feedback import ChatFeedbackView, AdminFeedbackListView, AdminFeedbackDetailView
 from llm.views.llmops_admin import (
-    LlmopsLogsView, LlmopsOverviewView, LlmopsTraceDetailView, LlmopsTraceListView,
+    LlmopsAgentsView, LlmopsClassifierView, LlmopsLogsView, LlmopsOverviewView, LlmopsTraceDetailView, LlmopsTraceListView,
 )
 from llm.views.llmops_ops import (
     LlmopsOpsAlertsView, LlmopsOpsAnomaliesView, LlmopsOpsRuleView, LlmopsOpsRulesView, LlmopsOpsTopicsView,
@@ -13,9 +13,9 @@ from llm.views.llmops_prompts import (
     LlmopsPromptLabelsView, LlmopsPromptPreviewView, LlmopsPromptReplayView, LlmopsPromptVersionView,
 )
 from llm.views.llmops_eval import (
-    LlmopsEvalCompareView, LlmopsEvalDatasetAddView, LlmopsEvalDatasetDetailView, LlmopsEvalDatasetsView,
-    LlmopsEvalExperimentsView, LlmopsEvalJudgeView, LlmopsEvalQueueAddView, LlmopsEvalQueueItemView,
-    LlmopsEvalQueueView, LlmopsEvalReviewView, LlmopsEvalRulesView,
+    LlmopsEvalCompareView, LlmopsEvalDatasetAddView, LlmopsEvalDatasetDetailView, LlmopsEvalDatasetPreviewView,
+    LlmopsEvalDatasetsView, LlmopsEvalExperimentsView, LlmopsEvalJudgeView, LlmopsEvalQueueAddView,
+    LlmopsEvalQueueItemView, LlmopsEvalQueueView, LlmopsEvalReviewView, LlmopsEvalRulesView,
 )
 from llm.views.sesstion import ChatRoomDetailView, ChatRoomListView
 
@@ -43,6 +43,8 @@ from llm.views.attachments import ChatAttachmentView, ChatAttachmentDetailView, 
 
 urlpatterns = [
     path("admin/llmops/overview/", LlmopsOverviewView.as_view(), name="admin-llmops-overview"),
+    path("admin/llmops/agents/", LlmopsAgentsView.as_view(), name="admin-llmops-agents"),
+    path("admin/llmops/classifier/", LlmopsClassifierView.as_view(), name="admin-llmops-classifier"),
     path("admin/llmops/traces/", LlmopsTraceListView.as_view(), name="admin-llmops-traces"),
     path("admin/llmops/traces/<str:trace_id>/", LlmopsTraceDetailView.as_view(), name="admin-llmops-trace-detail"),
     path("admin/llmops/logs/", LlmopsLogsView.as_view(), name="admin-llmops-logs"),
@@ -67,6 +69,7 @@ urlpatterns = [
     path("admin/llmops/evals/datasets/", LlmopsEvalDatasetsView.as_view(), name="admin-llmops-evals-datasets"),
     path("admin/llmops/evals/datasets/<str:name>/", LlmopsEvalDatasetDetailView.as_view(), name="admin-llmops-evals-dataset"),
     path("admin/llmops/evals/dataset-items/", LlmopsEvalDatasetAddView.as_view(), name="admin-llmops-evals-dataset-items"),
+    path("admin/llmops/evals/dataset-items/preview/", LlmopsEvalDatasetPreviewView.as_view(), name="admin-llmops-evals-dataset-preview"),
     path("admin/llmops/evals/experiments/", LlmopsEvalExperimentsView.as_view(), name="admin-llmops-evals-experiments"),
     path("admin/llmops/evals/experiments/compare/", LlmopsEvalCompareView.as_view(), name="admin-llmops-evals-compare"),
     path("admin/llmops/evals/judge/", LlmopsEvalJudgeView.as_view(), name="admin-llmops-evals-judge"),

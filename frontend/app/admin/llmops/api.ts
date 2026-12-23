@@ -15,7 +15,9 @@ export async function send<T>(path: string, method: "POST" | "PATCH", body?: unk
   return value;
 }
 
-export const failText = (cause: unknown) => cause instanceof Error ? cause.message : "요청에 실패했어요.";
+// 연결이 끊기면 fetch 가 TypeError("Failed to fetch")를 낸다.
+export const failText = (cause: unknown) => cause instanceof TypeError ? "서버에 연결하지 못했어요."
+  : cause instanceof Error ? cause.message : "요청에 실패했어요.";
 
 const KST = "Asia/Seoul";
 const numberFormat = new Intl.NumberFormat("ko-KR");
@@ -24,6 +26,9 @@ const timeFormat = new Intl.DateTimeFormat("ko-KR", { timeZone: KST, dateStyle: 
 const dayFormat = new Intl.DateTimeFormat("sv-SE", { timeZone: KST });
 
 export const fmtNum = (value: number | null | undefined) => value == null ? "—" : numberFormat.format(value);
+// 총괄의 1은 모델 호출 1번, 하위 에이전트의 1은 실행 1번이라 숫자에 단위를 붙여 적는다.
+export const usageUnit = (agent: string) => agent === "supervisor" ? "모델 호출" : "실행";
+export const fmtUsage = (agent: string, count: number) => `${usageUnit(agent)} ${fmtNum(count)}`;
 export const fmtCost = (value: number | null | undefined) => value == null ? "—" : `$${costFormat.format(value)}`;
 export const fmtMs = (value: number | null | undefined) => value == null ? "—" : value >= 1000 ? `${(value / 1000).toFixed(1)}초` : `${Math.round(value)}ms`;
 export function fmtTime(value: string | null | undefined): string {
@@ -32,9 +37,22 @@ export function fmtTime(value: string | null | undefined): string {
   return Number.isNaN(date.getTime()) ? value : timeFormat.format(date);
 }
 
+// 알림 기준값의 화면 단위. 서버는 비율을 0~1, 응답 시간을 ms로 저장·비교한다. 두 번째 값은 화면 1이 저장값으로 얼마인지다.
+const ALERT_UNITS: Record<string, [string, number]> = {
+  hourly_cost: ["$", 1], p95_latency: ["초", 1000], error_rate: ["%", 0.01], thumbs_down_rate: ["%", 0.01], jev_reject_rate: ["%", 0.01],
+};
+// 0.07 / 0.01 = 7.000000000000001 같은 부동소수점 꼬리를 자른다.
+const trim = (value: number) => Number(value.toPrecision(12));
+export const alertUnit = (metric: string) => ALERT_UNITS[metric]?.[0] ?? "";
+export const alertStored = (metric: string, shown: number) => trim(shown * (ALERT_UNITS[metric]?.[1] ?? 1));
+export const alertShown = (metric: string, stored: number) => trim(stored / (ALERT_UNITS[metric]?.[1] ?? 1));
+export const fmtAlert = (metric: string, value: number | null | undefined) => value == null ? "—"
+  : metric === "hourly_cost" ? fmtCost(value) : `${costFormat.format(alertShown(metric, value))}${alertUnit(metric)}`;
+
 // Date inputs hold KST calendar days; the backend reads date-only values as UTC days, so send explicit +09:00 bounds.
 export const kstDay = (ms: number) => dayFormat.format(ms);
 export const today = () => kstDay(Date.now());
+export const dayLabel = (date: string) => `${+date.slice(5, 7)}/${+date.slice(8, 10)}`;
 export const daysAgo = (n: number) => kstDay(Date.now() - n * 86400000);
 export const kstRange = (from: string, to: string) => ({ from: `${from}T00:00:00+09:00`, to: `${to}T23:59:59.999+09:00` });
 
@@ -43,6 +61,48 @@ export function keyBlocked(event: { ctrlKey: boolean; metaKey: boolean; altKey: 
   if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return true;
   const target = event.target as { tagName?: string; isContentEditable?: boolean } | null;
   return target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT" || Boolean(target?.isContentEditable);
+}
+
+// 주요 단계만: 내부 단계(미들웨어)와 model·tools·하위 LangGraph 껍데기는 빼고 자식을 가장 가까운 보이는 조상으로 올린다. 오류 단계는 남긴다.
+export function majorSteps<T extends { name: string; level: string | null; children: T[] }>(nodes: T[], top = true): T[] {
+  return nodes.flatMap(node => {
+    const children = majorSteps(node.children, false);
+    const shell = node.name.includes("Middleware") || node.name === "model" || node.name === "tools" || (!top && node.name === "LangGraph");
+    return shell && String(node.level).toUpperCase() !== "ERROR" ? children : [{ ...node, children }];
+  });
+}
+
+// user_id는 "member:…"/"guest:…" 해시다. 그 모양이 아니면(원본 번호·이메일일 수 있다) 보이지 않는다.
+export function userTag(id: string | null | undefined) {
+  const hash = /^(?:member|guest):([0-9a-f]{6})[0-9a-f]*$/.exec(id || "");
+  return hash ? `사용자 ${hash[1]}` : "";
+}
+
+const ROLES = new Map([["system", "지시문"], ["developer", "지시문"], ["user", "사용자"], ["human", "사용자"], ["assistant", "AI"], ["ai", "AI"], ["tool", "도구"], ["function", "도구"]]);
+type RawMessage = { role?: unknown; type?: unknown; content?: unknown; tool_calls?: { name: string; args?: unknown }[] };
+export type Message = { role: string; text: string; calls: { name: string; args: string }[] };
+
+// 입출력이 메시지 목록(Langfuse의 role, LangChain의 type)이면 역할별 글로. 아니면 null(JSON 상자).
+export function messagesOf(value: unknown): Message[] | null {
+  let data = value;
+  if (typeof data === "string") {
+    try { data = JSON.parse(data); } catch { return null; }
+  }
+  const row = data as (RawMessage & { messages?: unknown }) | null;
+  const list = (Array.isArray(data) ? data : Array.isArray(row?.messages) ? row.messages : [row]) as (RawMessage | null)[];
+  const messages = list.map(item => {
+    const role = ROLES.get(String(item?.role ?? item?.type));
+    if (!role || item?.content === undefined) return null;
+    const content = item.content;
+    return {
+      role,
+      text: Array.isArray(content)
+        ? content.map(block => typeof block === "string" ? block : (block as { text?: string } | null)?.text ?? "").filter(Boolean).join("\n")
+        : show(content),
+      calls: (item.tool_calls ?? []).map(call => ({ name: call.name, args: show(call.args) })),
+    };
+  });
+  return messages.length && messages.every(Boolean) ? messages as Message[] : null;
 }
 
 // Langfuse stores some inputs as JSON strings; show objects pretty-printed (Hangul as is), anything else untouched.

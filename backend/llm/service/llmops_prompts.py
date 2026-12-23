@@ -73,8 +73,7 @@ def _updated(row):
     return row.get("updatedAt") or row.get("createdAt") or row.get("lastUpdatedAt") or ""
 
 
-def _stats(params):
-    start, end = lf.period(params)
+def _stats(start, end):
     obs, trunc_o = lf.observations(start, end, fields="core,basic,time,model,usage,prompt,metrics,trace_context")
     score_rows, trunc_s = lf.scores(start, end)
     feedback = lf._feedback_map(score_rows)
@@ -111,7 +110,8 @@ def _version_metrics(st):
 
 def catalog(params):
     listed, trunc_p = lf._paged_offset("/api/public/v2/prompts", {"limit": lf.PAGE_SIZE})
-    stats, trunc_s, project_id = _stats(params)
+    start, end = lf.period(params)
+    stats, trunc_s, project_id = _stats(start, end)
     results = []
     for item in listed:
         name = item.get("name") or ""
@@ -148,7 +148,8 @@ def catalog(params):
             "langfuse_url": lf.prompt_url(project_id, name),
         })
     results.sort(key=lambda row: row["name"])
-    return {"configured": True, "results": results, "truncated": trunc_p or trunc_s}
+    return {"configured": True, "results": results, "truncated": trunc_p or trunc_s,
+            "from": lf._iso(start), "to": lf._iso(end)}  # 호출·비용을 센 실제 구간
 
 
 def detail(params):
@@ -160,7 +161,7 @@ def detail(params):
     versions = meta.get("versions") or []
     if isinstance(versions, int):
         versions = [versions]
-    stats, trunc, project_id = _stats(params)
+    stats, trunc, project_id = _stats(*lf.period(params))
     rows = []
     production = None
     for version in versions:
@@ -375,10 +376,10 @@ def _invoke(model, messages):
 
 def _guard_run():
     if not _enabled():
-        raise PromptError("플레이그라운드가 꺼져 있습니다.", 403)
+        raise PromptError("프롬프트 시험이 꺼져 있습니다.", 403)
     cap = _cap()
     if cap <= 0:
-        raise PromptError("플레이그라운드 일 비용 상한이 없습니다.", 403)
+        raise PromptError("프롬프트 시험의 일 비용 상한이 없습니다.", 403)
     return cap
 
 
@@ -401,7 +402,7 @@ def _run_reserved(model, messages, cap):
     try:
         token = llmops_budget.reserve(PLAY_SCOPE, _max_cost(model, messages), cap)
     except llmops_budget.BudgetExceeded as exc:
-        raise PromptError("플레이그라운드 일 비용 상한에 도달했습니다.", 429) from exc
+        raise PromptError("프롬프트 시험의 일 비용 상한에 도달했습니다.", 429) from exc
     actual = 0
     try:
         one = _run_once(model, messages)
@@ -463,7 +464,7 @@ def run_playground(user, payload):
                 try:
                     tokens.append(llmops_budget.reserve(PLAY_SCOPE, cost, cap))
                 except llmops_budget.BudgetExceeded as exc:
-                    raise PromptError("플레이그라운드 일 비용 상한에 도달했습니다.", 429) from exc
+                    raise PromptError("프롬프트 시험의 일 비용 상한에 도달했습니다.", 429) from exc
             for index, (ver, compiled, messages, _cost) in enumerate(pending):
                 actual = 0
                 try:

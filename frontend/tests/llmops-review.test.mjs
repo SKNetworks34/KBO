@@ -41,7 +41,7 @@ test("evals shortcuts are guarded and verdict saves cannot overlap", () => {
 });
 
 test("trace detail or queue failures keep the list and show an alert with retry", () => {
-  const page = read("../app/admin/llmops/page.tsx");
+  const page = read("../app/admin/llmops/dashboard.tsx");
   const detailEffect = page.slice(page.indexOf("const id = traces[selected]"), page.indexOf("window.addEventListener"));
   assert.doesNotMatch(detailEffect, /fail\(|setKind/);
   assert.match(page, /setPanelError\(\{ text/);
@@ -53,9 +53,9 @@ test("ops confirms rule deletion and the chart has text alternatives", () => {
   const page = read("../app/admin/llmops/ops/page.tsx");
   assert.match(page, /window\.confirm/);
   const ui = read("../app/admin/llmops/ui.tsx");
-  assert.match(ui, /<title>\{describe\(point\)\}<\/title>/);
-  assert.match(ui, /srOnly/);
-  assert.match(read("../app/admin/llmops/page.tsx"), /<BarChart points=\{pts\(point => point\.traces\)\}/);
+  assert.match(ui, /title=\{describe\(point\)\}/);
+  assert.match(ui, /표로 보기/);
+  assert.match(read("../app/admin/llmops/overview.tsx"), /<BarChart points=/);
 });
 
 test("promote confirmation uses native dialog", () => {

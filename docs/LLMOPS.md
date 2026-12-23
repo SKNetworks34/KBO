@@ -70,6 +70,93 @@ docker compose -f docker-compose.langfuse.yml --env-file .env.langfuse down
 
 질문·답변 원문이 로컬 Langfuse에 저장될 수 있다. 공용/클라우드로 보내지 말고, 로컬 인스턴스와 접근 권한을 제한한다. 피드백 레코드에는 기존처럼 private 프롬프트·도구 인자를 넣지 않으며 `trace_id`만 메타데이터에 추가한다.
 
+## 개인정보 자동 라벨링
+
+대화의 질문·답변에 개인정보가 있는지 규칙과 로컬 모델로 판정해 Langfuse score `pii_status`(없음/가림/확인 필요)로 남긴다. 찾은 값은 저장하지 않고 comment에는 종류별 개수만 넣는다. LLMOps "사용자 대화" 목록과 상세에 라벨이 작게 보이고, 라벨이 없으면 아무것도 표시하지 않는다.
+
+### 라벨러 실행
+
+```bash
+python3 -m venv tools/pii-labeler/.venv
+tools/pii-labeler/.venv/bin/pip install -r tools/pii-labeler/requirements.txt
+tools/pii-labeler/.venv/bin/python tools/pii-labeler/server.py
+```
+
+torch/transformers는 `backend/requirements.txt`에 넣지 않는다. 첫 실행 때 공개 모델 `Prakani-Harness/privacy-filter-korean`(Apache-2.0)을 revision `e3706081aa61d8e49db75cd3f733bfa1ea074eb3`로 고정해 내려받는다. 앱 `.env`에 `LLMOPS_PII_URL=http://127.0.0.1:8765`를 넣는다. 원문을 보내므로 https나 사설·로컬 주소만 받는다.
+
+backend가 Docker면 컨테이너의 `127.0.0.1`은 호스트가 아니다. 라벨러를 `PII_HOST=0.0.0.0`로 띄우고 `LLMOPS_PII_URL=http://host.docker.internal:8765`를 쓸 수 있지만, 라벨러에는 인증이 없으므로 외부에 열지 않는다.
+
+| 환경변수 | 읽는 곳 | 뜻 |
+|---|---|---|
+| `LLMOPS_PII_URL` | backend | 라벨러 주소. 비우면 규칙만 쓰고 상태는 "확인 필요" |
+| `PII_MODEL`, `PII_REVISION` | 라벨러 | 다른 모델·revision |
+| `PII_HOST`, `PII_PORT` | 라벨러 | 기본 `127.0.0.1`, `8765` |
+
+### 라벨 붙이기
+
+```bash
+cd backend && python manage.py label_pii --days 1 --limit 50 --dry-run
+cd backend && python manage.py label_pii --days 1 --limit 50
+```
+
+score id가 `pii-status-<trace_id>`로 고정이라 다시 돌려도 중복되지 않는다. 라벨러에 연결할 수 없으면 아무것도 쓰지 않고 이유를 알린다. 도중에 모델 호출이 실패한 대화는 건너뛴다. 자동 일정은 넣지 않았다.
+
+### 자동과 사람의 역할
+
+- 자동: 이메일·전화·주민등록번호·카드(Luhn 확인)·차량번호·자주 붙여 넣는 비밀키는 규칙으로, 이름·주소·계좌번호·링크는 모델로 가린다. 모델이 조각낸 구간은 같은 종류가 붙어 있거나 사이가 공백·쉼표뿐이면 하나로 잇는다.
+- 야구 예외: DB의 선수·구장 이름, 구장 주소("서울 송파구 …"처럼 줄인 형태 포함), "문학구장" 같은 앱의 구장 별칭 안에 든 부분은 모델이 어떤 종류로 보든 가리지 않고 `kept`로 표시한다. 그보다 긴 부분은 가린다. 날짜는 경기 날짜와 구분할 수 없어 가리지 않고 표시만 한다.
+- 사람: "확인 필요"인 대화는 직접 본다. 모델 꺼짐·실패, 공개 이름이 있음, 점수가 낮음, 사람을 가리키는 말(이름은, 성함, 저는 …이고, 친구, 받는 사람, 예금주 등)이 있는데 가린 이름이 없음, 건강 관련 말(당뇨, 임신, 장애, 수술, 복용 등)이 있을 때다.
+
+### 대화를 데이터셋에 추가
+
+"사용자 대화" 상세나 "평가 > 검수"의 "데이터셋에 추가"를 누르면 질문과 앞 대화(최근 4개)를 가린 글과 표시 위치, 분류 모델 판정을 미리 보여 준다. 원문은 보내지 않는다. 사람이 글을 고치고 정답을 확인한 뒤 "개인정보가 남아 있지 않은지 확인했어요"를 체크해야 저장된다(서버도 검사). 저장할 때 받은 글을 다시 한 번 가린다.
+
+- 용도: 분류 모델용(`kbo-user-classifier`, 정답은 `evaluation/seed.json`과 같은 `guard`·`capabilities`·`course_request`), 답변용(`kbo-user-answer`, 정답은 필수 포함 내용). 기존 평가 문항 파일과 섞지 않는다.
+- 구분: 학습용/시험용. metadata에 구분·개인정보 라벨·종류별 개수·검토자 해시·대화 번호·분류 판정을 고쳤는지를 남긴다. 같은 대화를 다시 저장하면 덮어쓴다.
+- 분류 모델용 데이터셋은 답변 실험 대상이 아니다.
+- API: `POST /api/admin/llmops/evals/dataset-items/preview/` `{trace_id}`, `POST /api/admin/llmops/evals/dataset-items/` `{trace_id, purpose, split, question, history, expected, pii_confirmed}`.
+
+### 한계
+
+- 규칙과 모델 모두 이름·주소 등을 놓칠 수 있다. 익명화를 보장하지 않는다.
+- 선수·구장 이름과 같은 일반인 이름은 `kept`로 남고 "확인 필요"가 된다. 선수 이름이 더 긴 일반인 이름의 일부면 그 부분은 남는다.
+- 선수 명단(`Player`)이 비어 있으면 야구 예외에서 선수 이름이 빠져 선수 이름도 가려진다. `label_pii` 출력과 데이터셋 미리보기가 "선수 명단이 비어 있어 선수 이름도 가려져요"라고 알린다.
+- 모델이 이름을 통째로 놓칠 수 있다. 단서가 있으면 "확인 필요"로만 알린다(이름을 추측해 가리지 않는다).
+- 건강 정보는 가리지 않는다. 모델에 그 종류가 없어 관련 말이 있으면 "확인 필요"로만 알린다.
+- 한국어 모델에는 비밀값 라벨이 없어, 비밀값은 규칙에 있는 키 모양만 가린다.
+- 구장 대표전화처럼 공개된 번호도 전화번호로 가린다.
+- Langfuse 원본 추적은 이메일·전화·주민등록번호만 가린다. 라벨러는 원본 추적을 바꾸지 않는다.
+
+추후: 쌓인 데이터로 해당 모델을 파인튜닝해 고도화할 예정.
+
+## 에이전트 탭과 질문 분류 탭
+
+두 탭은 선택한 기간의 추적을 조회만 하며 모델을 부르지 않는다. "에이전트"(`GET /api/admin/llmops/agents/?from&to`)는 에이전트별 사용, "질문 분류"(`GET /api/admin/llmops/classifier/?from&to`)는 분류 모델 사용과 정답률이다.
+
+### 에이전트
+
+- 7개 에이전트를 모두 나열하고 안 쓰인 것은 0으로 흐리게 보인다. 고른 에이전트는 주소 `agent=` 에 남고, 기본은 비용이 가장 큰 에이전트다.
+- 총괄은 모델 호출 1번, 하위 에이전트는 실행 1번이 단위라 숫자에 "모델 호출 29"·"실행 2"처럼 붙여 적고, 횟수·응답 시간을 서로 비교하지 않는다. 캐시 적중률은 토큰 합 기준.
+- 날짜별 호출·비용은 KST 날짜다. 하위 에이전트의 비용은 그 실행이 시작한 날에 센다.
+- 최근 대화 5개의 걸린 시간은 그 대화에서 그 에이전트가 쓴 시간이다(동시에 돈 실행의 겹친 시간은 한 번).
+- 프롬프트는 `frontend/lib/tool-labels.ts` 의 `AGENT_PROMPTS`·`PROMPT_LABELS` 로 묶는다.
+- 캐시 절감액(추정)은 "개요" 탭의 캐시 적중률 옆에 있다: 호출마다 (캐시 읽기+저장 토큰) × 일반 입력 단가 − 캐시 비용. 단가는 추적의 입력 비용/토큰(없으면 같은 모델의 다른 호출)에서만 구하고, 못 구한 호출은 빼고 개수를 알린다.
+
+### 질문 분류
+
+- 실행 수·응답 시간은 `TypeSafeClassifier` 관측, 허용·거절·질문 종류·코스 요청은 `jev_decision`. 분류 모델 비용은 추적에 없어 "기록 안 됨".
+- 판정이 애매한 질문: 허용 확률이나 질문 종류 점수가 선택 기준 0.5에서 0.1 안쪽인 대화 최대 20개. 거절한 대화는 허용 확률만 본다(그때는 질문 종류를 고르지 않는다).
+
+### 정답률 가져오기
+
+평가 실행은 유료라 화면에 버튼이 없다. `backend/llm/v2/evaluation/README.md`대로 돌린 `run.py jev` 결과 파일을 한꺼번에 가져온다(한 번에 5문항이라 여러 개).
+
+```bash
+cd backend && python manage.py import_eval_scores --input /path/jev-1.json /path/jev-2.json
+```
+
+같은 문항은 성공한 실행 중 가장 최근 것을 쓰고, 다시 가져오면 저장된 점수를 통째로 바꾼다. 측정일은 파일 수정 시각이니 옮길 때 유지한다(`cp -p`).
+
 ## 평가 후보 내보내기
 
 👎만 JSONL로 쓴다. 각 줄 `"status": "needs-review"`. 골든/평가 정답 파일에 자동으로 넣지 않는다.
@@ -92,16 +179,24 @@ cd backend && python manage.py queue_feedback_reviews
 
 2. 검수는 Langfuse UI의 어노테이션 큐에서 사람이 한다. 앱이나 명령이 답을 채점하거나 정답을 만들지 않는다.
 
-3. 사람이 `review_verdict`를 매긴 trace만 데이터셋에 넣는다. input은 질문 스냅샷, metadata는 verdict·reason·trace_id·version이다. `expected_output`은 넣지 않는다. item id는 trace_id 기반이라 재실행해도 같은 항목을 upsert한다. 검수 안 된 항목은 넣지 않는다.
+3. 사람이 `review_verdict`를 매긴 trace만 데이터셋에 넣는다. input은 개인정보를 가린 질문, metadata는 verdict·reason·trace_id·version과 개인정보 라벨·종류별 개수다. `expected_output`은 넣지 않는다. item id는 trace_id 기반이라 재실행해도 같은 항목을 upsert한다. 검수 안 된 항목은 넣지 않는다. 질문에 개인정보가 남아 있지 않은지 확인한 뒤 `--pii-confirmed`를 붙여야 저장한다(없으면 아무것도 쓰지 않는다). 라벨러가 꺼져 있으면 이름·주소는 가려지지 않는다고 알린다.
 
 ```bash
-cd backend && python manage.py sync_review_dataset
+cd backend && python manage.py sync_review_dataset --pii-confirmed
 # 이름 변경: --queue feedback-review --dataset kbo-feedback-reviewed
 ```
 
 수정 전후 실험(`run_experiment`)과 LLM 채점은 크레딧 충전 후 다음 단계다.
 
 실험·judge 주의: 실험은 외부 API(검색·지도 등 도구)를 **실제 호출함(비용·쿼터)**. 공유 증거 캐시(`evidence_memory`)는 읽기만 하고 쓰지 않는다. 비용은 `llmops_budget`의 `experiment`/`judge` 일 상한으로 예약·정산하며, 단가를 모르는 모델은 비용을 `None`으로 표시한다. 점수는 judge(`LLMOPS_JUDGE_ENABLED`)가 켜져야 생기고, 없으면 `llmops_experiment`는 exit 2(평가 불가)로 끝난다. 기준선은 로컬 기록이 없으면 Langfuse experiments `list_items`에서 읽는다.
+
+## 알림 탭
+
+"알림" 탭(`/admin/llmops/ops`)은 이상 감지, 알림 규칙, 발송 이력만 둔다. 이상 감지의 "평소 대비(배)"는 직전 7일 중앙값의 몇 배부터 이상으로 칠지다. 아쉬워요·답변 거절·오류 질문의 "문제 질문 묶음"은 "사용자 대화" 탭에 접혀 있고, "새로 묶기"로 다시 계산한다.
+
+### 알림 규칙
+
+기준값은 화면에서 비율 지표(오류율·아쉬워요 비율·답변 거절률)는 %, 느린 응답은 초, 시간당 비용은 $로 넣는다. API와 저장 값은 0~1·ms·USD 그대로다. 비율 지표의 기준값이 0 이상 1 미만이 아니면 저장을 거절하고, 이미 저장된 규칙은 그대로 읽힌다. 웹훅 문장도 화면과 같은 이름과 단위로 보낸다.
 
 ## 프롬프트 관리
 
@@ -115,6 +210,18 @@ cd backend && python manage.py sync_prompts --label production
 `--dry-run`은 올리거나 새 버전을 만들 이름만 출력한다. 저장된 최신 내용이 코드 fallback과 같으면 새 버전을 만들지 않는다. `--label`은 그 라벨만 붙인다. 이미 어떤 버전에 `production`이 있으면 이후 업로드는 `production`을 옮기지 않는다. 첫 업로드 때만 `production`이 붙는다. 롤백은 Langfuse UI에서 이전 버전에 `production`을 다시 붙인다. 런타임 캐시는 60초다.
 
 generation에는 역할 프롬프트 객체를 `langfuse_prompt` metadata로 넘겨 이름·버전을 연결한다. 한 호출에 공통 규칙과 역할 규칙이 같이 들어가도 generation에는 역할 프롬프트 하나를 연결한다.
+
+프롬프트 목록의 호출·비용·아쉬워요는 `catalog` API가 돌려주는 `from`~`to`(기본 최근 7일) 기준이고, 화면에 그 기간을 적는다.
+
+## 꺼져 있는 기능 켜기
+
+화면에 "꺼져 있어요"라고 나오는 기능은 backend 환경 변수로 켠다. 셋 다 기본은 꺼짐이고 모델 비용이 든다.
+
+| 기능 | 환경 변수 |
+|---|---|
+| 평가 > 실험 | `LLMOPS_EXPERIMENT_ENABLED=1`, `LLMOPS_EXPERIMENT_DAILY_BUDGET`(하루 상한 USD, 0이면 실행이 거절됨) |
+| 평가 > 자동 채점 | `LLMOPS_JUDGE_ENABLED=1`, `LLMOPS_JUDGE_SAMPLE_RATE`(0~1, 0이면 채점할 대화가 없음), `LLMOPS_JUDGE_DAILY_BUDGET`(하루 상한 USD, 0이면 채점이 거절됨) |
+| 프롬프트 시험 | `LLMOPS_PLAYGROUND_ENABLED=1`, `LLMOPS_PLAYGROUND_DAILY_USD`(하루 상한 USD, 0보다 커야 실행됨) |
 
 ## 컨텍스트 추적 범위
 

@@ -1,26 +1,28 @@
 .back { composes: back from "../page.module.css"; }
-.header { composes: header from "../page.module.css"; }
+.detailHead { composes: detailHead from "../page.module.css"; margin: 12px 0 16px; }
 .muted { composes: muted from "../page.module.css"; }
 .filters { composes: filters from "../page.module.css"; }
-.table { composes: table from "../page.module.css"; }
 .btn { composes: btn from "../page.module.css"; }
 .status { composes: status from "../page.module.css"; }
 .error { composes: error from "../page.module.css"; }
+.promptName { display: block; min-width: 150px; word-break: keep-all; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
-.filters label, .stack { display: grid; gap: 6px; color: #354359; font-size: 13px; font-weight: 600; }
-.filters input, .filters select, .stack input, .stack select, .stack textarea { min-height: 44px; padding: 8px 10px; border: 1px solid #cbdcf5; border-radius: 8px; font: inherit; background: var(--background); }
+.stack { display: grid; gap: 6px; color: #354359; font-size: 13px; font-weight: 600; }
+.stack input, .stack select, .stack textarea { min-height: 44px; padding: 8px 10px; border: 1px solid #cbdcf5; border-radius: 8px; font: inherit; background: var(--background); }
 .stack textarea { min-height: 180px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 .split { display: grid; grid-template-columns: minmax(220px, 280px) 1fr; gap: 16px; }
 .versions { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
-.versions button { width: 100%; text-align: left; background: var(--background); color: var(--foreground); border-color: var(--border); }
+.versions button { width: 100%; white-space: normal; text-align: left; background: var(--background); color: var(--foreground); border-color: var(--border); }
 .versions button[aria-current="true"] { border-color: var(--blue); background: #eef4ff; }
 .pre { margin: 8px 0; padding: 12px; background: var(--soft); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; max-height: 420px; overflow: auto; }
-.diff { width: 100%; border-collapse: collapse; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-.diff td { padding: 2px 8px; vertical-align: top; white-space: pre-wrap; }
+.diff { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.diff td { padding: 2px 8px; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; }
 .diff .delete { background: #fdecee; }
 .diff .insert { background: #e8f6ec; }
-.dialog { width: min(860px, calc(100% - 32px)); max-height: 90vh; overflow: auto; background: var(--background); color: var(--foreground); border-radius: 12px; padding: 20px; border: 1px solid var(--border); }
+.dialog { width: min(860px, calc(100% - 32px)); max-height: 90vh; margin: auto; overflow: auto; background: var(--background); color: var(--foreground); border-radius: 12px; padding: 20px; border: 1px solid var(--border); }
 .dialog::backdrop { background: #0f172a66; }
 .warn { padding: 12px 14px; border: 1px solid #e2c48a; border-radius: 8px; background: #fff8ea; color: #7a5410; }
 .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 @media (max-width: 800px) { .split, .compare { grid-template-columns: 1fr; } }
+/* 좁은 화면에서 이름·버전·라벨·호출이 스크롤 없이 보이게 한다. 수정 시각은 상세에 있다. */
+@media (max-width: 640px) { .updated { display: none; } .promptList table :is(th, td) { padding: 8px 6px; font-size: 12px; } .promptList td + td { white-space: nowrap; } .promptName { min-width: 130px; } }
