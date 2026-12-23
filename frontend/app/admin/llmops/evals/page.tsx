@@ -225,7 +225,7 @@ export default function LlmopsEvalsPage() {
       </div> : claimable ? <button type="button" className={shared.primary} disabled={busy} onClick={() => void start()}>검수 시작</button>
         : !busy && <p className={shared.muted}>{queue.pending > 0 ? "다른 관리자가 검수 중이에요." : "대기 중인 검수 항목이 없어요."}</p>}
       {item && addingFor === item.trace_id && <DatasetForm key={item.trace_id} traceId={item.trace_id} onClose={() => { setAddingFor(""); datasetButton.current?.focus(); }} />}
-      <div className={styles.row} role="group" aria-labelledby="auto-queue">
+      <div className={`${styles.row} ${shared.choices}`} role="group" aria-labelledby="auto-queue">
         <strong id="auto-queue" className={shared.muted}>자동 추가</strong>
         {Object.entries(queue.rules).map(([name, rule]) =>
           <label key={name}><input type="checkbox" checked={rule.enabled} onChange={event => {

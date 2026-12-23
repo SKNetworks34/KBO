@@ -4,7 +4,7 @@
 .up { color: #0f7a3a; font-weight: 700; }
 .down { color: #b42318; font-weight: 700; }
 .panel { padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--background); }
-.panel textarea { width: 100%; min-height: 100px; margin: 8px 0; padding: 8px 10px; border: 1px solid #cbdcf5; border-radius: 8px; font: inherit; background: var(--background); }
+.panel textarea { width: 100%; min-height: 100px; margin: 8px 0; padding: 8px 10px; border: 1px solid #7b8798; border-radius: 8px; font: inherit; background: var(--background); }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 8px 0; }
 .note { margin-bottom: 8px; }
 @media (max-width: 800px) { .split { grid-template-columns: minmax(0, 1fr); } }

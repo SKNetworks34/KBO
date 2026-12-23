@@ -8,7 +8,7 @@
 .promptName { display: block; min-width: 150px; word-break: keep-all; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
 .stack { display: grid; gap: 6px; color: #354359; font-size: 13px; font-weight: 600; }
-.stack input, .stack select, .stack textarea { min-height: 44px; padding: 8px 10px; border: 1px solid #cbdcf5; border-radius: 8px; font: inherit; background: var(--background); }
+.stack input, .stack select, .stack textarea { min-height: 44px; padding: 8px 10px; border: 1px solid #7b8798; border-radius: 8px; font: inherit; background: var(--background); }
 .stack textarea { min-height: 180px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 .split { display: grid; grid-template-columns: minmax(220px, 280px) 1fr; gap: 16px; }
 .versions { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }
@@ -29,4 +29,4 @@
 .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 @media (max-width: 800px) { .split, .compare { grid-template-columns: 1fr; } }
 /* 좁은 화면에서 이름·버전·라벨·호출이 스크롤 없이 보이게 한다. 수정 시각은 상세에 있다. */
-@media (max-width: 640px) { .updated { display: none; } .promptList table :is(th, td) { padding: 8px 6px; font-size: 12px; } .promptList td + td { white-space: nowrap; } .promptName { min-width: 130px; } }
+@media (max-width: 640px) { .promptList table td > a { display: inline-flex; align-items: center; min-height: 44px; } .updated { display: none; } .promptList table :is(th, td) { padding: 8px 6px; font-size: 12px; } .promptList td + td { white-space: nowrap; } .promptName { min-width: 130px; } }
