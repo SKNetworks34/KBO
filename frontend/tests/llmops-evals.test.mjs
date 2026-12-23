@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { ApiError, deferred, screen, text, within } from "./fixtures/llmops-screen.mjs";
+import { ApiError, deferred, screen, within } from "./fixtures/llmops-screen.mjs";
 
 const page = readFileSync(new URL("../app/admin/llmops/evals/page.tsx", import.meta.url), "utf8");
 

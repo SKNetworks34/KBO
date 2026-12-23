@@ -25,7 +25,7 @@ export const expand = (node, names) => Array.isArray(node) ? node.map(item => ex
 export function screen(file, { server = () => { throw new Error("no server"); }, url = "/admin/llmops", props = {}, component = "default" } = {}) {
   let slots = [], cursor = 0, dirty = false, tree = null;
   const pending = new Map();
-  const React = {
+  const hooks = {
     useState(initial) {
       const index = cursor++;
       const slot = slots[index] ??= { value: typeof initial === "function" ? initial() : initial };
@@ -41,7 +41,7 @@ export function screen(file, { server = () => { throw new Error("no server"); },
       if (!slots[index] || changed(slots[index].deps, deps)) slots[index] = { deps, value: make() };
       return slots[index].value;
     },
-    useCallback(fn, deps) { return React.useMemo(() => fn, deps); },
+    useCallback(fn, deps) { return hooks.useMemo(() => fn, deps); },
     useEffect(run, deps) {
       const index = cursor++, old = slots[index];
       if (old && !changed(old.deps, deps)) return;
@@ -76,7 +76,7 @@ export function screen(file, { server = () => { throw new Error("no server"); },
   const request = async (method, path, body) => { calls.push({ method, path, body }); return server(method, path, body); };
 
   const mocks = {
-    react: React,
+    react: hooks,
     "react/jsx-runtime": { jsx, jsxs: jsx, Fragment: "Fragment" },
     "react-dom": { createPortal: children => children },
     "next/link": { __esModule: true, default: "a" },
@@ -98,11 +98,11 @@ export function screen(file, { server = () => { throw new Error("no server"); },
       if (!id.startsWith(".") && !id.startsWith("@/")) return require(id);
       const base = id.startsWith("@/") ? new URL(id.slice(2), frontend) : new URL(id, path);
       const found = [".tsx", ".ts"].map(ext => new URL(base.href + ext)).find(candidate => existsSync(candidate));
-      const module = load(found);
+      const dependency = load(found);
       // api.ts 의 실제 도우미는 그대로 두고 요청만 가짜로 바꾼다.
       return found.pathname.endsWith("/admin/llmops/api.ts")
-        ? { ...module, load: path_ => request("GET", path_), send: (path_, method, body) => request(method, path_, body) }
-        : module;
+        ? { ...dependency, load: path_ => request("GET", path_), send: (path_, method, body) => request(method, path_, body) }
+        : dependency;
     }, loaded, loaded.exports);
     cache.set(path.href, loaded.exports);
     return loaded.exports;
