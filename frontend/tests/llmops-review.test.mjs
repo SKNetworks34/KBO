@@ -7,7 +7,7 @@ import { screen } from "./fixtures/llmops-screen.mjs";
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 const source = read("../app/admin/llmops/api.ts").replace(/^import .*$/gm, "").replace(/export async function load[\s\S]*?\n}\n\nexport async function send[\s\S]*?\n}\n/, "");
 const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText.replace(/export /g, "");
-const api = new Function(compiled + "\nreturn { fmtNum, fmtCost, fmtMs, fmtTime, kstDay, kstRange, keyBlocked, today, daysAgo, validRange, rangeProblem, readRange, messagesOf };")();
+const api = new Function(compiled + "\nreturn { fmtNum, fmtCost, fmtMs, fmtTime, kstDay, kstRange, keyBlocked, today, daysAgo, validRange, rangeProblem, readRange, messagesOf, usageUnit };")();
 const day = api.daysAgo;
 
 test("number, cost, latency and time formats", () => {
@@ -112,6 +112,10 @@ test("a date that is not applied is explained after leaving the field", async ()
   await controls.change(inputs()[0], "0020-12-17"); // 다시 치면 벗어날 때까지 감춘다
   assert.equal(hint(), undefined);
   assert.equal(inputs()[0].props["aria-describedby"], undefined);
+});
+
+test("unknown-agent usage counts model calls, like the supervisor", () => {
+  assert.deepEqual(["supervisor", "unknown", "ask_baseball"].map(api.usageUnit), ["모델 호출", "모델 호출", "실행"]);
 });
 
 test("an out-of-contract range in the address falls back to the last 7 days", async () => {
