@@ -33,7 +33,7 @@ function Marked({ turn }: { turn: Turn }) {
 // 이름을 놓쳤을 수 있거나 모델이 꺼진 글은 사람이 꼭 읽게 표시한다.
 const title = (text: string, turn: Turn) => <span>{text} {turn.status === "check" && <span className={styles.chip}>확인 필요</span>}</span>;
 
-// 가린 표시가 붙은 글을 한 번만 보이고, [고치기]를 누르면 같은 자리가 입력칸이 된다.
+// 가린 표시가 붙은 글을 한 번만 보이고, [수정]을 누르면 같은 자리가 입력칸이 된다.
 // short 인 긴 글은 앞부분만 보인다. "확인 필요"인 글은 언제나 다 보인다.
 function TextField({ label, name, turn, value, onChange, short, required, maxLength }: {
   label: string; name: string; turn: Turn; value: string; onChange: (text: string) => void; short?: boolean; required?: boolean; maxLength: number;
@@ -44,7 +44,7 @@ function TextField({ label, name, turn, value, onChange, short, required, maxLen
     <textarea autoFocus={editing} rows={3} required={required} maxLength={maxLength} value={value} onChange={event => onChange(event.target.value)} /></label>;
   const long = short && turn.status !== "check" && (turn.text.length > 120 || turn.text.split("\n").length > 3);
   return <div>
-    <div className={styles.fieldHead}>{title(label, turn)}<button type="button" aria-label={`${name} 고치기`} onClick={() => setEditing(true)}>고치기</button></div>
+    <div className={styles.fieldHead}>{title(label, turn)}<button type="button" aria-label={`${name} 수정`} onClick={() => setEditing(true)}>수정</button></div>
     <p className={long && !full ? `${styles.marked} ${styles.clamp}` : styles.marked}><Marked turn={turn} /></p>
     {long && <button type="button" aria-expanded={full} onClick={() => setFull(open => !open)}>{full ? "접기" : "전체 보기"}</button>}
   </div>;
@@ -120,7 +120,7 @@ export function DatasetForm({ traceId, onClose }: { traceId: string; onClose: ()
         {Object.entries(PURPOSES).map(([value, label]) => <label key={value}>
           <input type="radio" name="purpose" checked={purpose === value} onChange={() => { setPurpose(value); setNotice(""); }} />{label}</label>)}
       </div></fieldset>
-      <h3 className={styles.step}>① 글 확인</h3>
+      <h3 className={styles.step}>① 내용 확인</h3>
       {!preview.model && <p className={styles.error}>개인정보 분류 모델이 꺼져 있어 이름과 주소는 가려지지 않았을 수 있어요. 직접 확인해 주세요.</p>}
       {preview.model && preview.roster_empty && <p className={styles.error}>선수 명단이 비어 있어 선수 이름도 가려져요.</p>}
       <p className={styles.muted}>[이름]처럼 가린 글이에요. 남은 개인정보가 있으면 고쳐 주세요. 앞 대화를 고쳐서 비우면 저장에서 빠져요.</p>
@@ -144,10 +144,10 @@ export function DatasetForm({ traceId, onClose }: { traceId: string; onClose: ()
         <label>코스 요청<select disabled={rejected} value={rejected ? "NONE" : expected.course_request} onChange={event => edited(() => setExpected(row => ({ ...row, course_request: event.target.value })))}>
           {Object.entries(COURSES).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
         </select></label>
-      </> : <label>꼭 들어가야 할 내용 (한 줄에 하나씩, 20줄까지)
+      </> : <label>필수 포함 내용 (한 줄에 하나씩, 20줄까지)
         <textarea rows={4} required value={required} onChange={event => edited(() => setRequired(event.target.value))} /></label>}
       <h3 className={styles.step}>③ 저장</h3>
-      <fieldset><legend>학습용인지 시험용인지</legend><div className={styles.choices}>
+      <fieldset><legend>구분</legend><div className={styles.choices}>
         {Object.entries(SPLITS).map(([value, label]) => <label key={value}>
           <input type="radio" name="split" required checked={split === value} onChange={() => { setSplit(value); setNotice(""); }} />{label}</label>)}
       </div></fieldset>

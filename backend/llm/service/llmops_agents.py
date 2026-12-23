@@ -1,4 +1,4 @@
-"""LLMOps "에이전트" 탭(에이전트별 사용)과 "질문 분류" 탭(분류 모델의 실제 사용·아슬아슬한 판정·시험 점수)."""
+"""LLMOps "에이전트" 탭(에이전트별 사용)과 "질문 분류" 탭(분류 모델 사용·판정이 애매한 질문·정답률)."""
 import json
 from collections import Counter, defaultdict
 from pathlib import Path

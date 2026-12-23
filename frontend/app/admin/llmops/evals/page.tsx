@@ -163,7 +163,7 @@ export default function LlmopsEvalsPage() {
         <div className={styles.progress} aria-hidden="true"><span style={{ width: `${Math.round(queue.progress * 100)}%` }} /></div>
       </>}
       <div className={styles.row} role="group" aria-labelledby="auto-queue">
-        <strong id="auto-queue" className={shared.muted}>자동 담기</strong>
+        <strong id="auto-queue" className={shared.muted}>자동 추가</strong>
         {Object.entries(queue.rules).map(([name, rule]) =>
           <label key={name}><input type="checkbox" checked={rule.enabled} onChange={event => {
             const rules = { ...queue.rules, [name]: { ...rule, enabled: event.target.checked } };
@@ -198,8 +198,8 @@ export default function LlmopsEvalsPage() {
         <label>데이터셋 <select value={dataset} onChange={event => setDataset(event.target.value)}>{(datasets || [{ name: dataset }]).map(row => <option key={row.name} value={row.name}>{datasetLabel(row.name)}</option>)}</select></label>
       </div>
       {items && (!items.length ? <>
-        <p className={shared.muted}>아직 담긴 항목이 없어요.</p>
-        <Link href="/admin/llmops?tab=traces" className={shared.btn}>대화에서 추가하기</Link>
+        <p className={shared.muted}>아직 추가한 항목이 없어요.</p>
+        <Link href="/admin/llmops?tab=traces" className={shared.btn}>대화에서 추가</Link>
       </> : <Table label="데이터셋 항목"><thead><tr><th>항목</th><th>질문</th><th>용도</th><th>구분</th><th>개인정보</th><th>판정</th><th>대화 번호</th></tr></thead><tbody>
         {items.map(row => <tr key={row.id}><td>{row.id}</td><td>{datasetInput(row.input)}</td><td>{PURPOSES[String(row.metadata?.purpose)] ?? "—"}</td><td>{SPLITS[String(row.metadata?.split)] ?? "—"}</td><td>{String(row.metadata?.pii_status || "—")}</td><td>{VERDICT[row.metadata?.verdict as keyof typeof VERDICT] ?? String(row.metadata?.verdict || "—")}</td><td>{row.source_trace_id || "—"}</td></tr>)}
       </tbody></Table>)}
@@ -218,8 +218,8 @@ export default function LlmopsEvalsPage() {
           {runs.map(row => <tr key={row.run_name}><td>{row.run_name}</td><td>{datasetLabel(row.dataset)}</td><td>{releaseLabel(row.prompt_label)}</td><td>{num(row.score)}</td></tr>)}
         </tbody></Table>
         <div className={shared.filters}>
-          <label>지금 것 <select value={baseline} onChange={event => setBaseline(event.target.value)}><option value="">선택</option>{runs.map(row => <option key={row.run_name}>{row.run_name}</option>)}</select></label>
-          <label>바꿀 것 <select value={candidate} onChange={event => setCandidate(event.target.value)}><option value="">선택</option>{runs.map(row => <option key={row.run_name}>{row.run_name}</option>)}</select></label>
+          <label>현재 버전 <select value={baseline} onChange={event => setBaseline(event.target.value)}><option value="">선택</option>{runs.map(row => <option key={row.run_name}>{row.run_name}</option>)}</select></label>
+          <label>새 버전 <select value={candidate} onChange={event => setCandidate(event.target.value)}><option value="">선택</option>{runs.map(row => <option key={row.run_name}>{row.run_name}</option>)}</select></label>
           <button type="button" disabled={!baseline || !candidate} onClick={() => void load<{ results: CompareRow[] }>(`/api/admin/llmops/evals/experiments/compare/?baseline=${encodeURIComponent(baseline)}&candidate=${encodeURIComponent(candidate)}`).then(data => setCompare(data.results)).catch(fail)}>비교</button>
         </div>
       </>}

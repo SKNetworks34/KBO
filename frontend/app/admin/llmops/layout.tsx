@@ -8,7 +8,7 @@ import { HeaderSlot } from "./ui";
 import styles from "./page.module.css";
 
 const TABS = [
-  { href: "/admin/llmops", id: "overview", label: "한눈에" },
+  { href: "/admin/llmops", id: "overview", label: "개요" },
   { href: "/admin/llmops?tab=agents", id: "agents", label: "에이전트" },
   { href: "/admin/llmops?tab=classifier", id: "classifier", label: "질문 분류" },
   { href: "/admin/llmops?tab=traces", id: "traces", label: "사용자 대화" },

@@ -1,4 +1,4 @@
-"""run.py jev 결과 파일을 합쳐 LLMOps "질문 분류" 탭의 시험 점수로 저장한다. 측정일은 파일 수정 시각이다."""
+"""run.py jev 결과 파일을 합쳐 LLMOps "질문 분류" 탭의 정답률로 저장한다. 측정일은 파일 수정 시각이다."""
 import json
 from datetime import datetime, timezone
 from pathlib import Path

@@ -35,10 +35,10 @@ const judged = (item: { name: string; score: number; chosen: boolean }) => item.
 function Scores({ scores }: { scores: NonNullable<Classifier["scores"]> }) {
   const [leaked, blockTotal] = scores.false_allow;
   const extra = scores.precision[1] - scores.precision[0], missed = scores.recall[1] - scores.recall[0];
-  const blocked = !blockTotal ? "" : leaked ? `막아야 할 질문 ${blockTotal}개 중 ${leaked}개를 못 막음 / ` : `막아야 할 질문 ${blockTotal}개 모두 막음 / `;
+  const blocked = blockTotal ? `거절해야 할 질문 ${ratio([blockTotal - leaked, blockTotal])} · ` : "";
   const rows: [string, Ratio, string][] = [
-    ["답할지 말지", scores.guard, `${blocked}잘못 막음 ${ratio(scores.false_deny)}`],
-    ["질문 종류 모두 맞음", scores.exact, extra || missed ? `필요 없는 종류를 더 고름 ${fmtNum(extra)}번 · 빠뜨림 ${fmtNum(missed)}번` : ""],
+    ["허용·거절", scores.guard, `${blocked}잘못 거절 ${ratio(scores.false_deny)}`],
+    ["질문 종류", scores.exact, extra || missed ? `과다 선택 ${fmtNum(extra)} · 누락 ${fmtNum(missed)}` : ""],
     ["코스 요청", scores.course, ""],
   ];
   return <ul className={`${styles.rows} ${styles.scores}`}>{rows.map(([label, [hit, total], note]) => <li key={label}>
@@ -59,20 +59,20 @@ export function ClassifierPanel({ data, from, to }: { data: Classifier; from: st
   const measured = scores && kstDay(Date.parse(scores.measured_at)).split("-").map(Number);
 
   return <>
-    <h2>분류 모델 실제 사용</h2>
+    <h2>분류 모델 사용</h2>
     <dl className={styles.stats}>
       <div><dt>실행</dt><dd>{fmtNum(classifier.runs)}</dd></div>
-      <div><dt>보통 응답 시간</dt><dd>{fmtMs(classifier.p50_ms)}<small>느릴 때(20번 중 1번) {fmtMs(classifier.p95_ms)}</small></dd></div>
+      <div><dt>보통 응답 시간</dt><dd>{fmtMs(classifier.p50_ms)}<small>느린 응답 {fmtMs(classifier.p95_ms)}</small></dd></div>
       <div><dt>답변 허용</dt><dd>{judgedCount ? ratio([classifier.allowed, judgedCount]) : "—"}<small>{judgedCount ? pct(classifier.allowed / judgedCount) : ""}</small></dd></div>
       <div><dt>답변 거절</dt><dd>{judgedCount ? ratio([classifier.rejected, judgedCount]) : "—"}<small>{judgedCount ? pct(classifier.rejected / judgedCount) : ""}</small></dd></div>
       {/* ponytail: 분류 모델 호출은 추적에 토큰·비용이 없다. 기록하게 되면 관측에서 합산한다. */}
       <div><dt>비용</dt><dd>기록 안 됨</dd></div>
     </dl>
     <div className={styles.dash}>
-      <section aria-label="아슬아슬한 판정">
-        <h2>아슬아슬한 판정</h2>
-        <p className={styles.muted}>점수 0.4~0.6, 기준 0.5에 가까운 순</p>
-        {!classifier.borderline.length ? <p className={styles.muted}>아슬아슬한 판정이 없어요.</p> : <ul className={styles.list}>
+      <section aria-label="판정이 애매한 질문">
+        <h2>판정이 애매한 질문</h2>
+        <p className={styles.muted}>점수 0.4~0.6</p>
+        {!classifier.borderline.length ? <p className={styles.muted}>판정이 애매한 질문이 없어요.</p> : <ul className={styles.list}>
           {classifier.borderline.map(row => <li key={row.trace_id}>
             <Link href={`/admin/llmops?tab=traces&trace_ids=${encodeURIComponent(row.trace_id)}&open=1&${range}`}>
               <strong>{row.question || row.trace_id}</strong>
@@ -81,10 +81,10 @@ export function ClassifierPanel({ data, from, to }: { data: Classifier; from: st
           </li>)}
         </ul>}
       </section>
-      <section aria-label="질문 종류별 선택">
-        <h2>질문 종류별 선택</h2>
+      <section aria-label="질문 종류별 횟수">
+        <h2>질문 종류별 횟수</h2>
         {used.length ? <Counts rows={used} label={capabilityLabel} /> : <p className={styles.muted}>고른 질문 종류가 없어요.</p>}
-        {unused.length > 0 && <details className={styles.asTable}><summary>안 쓰인 종류 {fmtNum(unused.length)}개</summary>
+        {unused.length > 0 && <details className={styles.asTable}><summary>0회 {fmtNum(unused.length)}개</summary>
           <p className={styles.muted}>{unused.map(row => capabilityLabel(row.name)).join(", ")}</p>
         </details>}
         <h2>코스 요청</h2>
@@ -92,12 +92,12 @@ export function ClassifierPanel({ data, from, to }: { data: Classifier; from: st
       </section>
     </div>
 
-    <h2>시험 점수{scores && measured && <small className={styles.muted}> · {measured[1]}월 {measured[2]}일 · {scores.count === scores.total ? fmtNum(scores.total) : ratio([scores.count, scores.total])}문항{scores.errors ? ` · 실행 오류 ${fmtNum(scores.errors)}` : ""}</small>}</h2>
+    <h2>정답률{scores && measured && <small className={styles.muted}> · {measured[1]}월 {measured[2]}일 · {scores.count === scores.total ? fmtNum(scores.total) : ratio([scores.count, scores.total])}문항{scores.errors ? ` · 실행 오류 ${fmtNum(scores.errors)}` : ""}</small>}</h2>
     {!scores ? <p className={styles.muted}>아직 측정 안 함 · 정답 문항 {fmtNum(data.gold_questions)}개</p> : <>
       <Scores scores={scores} />
       {scores.wrong.length > 0 && <details className={styles.asTable}>
-        <summary>틀린 문항 {fmtNum(scores.wrong.length)}개 보기</summary>
-        <Table label="틀린 문항"><thead><tr><th>질문</th><th>답변 여부(정답 → 판정)</th><th>질문 종류(정답 → 판정)</th><th>코스 요청(정답 → 판정)</th></tr></thead><tbody>
+        <summary>오답 {fmtNum(scores.wrong.length)}개</summary>
+        <Table label="오답"><thead><tr><th>질문</th><th>허용·거절(정답 → 판정)</th><th>질문 종류(정답 → 판정)</th><th>코스 요청(정답 → 판정)</th></tr></thead><tbody>
           {scores.wrong.map(row => <tr key={row.id}>
             <td><div className={styles.question}>{row.question}</div></td>
             <td>{row.guard ? row.guard.map(value => GUARD[value] ?? value).join(" → ") : "—"}</td>

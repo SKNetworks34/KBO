@@ -20,7 +20,7 @@ CAPABILITIES = tuple(CAPABILITY_TOOLS)
 HISTORY_WINDOW = 4
 # 대화 한 줄이 너무 길면(붙여넣기 등) 참고 신호가 이번 질문을 덮어써 판단이 흔들린다.
 HISTORY_MESSAGE_CHAR_LIMIT = 200
-# 질문 종류(noul)를 고르는 기준. LLMOps "아슬아슬한 판정"이 같은 값을 쓴다.
+# 질문 종류(noul)를 고르는 기준. LLMOps "판정이 애매한 질문"이 같은 값을 쓴다.
 NOUL_THRESHOLD = 0.5
 
 CAPABILITY_INSTRUCTIONS = {

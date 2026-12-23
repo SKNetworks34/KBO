@@ -8,7 +8,7 @@ const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 
 test("llmops layout links overview agents traces logs evals ops prompts", () => {
   const layout = read("../app/admin/llmops/layout.tsx");
-  assert.match(layout, /label: "한눈에" \},\n[^\n]*label: "에이전트" \},\n[^\n]*label: "질문 분류"/);
+  assert.match(layout, /label: "개요" \},\n[^\n]*label: "에이전트" \},\n[^\n]*label: "질문 분류"/);
   for (const href of ["/admin/llmops", "/admin/llmops?tab=agents", "/admin/llmops?tab=classifier", "/admin/llmops?tab=traces", "/admin/llmops?tab=logs", "/admin/llmops/evals", "/admin/llmops/ops", "/admin/llmops/prompts"]) {
     assert.match(layout, new RegExp(href.replace(/[?]/g, "\\?")));
   }
@@ -88,7 +88,7 @@ test("show pretty-prints JSON strings with Hangul intact and leaves plain text",
 
 test("overview keeps todo, metrics, trend, spend, tool, question type, cache and course path data", () => {
   const overview = read("../app/admin/llmops/overview.tsx");
-  for (const token of ["할 일", "추이", "돈이 쓰인 곳", "도구별 사용", "질문 종류별 허용·거절", "캐시 적중률", "캐시 생성", "코스 직접 반환 vs 일반 경로", "모델별 호출·비용"]) {
+  for (const token of ["할 일", "추이", "에이전트별 비용", "도구별 사용", "질문 종류별 허용·거절", "캐시 적중률", "캐시 생성", "코스 직접 반환 vs 일반 경로", "모델별 호출·비용"]) {
     assert.match(overview, new RegExp(token));
   }
   // 캐시 적중률은 첫 화면 핵심 숫자 한 곳에만 있고, 추이에도 고를 수 있다.
@@ -177,15 +177,20 @@ test("agents tab lists every agent, opens the costliest one and keeps prompts fo
   assert.doesNotMatch(words(course), /최근 대화|사용한 도구/);
 });
 
-test("overview keeps the cache saving next to the cache hit rate", () => {
+test("overview links only the counts above zero and keeps the cache saving next to the cache hit rate", () => {
   const data = { traces: 1, llm_calls: 1, input_tokens: 10, output_tokens: 0, total_tokens: 10, cache_tokens: 2, cache_creation_tokens: 0, cache_ratio: 0.2,
     cost: 0.01, latency_p50_ms: 100, latency_p95_ms: 200, errors: 0, models: [], jev_reject_rate: null, jev_total: 0, jev_rejected: 0, jev_capabilities: [],
-    thumbs_up: 0, thumbs_down: 0, review_queue_pending: 0, truncated: false, langfuse_url: "#" };
+    thumbs_up: 0, thumbs_down: 2, review_queue_pending: 3, truncated: false, langfuse_url: "#" };
   const render = screen("overview");
   const view = cache_saving => render("OverviewPanel", { data: { ...data, cache_saving }, from: "2026-12-17", to: "2026-12-23" });
-  assert.ok(view({ saved: -0.002, calls: 3, skipped: 1 }).includes("아낀 금액(추정) -$0.002 · 1건 제외"));
+  const html = view(null);
+  assert.match(html, /<span>오류 0<\/span>/);
+  assert.doesNotMatch(html, /error=true/);
+  assert.match(html, /<a[^>]*href="\/admin\/llmops\/evals"[^>]*>검수 대기 3<\/a>/);
+  assert.match(html, /<a[^>]*feedback=down[^>]*>아쉬워요 2<\/a>/);
+  assert.ok(view({ saved: -0.002, calls: 3, skipped: 1 }).includes("절감액(추정) -$0.002 · 1건 제외"));
   assert.ok(view({ saved: null, calls: 0, skipped: 2 }).includes("계산 안 함"));
-  assert.doesNotMatch(view(null), /아낀 금액/);
+  assert.doesNotMatch(html, /절감액/);
 });
 
 test("classifier tab shows denominators, unmeasured scores and Korean names only", () => {
@@ -202,7 +207,7 @@ test("classifier tab shows denominators, unmeasured scores and Korean names only
   };
   const html = render("ClassifierPanel", { data, from: "2026-12-17", to: "2026-12-23" });
   const text = html.replace(/<[^>]+>/g, " ");
-  for (const token of ["아직 측정 안 함 · 정답 문항 59개", "기록 안 됨", "12/16", "4/16", "16/16", "주차·교통 0.57 · 고름", "답변 허용 0.45 · 거절", "안 쓰인 종류 1개"]) {
+  for (const token of ["아직 측정 안 함 · 정답 문항 59개", "기록 안 됨", "12/16", "4/16", "16/16", "주차·교통 0.57 · 고름", "답변 허용 0.45 · 거절", "0회 1개"]) {
     assert.ok(text.includes(token), token);
   }
   assert.doesNotMatch(text, /[a-z]+_[a-z]+|supervisor|NON_PASS/);
@@ -214,10 +219,10 @@ test("classifier tab shows denominators, unmeasured scores and Korean names only
     wrong: [{ id: "q1", question: "날씨 어때?", capabilities: [["weather"], ["weather", "schedule"]] }],
   };
   const measured = render("ClassifierPanel", { data: { ...data, scores }, from: "2026-12-17", to: "2026-12-23" });
-  for (const token of ["12월 23일", "5/59문항", ">5/5<", "막아야 할 질문 2개 모두 막음 / 잘못 막음 0/3", "필요 없는 종류를 더 고름 1번 · 빠뜨림 0번", "틀린 문항 1개 보기", "날씨 → 날씨, 경기 일정"]) assert.ok(measured.includes(token), token);
+  for (const token of ["12월 23일", "5/59문항", ">5/5<", "거절해야 할 질문 2/2 · 잘못 거절 0/3", "과다 선택 1 · 누락 0", "오답 1개", "날씨 → 날씨, 경기 일정"]) assert.ok(measured.includes(token), token);
   // 만점인 줄은 주황이 없고, 못 맞힌 줄만 주황 글자와 조각이 남는다.
   assert.match(measured, /class="warnText">4\/5</);
   assert.equal(measured.match(/barMiss/g).length, 1);
   const leaked = render("ClassifierPanel", { data: { ...data, scores: { ...scores, false_allow: [1, 2] } }, from: "2026-12-17", to: "2026-12-23" });
-  assert.match(leaked, /막아야 할 질문 2개 중 1개를 못 막음/);
+  assert.match(leaked, /거절해야 할 질문 1\/2 ·/);
 });

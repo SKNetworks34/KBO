@@ -111,7 +111,7 @@ score id가 `pii-status-<trace_id>`로 고정이라 다시 돌려도 중복되�
 
 "사용자 대화" 상세나 "평가 > 검수"의 "데이터셋에 추가"를 누르면 질문과 앞 대화(최근 4개)를 가린 글과 표시 위치, 분류 모델 판정을 미리 보여 준다. 원문은 보내지 않는다. 사람이 글을 고치고 정답을 확인한 뒤 "개인정보가 남아 있지 않은지 확인했어요"를 체크해야 저장된다(서버도 검사). 저장할 때 받은 글을 다시 한 번 가린다.
 
-- 용도: 분류 모델용(`kbo-user-classifier`, 정답은 `evaluation/seed.json`과 같은 `guard`·`capabilities`·`course_request`), 답변용(`kbo-user-answer`, 정답은 꼭 들어가야 할 내용). 기존 평가 문항 파일과 섞지 않는다.
+- 용도: 분류 모델용(`kbo-user-classifier`, 정답은 `evaluation/seed.json`과 같은 `guard`·`capabilities`·`course_request`), 답변용(`kbo-user-answer`, 정답은 필수 포함 내용). 기존 평가 문항 파일과 섞지 않는다.
 - 구분: 학습용/시험용. metadata에 구분·개인정보 라벨·종류별 개수·검토자 해시·대화 번호·분류 판정을 고쳤는지를 남긴다. 같은 대화를 다시 저장하면 덮어쓴다.
 - 분류 모델용 데이터셋은 답변 실험 대상이 아니다.
 - API: `POST /api/admin/llmops/evals/dataset-items/preview/` `{trace_id}`, `POST /api/admin/llmops/evals/dataset-items/` `{trace_id, purpose, split, question, history, expected, pii_confirmed}`.
@@ -131,7 +131,7 @@ score id가 `pii-status-<trace_id>`로 고정이라 다시 돌려도 중복되�
 
 ## 에이전트 탭과 질문 분류 탭
 
-두 탭은 선택한 기간의 추적을 조회만 하며 모델을 부르지 않는다. "에이전트"(`GET /api/admin/llmops/agents/?from&to`)는 에이전트별 사용, "질문 분류"(`GET /api/admin/llmops/classifier/?from&to`)는 분류 모델의 사용과 시험 점수다.
+두 탭은 선택한 기간의 추적을 조회만 하며 모델을 부르지 않는다. "에이전트"(`GET /api/admin/llmops/agents/?from&to`)는 에이전트별 사용, "질문 분류"(`GET /api/admin/llmops/classifier/?from&to`)는 분류 모델 사용과 정답률이다.
 
 ### 에이전트
 
@@ -140,14 +140,14 @@ score id가 `pii-status-<trace_id>`로 고정이라 다시 돌려도 중복되�
 - 날짜별 호출·비용은 KST 날짜다. 하위 에이전트의 비용은 그 실행이 시작한 날에 센다.
 - 최근 대화 5개의 걸린 시간은 그 대화에서 그 에이전트가 쓴 시간이다(동시에 돈 실행의 겹친 시간은 한 번).
 - 프롬프트는 `frontend/lib/tool-labels.ts` 의 `AGENT_PROMPTS`·`PROMPT_LABELS` 로 묶는다.
-- 캐시로 아낀 금액(추정)은 "한눈에" 탭의 캐시 적중률 옆에 있다: 호출마다 (캐시 읽기+저장 토큰) × 일반 입력 단가 − 캐시 비용. 단가는 추적의 입력 비용/토큰(없으면 같은 모델의 다른 호출)에서만 구하고, 못 구한 호출은 빼고 개수를 알린다.
+- 캐시 절감액(추정)은 "개요" 탭의 캐시 적중률 옆에 있다: 호출마다 (캐시 읽기+저장 토큰) × 일반 입력 단가 − 캐시 비용. 단가는 추적의 입력 비용/토큰(없으면 같은 모델의 다른 호출)에서만 구하고, 못 구한 호출은 빼고 개수를 알린다.
 
 ### 질문 분류
 
 - 실행 수·응답 시간은 `TypeSafeClassifier` 관측, 허용·거절·질문 종류·코스 요청은 `jev_decision`. 분류 모델 비용은 추적에 없어 "기록 안 됨".
-- 아슬아슬한 판정: 허용 확률이나 질문 종류 점수가 선택 기준 0.5에서 0.1 안쪽인 대화 최대 20개. 거절한 대화는 허용 확률만 본다(그때는 질문 종류를 고르지 않는다).
+- 판정이 애매한 질문: 허용 확률이나 질문 종류 점수가 선택 기준 0.5에서 0.1 안쪽인 대화 최대 20개. 거절한 대화는 허용 확률만 본다(그때는 질문 종류를 고르지 않는다).
 
-### 시험 점수 가져오기
+### 정답률 가져오기
 
 평가 실행은 유료라 화면에 버튼이 없다. `backend/llm/v2/evaluation/README.md`대로 돌린 `run.py jev` 결과 파일을 한꺼번에 가져온다(한 번에 5문항이라 여러 개).
 

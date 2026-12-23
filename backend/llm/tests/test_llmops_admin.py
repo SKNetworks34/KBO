@@ -446,7 +446,7 @@ class LlmopsAdminApiTests(TestCase):
         self.assertEqual(agents["ask_course"]["calls"], 1)
         tools = {row["name"]: row for row in data["tools"]}
         self.assertEqual(tools["get_standings"]["calls"], 1)
-        # 한눈에는 평균이 아니라 보통(중앙값)을 보인다.
+        # 개요는 평균이 아니라 보통(중앙값)을 보인다.
         self.assertEqual(tools["get_standings"]["p50_latency_ms"], 20)
         self.assertEqual(agents["ask_course"]["p50_latency_ms"], 60)
         self.assertEqual(data["course_paths"]["direct"]["count"], 1)

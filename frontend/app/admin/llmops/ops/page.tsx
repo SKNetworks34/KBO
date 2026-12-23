@@ -18,10 +18,10 @@ type Topics = { clusters: Cluster[]; method: string; count: number; cached?: boo
 type LoadErrors = Partial<Record<"rules" | "events" | "days" | "clusters", string>>;
 
 const METRICS = [
-  ["hourly_cost", "시간당 비용"], ["p95_latency", "느릴 때(20번 중 1번)"], ["error_rate", "오류율"],
+  ["hourly_cost", "시간당 비용"], ["p95_latency", "느린 응답"], ["error_rate", "오류율"],
   ["thumbs_down_rate", "아쉬워요 비율"], ["jev_reject_rate", "답변 거절률"],
 ] as const;
-const ANOMALY = [["cost", "비용"], ["p95_latency", "느릴 때(20번 중 1번)"], ["error_rate", "오류율"], ["thumbs_down_rate", "아쉬워요 비율"]] as const;
+const ANOMALY = [["cost", "비용"], ["p95_latency", "느린 응답"], ["error_rate", "오류율"], ["thumbs_down_rate", "아쉬워요 비율"]] as const;
 const METHODS: Record<string, string> = { keyword: "단어 기준", embed: "의미 기준" };
 const metricText = (id: string) => METRICS.find(([key]) => key === id)?.[1] ?? id;
 const emptyForm = { name: "", metric: "hourly_cost", period_hours: "1", threshold: "1", webhook_url: "https://", cooldown_minutes: "60", enabled: true };
@@ -31,14 +31,14 @@ const valueText = (metric: string, value: number | null) => metric === "cost" ? 
 const notConfigured = (cause: unknown) => cause instanceof ApiError && cause.status === 503;
 
 function Chart({ days, metric }: { days: Day[]; metric: string }) {
-  if (!days.length) return <p className={styles.muted}>이상 구간 데이터가 없어요.</p>;
+  if (!days.length) return <p className={styles.muted}>이상 감지 데이터가 없어요.</p>;
   const lacks = (day: Day) => day.value != null && day.median_7d == null;
   const points = days.map(day => ({
     label: dayLabel(day.date), value: day.value, anomaly: day.anomaly, muted: lacks(day),
     note: lacks(day) ? "비교할 기록이 부족해요" : `7일 중앙값 ${valueText(metric, day.median_7d)}${day.anomaly ? " · 이상" : ""}`,
   }));
   return <>
-    <BarChart points={points} format={value => valueText(metric, value)} label="일별 지표와 이상 구간" />
+    <BarChart points={points} format={value => valueText(metric, value)} label="일별 지표와 이상 감지" />
     {days.some(day => day.value && lacks(day)) && <p className={styles.muted}>회색 막대: 비교할 기록이 부족해요</p>}
     {days.some(day => day.anomaly) && <p className={styles.muted}>주황 막대: 직전 7일 중앙값의 배수를 넘긴 날</p>}
   </>;
@@ -172,14 +172,14 @@ export default function LlmopsOpsPage() {
     {error && <p className={styles.error} role="alert">{error}</p>}
     <p role="status" aria-live="polite" className={styles.status}>{busy ? "불러오는 중…" : notice}</p>
 
-    <h2>이상 구간</h2>
+    <h2>이상 감지</h2>
     <div className={styles.filters}>
       <label>이상 지표 <select value={metric} onChange={event => setMetric(event.target.value)}>{ANOMALY.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
       <label>배수 <input type="number" min={1} step="any" value={multiplier} onChange={event => setMultiplier(event.target.value)} /></label>
     </div>
     {loadErrors.days ? <LoadError reason={loadErrors.days} /> : chart && <Chart days={chart.days} metric={chart.metric} />}
 
-    <h2>비슷한 질문 묶음</h2>
+    <h2>질문 묶음</h2>
     <p className={styles.muted}>{topicMeta || "아쉬워요·답변 거절·오류 질문"}</p>
     <div className={styles.actions}><button type="button" aria-disabled={busy} onClick={() => { if (!busy) void refreshTopics(); }}>다시 묶기</button></div>
     {loadErrors.clusters ? <LoadError reason={loadErrors.clusters} /> : clusters && (!clusters.length ? <p className={styles.muted}>묶을 질문이 없어요.</p> : <ul className={styles.list}>
@@ -195,14 +195,14 @@ export default function LlmopsOpsPage() {
       <label>이름 <input autoFocus value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} /></label>
       <label>지표 <select value={form.metric} onChange={event => setForm({ ...form, metric: event.target.value })}>{METRICS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
       <label>기간(시간) <input type="number" min={1} value={form.period_hours} onChange={event => setForm({ ...form, period_hours: event.target.value })} /></label>
-      <label>이 값을 넘으면 <input type="number" min={0} step="any" value={form.threshold} onChange={event => setForm({ ...form, threshold: event.target.value })} /></label>
-      <label>알림 받을 주소 <input value={form.webhook_url} onChange={event => setForm({ ...form, webhook_url: event.target.value })} /></label>
-      <label>다시 알리기 간격(분) <input type="number" min={0} value={form.cooldown_minutes} onChange={event => setForm({ ...form, cooldown_minutes: event.target.value })} /></label>
+      <label>기준값 <input type="number" min={0} step="any" value={form.threshold} onChange={event => setForm({ ...form, threshold: event.target.value })} /></label>
+      <label>웹훅 주소 <input value={form.webhook_url} onChange={event => setForm({ ...form, webhook_url: event.target.value })} /></label>
+      <label>재알림 간격(분) <input type="number" min={0} value={form.cooldown_minutes} onChange={event => setForm({ ...form, cooldown_minutes: event.target.value })} /></label>
       <label>사용 <input type="checkbox" checked={form.enabled} onChange={event => setForm({ ...form, enabled: event.target.checked })} /></label>
       <button type="button" aria-disabled={busy} onClick={() => void save()}>{editId ? "규칙 수정" : "규칙 추가"}</button>
       <button type="button" onClick={closeForm}>취소</button>
     </div>}
-    {loadErrors.rules ? <LoadError reason={loadErrors.rules} /> : rules && (!rules.length ? <p className={styles.muted}>등록한 알림이 없어요.</p> : <Table label="알림 규칙"><thead><tr><th>이름</th><th>지표</th><th>기간</th><th>이 값을 넘으면</th><th>다시 알리기 간격</th><th>관리</th></tr></thead><tbody>
+    {loadErrors.rules ? <LoadError reason={loadErrors.rules} /> : rules && (!rules.length ? <p className={styles.muted}>등록한 알림이 없어요.</p> : <Table label="알림 규칙"><thead><tr><th>이름</th><th>지표</th><th>기간</th><th>기준값</th><th>재알림 간격</th><th>관리</th></tr></thead><tbody>
       {rules.map(rule => <tr key={rule.id}><td>{rule.name}{rule.enabled ? "" : " (꺼짐)"}</td><td>{metricText(rule.metric)}</td><td>{rule.period_hours}시간</td><td>{rule.threshold}</td><td>{rule.cooldown_minutes}분</td>
         <td><button type="button" onClick={() => openForm(rule)}>수정</button>
           <button type="button" onClick={() => void remove(rule)}>삭제</button></td></tr>)}

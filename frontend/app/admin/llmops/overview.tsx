@@ -27,7 +27,7 @@ export const pct = (value: number | null) => value == null ? "—" : `${Math.rou
 const TRENDS = {
   cost: { label: "비용", chart: "비용", format: fmtCost, pick: (point: Series) => point.cost },
   traces: { label: "대화", chart: "대화", format: fmtNum, pick: (point: Series) => point.traces },
-  latency: { label: "응답 시간", chart: "느릴 때(20번 중 1번)", format: fmtMs, pick: (point: Series) => point.p95_latency_ms },
+  latency: { label: "응답 시간", chart: "느린 응답", format: fmtMs, pick: (point: Series) => point.p95_latency_ms },
   cache: { label: "캐시", chart: "캐시 적중률", format: pct, pick: (point: Series) => point.cache_ratio },
 };
 const TOOL_LIMIT = 6;
@@ -40,8 +40,8 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
   const range = `from=${from}&to=${to}`;
   const saving = data.cache_saving;
   // 단가를 알 수 없는 호출은 빼고 센다. 캐시를 쓴 호출이 없으면 적지 않는다.
-  const saved = !saving ? "" : saving.saved == null ? "아낀 금액 계산 안 함(단가 없음)"
-    : `아낀 금액(추정) ${saving.saved < 0 ? "-" : ""}${fmtCost(Math.abs(saving.saved))}${saving.skipped ? ` · ${fmtNum(saving.skipped)}건 제외` : ""}`;
+  const saved = !saving ? "" : saving.saved == null ? "절감액 계산 안 함(단가 없음)"
+    : `절감액(추정) ${saving.saved < 0 ? "-" : ""}${fmtCost(Math.abs(saving.saved))}${saving.skipped ? ` · ${fmtNum(saving.skipped)}건 제외` : ""}`;
   const series = data.series || [];
   const daily = series.every(point => point.t.slice(11, 13) === "00");
   const { chart, format, pick } = TRENDS[trend];
@@ -54,32 +54,31 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
   const kinds = data.jev_capabilities.flatMap(row => row.name !== "(없음)" ? [row]
     : [{ name: "답변 거절", calls: row.rejected, rejected: row.rejected }, { ...row, calls: row.calls - row.rejected, rejected: 0 }].filter(item => item.calls > 0));
   const mostAsked = Math.max(0, ...kinds.map(row => row.calls));
-  // 좋고 나쁨의 기준은 정한 것이 없어 건수가 있는지만 말한다. 건수는 겹칠 수 있어 합치지 않는다.
-  const review = data.review_queue_pending > 0 || data.thumbs_down > 0;
-  const verdict = !data.traces ? "이 기간에는 대화가 없어요."
-    : `${data.errors ? "오류가 있어요." : data.truncated ? "확인한 범위에는 오류가 없어요." : "오류는 없어요."}${review ? " 확인할 대화가 있어요." : data.errors ? "" : " 지금 할 일도 없어요."}`;
+  // 건수는 겹칠 수 있어 합치지 않는다.
   const todos = [
-    [data.errors, `/admin/llmops?tab=traces&error=true&${range}`, `오류 ${fmtNum(data.errors)}건 보기`],
-    [data.review_queue_pending, "/admin/llmops/evals", `검수 ${fmtNum(data.review_queue_pending)}건`],
-    [data.thumbs_down, `/admin/llmops?tab=traces&feedback=down&${range}`, `아쉬워요 ${fmtNum(data.thumbs_down)}건 보기`],
+    ["오류", data.errors, `/admin/llmops?tab=traces&error=true&${range}`],
+    ["검수 대기", data.review_queue_pending, "/admin/llmops/evals"],
+    ["아쉬워요", data.thumbs_down, `/admin/llmops?tab=traces&feedback=down&${range}`],
   ] as const;
   const toolRow = (row: SpanStat) => <li key={row.name}>
     <span>{toolLabel(row.name)}</span>
     <div className={styles.bar}><span style={width(row.calls, mostCalls)} /></div>
     <span>{fmtNum(row.calls)}회</span>
-    <small>보통 {fmtMs(row.p50_latency_ms)} · 느릴 때 {fmtMs(row.p95_latency_ms)}{row.cost > 0 ? ` · ${fmtCost(row.cost)}` : ""}</small>
+    <small>보통 {fmtMs(row.p50_latency_ms)} · 느린 응답 {fmtMs(row.p95_latency_ms)}{row.cost > 0 ? ` · ${fmtCost(row.cost)}` : ""}</small>
   </li>;
 
   return <>
     <section className={styles.todo} aria-label="할 일">
-      <h2>{verdict}</h2>
-      {todos.filter(([count]) => count > 0).map(([, href, label]) => <Link key={href} href={href} className={styles.btn}>{label}</Link>)}
+      {!data.traces && <p className={styles.muted}>이 기간에는 대화가 없어요.</p>}
+      <p className={styles.meta}>{todos.map(([name, count, href]) => <span key={name}>
+        {count > 0 ? <Link href={href}>{name} {fmtNum(count)}</Link> : `${name} ${fmtNum(count)}`}
+      </span>)}</p>
     </section>
     <dl className={styles.stats}>
       <div><dt>대화</dt><dd>{fmtNum(data.traces)}</dd></div>
       <div><dt>비용</dt><dd>{fmtCost(data.cost)}</dd></div>
-      <div><dt>캐시 적중률</dt><dd>{data.input_tokens ? pct(data.cache_ratio) : "—"}<small>다시 쓴 입력 비율</small>{saved && <small>{saved}</small>}</dd></div>
-      <div><dt>보통 응답 시간</dt><dd>{fmtMs(data.latency_p50_ms)}<small>느릴 때(20번 중 1번) {fmtMs(data.latency_p95_ms)}</small></dd></div>
+      <div><dt>캐시 적중률</dt><dd>{data.input_tokens ? pct(data.cache_ratio) : "—"}<small>재사용 입력 비율</small>{saved && <small>{saved}</small>}</dd></div>
+      <div><dt>보통 응답 시간</dt><dd>{fmtMs(data.latency_p50_ms)}<small title="느린 쪽 5%의 시작 값">느린 응답 {fmtMs(data.latency_p95_ms)}</small></dd></div>
       <div><dt>답변 거절</dt><dd>{data.jev_total ? `${fmtNum(data.jev_rejected)}/${fmtNum(data.jev_total)}` : "—"}<small>{pct(data.jev_reject_rate)}</small></dd></div>
     </dl>
     <div className={styles.dash}>
@@ -93,13 +92,13 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
         {trend === "latency" && <p className={styles.muted}>{chart} 기준</p>}
         <BarChart points={series.map(point => ({ label: seriesLabel(point.t, daily), value: pick(point) ?? null }))} format={format} label={`${daily ? "날짜별" : "시간대별"} ${chart}`} />
       </section>
-      <section aria-label="돈이 쓰인 곳">
-        <div className={styles.sectionHead}><h2>돈이 쓰인 곳</h2><Link href={`/admin/llmops?tab=agents&${range}`}>에이전트에서 보기</Link></div>
+      <section aria-label="에이전트별 비용">
+        <div className={styles.sectionHead}><h2>에이전트별 비용</h2><Link href={`/admin/llmops?tab=agents&${range}`}>에이전트에서 보기</Link></div>
         {!agents.length && <p className={styles.muted}>비용 데이터가 없어요.</p>}
         {agents.map(row => <div key={row.name} className={styles.share}>
           <div><span>{agentLabel(row.name)}</span><span>{share(row.cost, spent)} · {fmtCost(row.cost)}</span></div>
           <div className={styles.bar}><span style={width(row.cost, spent)} /></div>
-          <p className={styles.muted}>호출 {fmtNum(row.calls)} · 보통 {fmtMs(row.p50_latency_ms)} · 느릴 때 {fmtMs(row.p95_latency_ms)}</p>
+          <p className={styles.muted}>호출 {fmtNum(row.calls)} · 보통 {fmtMs(row.p50_latency_ms)} · 느린 응답 {fmtMs(row.p95_latency_ms)}</p>
         </div>)}
       </section>
       <section aria-label="도구별 사용">
@@ -119,7 +118,7 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
       </section>
     </div>
     <div className={styles.extras}>
-      <details><summary>사용량 자세히</summary>
+      <details><summary>사용량 상세</summary>
         <dl className={styles.facts}>
           {[["모델 호출", fmtNum(data.llm_calls)], ["총 토큰", fmtNum(data.total_tokens)], ["캐시 토큰", fmtNum(data.cache_tokens)], ["캐시 생성(쓰기 비용)", fmtNum(data.cache_creation_tokens)], ["좋아요", fmtNum(data.thumbs_up)]]
             .map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}

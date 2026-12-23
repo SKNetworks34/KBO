@@ -120,7 +120,7 @@ function LlmopsAdminPage() {
           const data = await load<{ results: TraceRow[]; next_cursor: string | null; truncated: boolean; facets?: Record<string, Facet[]> }>(`/api/admin/llmops/traces/?${apiQuery}`, controller.signal);
           if (controller.signal.aborted) return;
           setTraces(data.results); setTraceCursor(data.next_cursor); setFacets(data.facets || {}); setTruncated(Boolean(data.truncated)); setKind(data.results.length ? "ok" : "empty");
-          // "아슬아슬한 판정" 링크(open=1)는 그 대화의 상세를 바로 연다.
+          // "판정이 애매한 질문" 링크(open=1)는 그 대화의 상세를 바로 연다.
           setSelected(0); setPanel(search.get("open") === "1" && data.results.length === 1); setDetail(null); setPanelError(null);
         } else {
           const params = new URLSearchParams({ ...kstRange(from, to), level: search.get("level") || "" });
@@ -147,7 +147,7 @@ function LlmopsAdminPage() {
     const request = tab === "agents"
       ? load<Agents>(`/api/admin/llmops/agents/?${query}`, signal).then(data => { if (!signal.aborted) { setAgents(data); setTruncated(Boolean(data.truncated)); } })
       : load<Classifier>(`/api/admin/llmops/classifier/?${query}`, signal).then(data => { if (!signal.aborted) { setClassifier(data); setTruncated(Boolean(data.truncated)); } });
-    // 시험 점수는 기간과 상관없어 기간에 실행이 없어도 화면을 그린다.
+    // 정답률은 기간과 상관없어 기간에 실행이 없어도 화면을 그린다.
     void request.then(() => { if (!signal.aborted) setKind("ok"); })
       .catch(cause => { if (!signal.aborted) fail(cause); })
       .finally(() => { if (!signal.aborted) setBusy(false); });
@@ -325,7 +325,7 @@ function LlmopsAdminPage() {
     {kind === "unconfigured" && <p className={styles.error} role="alert">Langfuse가 설정되지 않았어요. 서버의 Langfuse 연결 설정을 확인해 주세요.</p>}
     {kind === "error" && <p className={styles.error} role="alert">{error}</p>}
     <p role="status" aria-live="polite" className={styles.status}>{busy ? "불러오는 중…" : notice}</p>
-    {/* 한눈에는 맨 위 결론 줄이 "대화가 없어요"를 말한다. */}
+    {/* 개요는 맨 위 줄이 "대화가 없어요"를 말한다. */}
     {kind === "empty" && !busy && tab !== "overview" && <div className={styles.empty}><p>{tab === "logs" ? `이 기간에는 ${search.get("level") ? levelLabel(search.get("level")!) : "경고·오류"} 기록이 없어요.`
       : activeFilters ? "조건에 맞는 대화가 없어요." : "이 기간에는 대화가 없어요."}</p></div>}
     {truncated && kind !== "unconfigured" && kind !== "error" && <p className={styles.muted}>페이지 상한에 도달해 일부만 표시했어요.</p>}

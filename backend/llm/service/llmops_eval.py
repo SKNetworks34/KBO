@@ -460,8 +460,8 @@ def _expected(purpose, value):
     if purpose == "answer":
         lines = value.get("required_content")
         if not isinstance(lines, list) or not 1 <= len(lines) <= REQUIRED_MAX:
-            raise LlmopsEvalError(f"꼭 들어가야 할 내용을 1~{REQUIRED_MAX}개 적어 주세요.", 400)
-        return {"required_content": [_field(line, 500, "꼭 들어가야 할 내용") for line in lines]}
+            raise LlmopsEvalError(f"필수 포함 내용을 1~{REQUIRED_MAX}개 적어 주세요.", 400)
+        return {"required_content": [_field(line, 500, "필수 포함 내용") for line in lines]}
     from llm.v2.middleware.jev_guidelines import CAPABILITIES
     guard, picked, request = value.get("guard"), value.get("capabilities"), value.get("course_request")
     if (guard not in ("PASS", "NON_PASS") or request not in COURSE_REQUESTS or not isinstance(picked, list)
@@ -590,13 +590,13 @@ def _remote_run(name):
                 fields="core,io,scores", limit=100, cursor=cursor,
             )
         except Exception as exc:
-            raise LlmopsEvalError("지금 것으로 고른 실험을 읽지 못했습니다.") from exc
+            raise LlmopsEvalError("현재 버전으로 고른 실험을 읽지 못했습니다.") from exc
         items.extend(getattr(resp, "data", None) or [])
         cursor = getattr(getattr(resp, "meta", None), "cursor", None)
         if not cursor:
             break
     if not items:
-        raise LlmopsEvalError("지금 것으로 고른 실험을 찾지 못했습니다.", 404)
+        raise LlmopsEvalError("현재 버전으로 고른 실험을 찾지 못했습니다.", 404)
     rows = []
     for item in items:
         score = next((s.value for s in getattr(item, "scores", None) or []
