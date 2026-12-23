@@ -202,7 +202,7 @@ generation에는 역할 프롬프트 객체를 `langfuse_prompt` metadata로 넘
 |---|---|
 | 평가 > 실험 | `LLMOPS_EXPERIMENT_ENABLED=1`, `LLMOPS_EXPERIMENT_DAILY_BUDGET`(하루 상한 USD, 0이면 실행이 거절됨) |
 | 평가 > 자동 채점 | `LLMOPS_JUDGE_ENABLED=1`, `LLMOPS_JUDGE_SAMPLE_RATE`(0~1, 0이면 채점할 대화가 없음), `LLMOPS_JUDGE_DAILY_BUDGET`(하루 상한 USD, 0이면 채점이 거절됨) |
-| 플레이그라운드 | `LLMOPS_PLAYGROUND_ENABLED=1`, `LLMOPS_PLAYGROUND_DAILY_USD`(하루 상한 USD, 0보다 커야 실행됨) |
+| 프롬프트 시험 | `LLMOPS_PLAYGROUND_ENABLED=1`, `LLMOPS_PLAYGROUND_DAILY_USD`(하루 상한 USD, 0보다 커야 실행됨) |
 
 ## 컨텍스트 추적 범위
 

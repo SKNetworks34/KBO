@@ -24,6 +24,15 @@ writeFileSync(join(scratch, "answer.cjs"), ts.transpileModule(source, {
 }).outputText);
 const { ChatAnswer, safeChatUrl } = createRequire(import.meta.url)(join(scratch, "answer.cjs"));
 const render = text => renderToStaticMarkup(React.createElement(ChatAnswer, { text }));
+test("media={false} shows answers without loading players or external images", () => {
+  const text = "**주차** [장면](https://www.youtube.com/watch?v=vid1AAAAAAA&t=3s)\n\n![구장](https://image.tving.com/a.png)";
+  assert.match(render(text), /data-youtube[\s\S]*<img/);
+  const html = renderToStaticMarkup(React.createElement(ChatAnswer, { text, media: false }));
+  assert.doesNotMatch(html, /data-youtube|<img|\*\*/);
+  assert.match(html, /<strong>주차<\/strong> <a href="https:\/\/www\.youtube\.com\/watch\?v=vid1AAAAAAA&amp;t=3s" target="_blank"/);
+  assert.match(html, /\[이미지: 구장\]/);
+});
+
 const sourcePlaces = [
   { name: "첫 카페", time: "12:00", placeUrl: "https://example.com/first" },
   { name: "둘째 식당", time: "13:00", placeUrl: "https://example.com/second" },

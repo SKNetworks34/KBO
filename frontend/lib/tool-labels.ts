@@ -65,8 +65,14 @@ const LEVEL_LABELS: Record<string, string> = { DEFAULT: "정상", WARNING: "경�
 const RULE_LABELS: Record<string, string> = { thumbs_down: "아쉬워요", jev_reject: "답변 거절", error: "오류", slow: "느린 응답" };
 
 export const VERDICT = { correct: "맞음", incorrect: "틀림", unsafe: "위험" } as const;
-export const toolLabel = (name: string) => TOOL_LABELS[name] ?? name;
-export const agentLabel = (name: string) => name === "supervisor" ? "총괄 에이전트" : toolLabel(name);
+// 에이전트 → 그 에이전트의 프롬프트. 관리자 화면에서는 어디서나 프롬프트 목록과 같은 에이전트 이름을 쓴다.
+export const AGENT_PROMPTS: Record<string, string> = {
+  supervisor: "kbo/main", ask_baseball: "kbo/baseball", ask_travel_research: "kbo/travel", ask_web_research: "kbo/web",
+  ask_place_data: "kbo/place", ask_highlight: "kbo/highlight", ask_course: "kbo/course",
+};
+const agentName = (name: string): string | undefined => PROMPT_LABELS[AGENT_PROMPTS[name]]?.agent;
+export const toolLabel = (name: string) => agentName(name) ?? TOOL_LABELS[name] ?? name;
+export const agentLabel = toolLabel;
 export const capabilityLabel = (name: string) => CAPABILITY_LABELS[name] ?? name;
 export const typeLabel = (type: string) => TYPE_LABELS[type.toUpperCase()] ?? type;
 export const levelLabel = (level: string) => LEVEL_LABELS[level] ?? level;
@@ -112,7 +118,7 @@ export const releaseLabel = (label: string) => RELEASE_LABELS[label] ?? label;
 
 // 추적 노드 이름. 번역이 무의미한 미들웨어는 "내부 단계"로 묶는다.
 export function nodeLabel(name: string, type = "") {
-  const label = TOOL_LABELS[name] ?? NODE_NAMES[name];
+  const label = agentName(name) ?? TOOL_LABELS[name] ?? NODE_NAMES[name];
   if (label) return label;
   if (name.includes("Middleware")) return "내부 단계";
   return type.toUpperCase() === "GENERATION" ? "모델 호출" : name;

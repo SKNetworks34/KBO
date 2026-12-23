@@ -258,6 +258,7 @@ function LlmopsAdminPage() {
 
   return <main>
     <PeriodControls from={from} to={to} busy={busy} onChange={setParams} onRefresh={() => setReload(value => value + 1)} />
+    {(tab === "traces" || tab === "logs") && <h2 className="sr-only">{tab === "traces" ? "사용자 대화" : "오류 기록"}</h2>}
     {(tab === "traces" || tab === "logs") && <div ref={filtersRef} className={tab === "traces" && !filtersOpen ? `${styles.filters} ${styles.filtersFolded}` : styles.filters} hidden={tab === "traces" && opened}>
       {tab === "traces" && <>
         <button type="button" className={styles.filterToggle} aria-expanded={filtersOpen} onClick={() => setFiltersOpen(open => !open)}>필터{activeFilters ? ` (${activeFilters})` : ""}</button>

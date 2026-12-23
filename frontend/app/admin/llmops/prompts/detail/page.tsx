@@ -114,7 +114,7 @@ function DetailPage() {
         v{row.version} {row.labels.map(releaseLabel).join(", ")} · {fmtNum(row.calls)}회
       </button></li>)}</ul>
       <section>
-        <p className={styles.muted}>{fmtTime(current.updated_at)} · {current.commit_message || "변경 메모 없음"} · 응답 시간 {fmtMs(current.avg_latency_ms)} · 비용 {fmtCost(current.cost)} · 아쉬워요 {fmtNum(current.thumbs_down)}</p>
+        <p className={styles.muted}>{fmtTime(current.updated_at)} · {current.commit_message || "변경 메모 없음"} · 평균 응답 시간 {fmtMs(current.avg_latency_ms)} · 비용 {fmtCost(current.cost)} · 아쉬워요 {fmtNum(current.thumbs_down)}</p>
         <div className={styles.row}>
           <Link className={styles.btn} href={`/admin/llmops?tab=traces&prompt=${encodeURIComponent(name)}&version=${current.version}`}>이 버전을 쓴 대화 보기</Link>
           {/* disabled 는 초점을 body 로 떨어뜨려 창을 닫은 뒤 돌아올 곳이 없어지므로 aria-disabled 로 막는다. */}

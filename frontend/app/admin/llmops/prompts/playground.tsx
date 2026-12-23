@@ -85,9 +85,9 @@ export function Playground({ name, versions, initialVersion, trace, obs }: {
   };
 
   return <section>
-    <h2>플레이그라운드</h2>
+    <h2>프롬프트 시험</h2>
     {!versions && shownName && <p><PromptName name={shownName} /></p>}
-    {off && <p className={styles.muted}>플레이그라운드가 꺼져 있어요.</p>}
+    {off && <p className={styles.muted}>프롬프트 시험이 꺼져 있어요.</p>}
     {config?.enabled && <p className={styles.muted}>모델 {config.models.join(", ") || "없음"} · 오늘 사용 {config.spent_usd} / 상한 {config.daily_cap_usd || "없음"} USD</p>}
     {replay && <pre className={styles.pre}>{JSON.stringify(replay.messages, null, 2)}</pre>}
     <div className={styles.filters}>

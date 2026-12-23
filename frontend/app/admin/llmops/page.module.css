@@ -33,8 +33,9 @@
 .filters label { display: grid; gap: 6px; color: #354359; font-size: 13px; font-weight: 600; }
 .filters input, .filters select, .headerActions input { min-height: 44px; padding: 8px 10px; border: 1px solid #cbdcf5; border-radius: 8px; font: inherit; background: var(--background); }
 .turn { padding: 10px 0; border-bottom: 1px solid var(--border); }
-.turn p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.turn > p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .turn summary { min-height: 32px; cursor: pointer; overflow-wrap: anywhere; }
+.turn details summary { min-height: 44px; line-height: 44px; }
 .table { overflow-x: auto; border: 1px solid var(--border); border-radius: 10px; margin-bottom: 20px; }
 .table table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 .table th, .table td { padding: 10px 12px; border-bottom: 1px solid #e2e8f0; text-align: left; vertical-align: top; }
@@ -126,7 +127,11 @@
 .choices label, .dataset form > label.confirm { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
 .dataset input[type="radio"] { width: 18px; height: 18px; accent-color: var(--blue); }
 .dataset fieldset:disabled label { color: #65758d; }
-.marked { margin: 4px 0 0; color: #52647b; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto; }
+.marked { margin: 4px 0; font-size: 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.fieldHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; color: #354359; font-size: 13px; font-weight: 600; }
+.step { margin: 8px 0 0; padding-top: 12px; border-top: 1px solid var(--border); font-size: 15px; font-weight: 700; }
+.dataset summary { min-height: 44px; line-height: 44px; cursor: pointer; color: #345783; font-size: 13px; }
 .marked mark { padding: 0 2px; border: 1px solid; border-radius: 3px; }
 .marked mark[data-mark="masked"] { border-color: #dec9ce; background: #fbf3f5; color: #853648; }
 .marked mark[data-mark="kept"] { border-style: dashed; border-color: #245aca; background: #edf4ff; color: #1e4a9e; }
@@ -180,9 +185,13 @@
 .ioBlock > summary, .ioBlock details > summary { min-height: 44px; line-height: 44px; cursor: pointer; color: #345783; font-size: 13px; }
 .ioBlock > summary { color: var(--foreground); font-weight: 700; }
 .messages { list-style: none; margin: 0; padding: 0; }
-.messages li { padding: 4px 0 8px; border-top: 1px solid var(--border); }
-.messages li > strong { display: block; color: #354359; font-size: 12px; }
-.messages p { max-height: 240px; overflow: auto; margin-top: 4px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.messages > li { padding: 4px 0 8px; border-top: 1px solid var(--border); }
+.messages > li > strong { display: block; color: #354359; font-size: 12px; }
+.messages > li > p, .messages > li > details > p { max-height: 240px; overflow: auto; margin-top: 4px; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.answer { margin-top: 4px; font-size: 14px; overflow-wrap: anywhere; }
+.answer > div > * + * { margin-top: 8px; }
+.answer h3 { font-size: 15px; }
+.answer pre { white-space: pre-wrap; }
 .io { margin: 8px 0; padding: 12px; background: var(--soft); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; max-height: 320px; overflow: auto; }
 .time { position: relative; height: 10px; background: #eef3fa; border-radius: 999px; margin: 4px 0 8px; }
 .time > span { position: absolute; top: 0; height: 100%; background: #7aa2e3; border-radius: 999px; }

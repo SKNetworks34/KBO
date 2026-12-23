@@ -113,9 +113,9 @@ def parse_rule(data, current=None):
         threshold = float(data.get("threshold") if data.get("threshold") is not None else (current.threshold if current else None))
         cooldown = int(data.get("cooldown_minutes") if data.get("cooldown_minutes") is not None else (current.cooldown_minutes if current else 60))
     except (TypeError, ValueError) as exc:
-        raise OpsError("기간·임계값·재발송 간격이 올바르지 않습니다.") from exc
+        raise OpsError("기간, 넘으면 알릴 값, 다시 알리기 간격이 올바르지 않습니다.") from exc
     if period_hours < 1 or period_hours > 168 or cooldown < 1 or cooldown > 10080 or not math.isfinite(threshold):
-        raise OpsError("기간·임계값·재발송 간격이 올바르지 않습니다.")
+        raise OpsError("기간, 넘으면 알릴 값, 다시 알리기 간격이 올바르지 않습니다.")
     webhook = data.get("webhook_url") or ""
     if current and webhook in ("", _mask_url(current.webhook_url)):  # UI echoes the masked value back
         webhook = current.webhook_url

@@ -6,7 +6,7 @@ import { fmtCost, fmtMs, fmtNum, kstDay } from "./api";
 import { COURSES } from "./dataset-form";
 import { pct, share, width } from "./overview";
 import { Table } from "./ui";
-import { agentLabel, capabilityLabel, toolLabel } from "@/lib/tool-labels";
+import { AGENT_PROMPTS, agentLabel, capabilityLabel, toolLabel } from "@/lib/tool-labels";
 import styles from "./page.module.css";
 
 type Ratio = [number, number];
@@ -29,15 +29,11 @@ export type Agents = {
   gold_questions: number;
 };
 
-const PROMPTS: Record<string, string> = {
-  supervisor: "kbo/main", ask_baseball: "kbo/baseball", ask_travel_research: "kbo/travel", ask_web_research: "kbo/web",
-  ask_place_data: "kbo/place", ask_highlight: "kbo/highlight", ask_course: "kbo/course",
-};
 const GUARD: Record<string, string> = { PASS: "허용", NON_PASS: "거절" };
 const ratio = ([hit, total]: Ratio) => `${fmtNum(hit)}/${fmtNum(total)}`;
 const judged = (item: { name: string; score: number; chosen: boolean }) => item.name === "guard"
-  ? `답변 허용 ${item.score.toFixed(2)} (${item.chosen ? "허용" : "거절"})`
-  : `${capabilityLabel(item.name)} ${item.score.toFixed(2)} (${item.chosen ? "고름" : "안 고름"})`;
+  ? `답변 허용 ${item.score.toFixed(2)} · ${item.chosen ? "허용" : "거절"}`
+  : `${capabilityLabel(item.name)} ${item.score.toFixed(2)} · ${item.chosen ? "고름" : "고르지 않음"}`;
 
 function Counts({ rows, label, total }: { rows: { name: string; calls: number }[]; label: (name: string) => string; total?: number }) {
   const most = total ?? Math.max(0, ...rows.map(row => row.calls));
@@ -81,7 +77,7 @@ export function AgentsPanel({ data, from, to }: { data: Agents; from: string; to
     <h2>분류 모델 실제 사용</h2>
     <dl className={styles.stats}>
       <div><dt>실행</dt><dd>{fmtNum(classifier.runs)}</dd></div>
-      <div><dt>보통 응답 시간</dt><dd>{fmtMs(classifier.p50_ms)}<small>느린 응답(상위 5%) {fmtMs(classifier.p95_ms)}</small></dd></div>
+      <div><dt>보통 응답 시간</dt><dd>{fmtMs(classifier.p50_ms)}<small>느릴 때(20번 중 1번) {fmtMs(classifier.p95_ms)}</small></dd></div>
       <div><dt>답변 허용</dt><dd>{judgedCount ? ratio([classifier.allowed, judgedCount]) : "—"}<small>{judgedCount ? pct(classifier.allowed / judgedCount) : ""}</small></dd></div>
       <div><dt>답변 거절</dt><dd>{judgedCount ? ratio([classifier.rejected, judgedCount]) : "—"}<small>{judgedCount ? pct(classifier.rejected / judgedCount) : ""}</small></dd></div>
       {/* ponytail: 분류 모델 호출은 추적에 토큰·비용이 없다. 기록하게 되면 관측에서 합산한다. */}
@@ -95,7 +91,7 @@ export function AgentsPanel({ data, from, to }: { data: Agents; from: string; to
           {classifier.borderline.map(row => <li key={row.trace_id}>
             <Link href={`/admin/llmops?tab=traces&trace_ids=${encodeURIComponent(row.trace_id)}&open=1&${range}`}>
               <strong>{row.question || row.trace_id}</strong>
-              <div className={styles.muted}>{row.judgments.map(judged).join(" · ")}</div>
+              <div className={styles.muted}>{row.judgments.map(judged).join(" / ")}</div>
             </Link>
           </li>)}
         </ul>}
@@ -132,7 +128,7 @@ export function AgentsPanel({ data, from, to }: { data: Agents; from: string; to
       : saving.saved == null ? "입력 단가를 알 수 없어 계산하지 않았어요."
       : `${saving.saved < 0 ? "-" : ""}${fmtCost(Math.abs(saving.saved))} · 모델 호출 ${fmtNum(saving.calls)}건${saving.skipped ? `, 단가를 알 수 없는 ${fmtNum(saving.skipped)}건 제외` : ""}`}</p>
     {!data.agents.length ? <p className={styles.muted}>이 기간에 쓰인 에이전트가 없어요.</p> : <Table label="에이전트별 사용">
-      <thead><tr><th>에이전트</th><th>호출</th><th>보통 응답</th><th>느린 응답</th><th>비용 · 비중</th><th>오류율</th><th>캐시 적중률</th><th>많이 쓴 도구</th></tr></thead>
+      <thead><tr><th>에이전트</th><th>호출</th><th>보통 응답</th><th>느릴 때</th><th>비용 · 비중</th><th>오류율</th><th>캐시 적중률<small className={styles.promptId}>다시 쓴 입력 비율</small></th><th>많이 쓴 도구</th></tr></thead>
       <tbody>{data.agents.map(row => <Fragment key={row.name}>
         <tr className={styles.pickRow} onClick={() => setOpen(current => current === row.name ? "" : row.name)}>
           <td><button type="button" aria-expanded={open === row.name}>{agentLabel(row.name)}</button>
@@ -148,7 +144,7 @@ export function AgentsPanel({ data, from, to }: { data: Agents; from: string; to
         </tr>
         {open === row.name && <tr><td colSpan={8}><div className={styles.actions}>
           <Link href={`/admin/llmops?tab=traces&agent=${row.name}&${range}`}>이 에이전트의 대화</Link>
-          <Link href={`/admin/llmops/prompts/detail?name=${encodeURIComponent(PROMPTS[row.name])}`}>프롬프트</Link>
+          <Link href={`/admin/llmops/prompts/detail?name=${encodeURIComponent(AGENT_PROMPTS[row.name])}`}>프롬프트</Link>
         </div></td></tr>}
       </Fragment>)}</tbody>
     </Table>}

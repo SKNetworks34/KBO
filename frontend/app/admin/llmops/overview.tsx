@@ -7,7 +7,7 @@ import { BarChart, Table } from "./ui";
 import { agentLabel, capabilityLabel, toolLabel } from "@/lib/tool-labels";
 import styles from "./page.module.css";
 
-type SpanStat = { name: string; label: string; calls: number; cost: number; avg_latency_ms: number | null; p95_latency_ms: number | null };
+type SpanStat = { name: string; label: string; calls: number; cost: number; p50_latency_ms: number | null; p95_latency_ms: number | null };
 type Series = { t: string; traces: number; cost: number; tokens: number; errors: number; p95_latency_ms?: number; cache_ratio?: number | null };
 export type Overview = {
   traces: number; llm_calls: number; input_tokens: number; output_tokens: number; total_tokens: number;
@@ -19,14 +19,14 @@ export type Overview = {
   series?: Series[];
   agents?: SpanStat[];
   tools?: SpanStat[];
-  course_paths?: { direct_key: string; request_key: string; direct: { count: number; p50_ms: number | null; avg_ms: number | null }; general: { count: number; p50_ms: number | null; avg_ms: number | null } };
+  course_paths?: { direct_key: string; request_key: string; direct: { count: number; p50_ms: number | null }; general: { count: number; p50_ms: number | null } };
 };
 
 export const pct = (value: number | null) => value == null ? "—" : `${Math.round(value * 1000) / 10}%`;
 const TRENDS = {
   cost: { label: "비용", chart: "비용", format: fmtCost, pick: (point: Series) => point.cost },
   traces: { label: "대화", chart: "대화", format: fmtNum, pick: (point: Series) => point.traces },
-  latency: { label: "응답 시간", chart: "느린 응답(상위 5%)", format: fmtMs, pick: (point: Series) => point.p95_latency_ms },
+  latency: { label: "응답 시간", chart: "느릴 때(20번 중 1번)", format: fmtMs, pick: (point: Series) => point.p95_latency_ms },
   cache: { label: "캐시", chart: "캐시 적중률", format: pct, pick: (point: Series) => point.cache_ratio },
 };
 const TOOL_LIMIT = 6;
@@ -63,7 +63,7 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
     <span>{toolLabel(row.name)}</span>
     <div className={styles.bar}><span style={width(row.calls, mostCalls)} /></div>
     <span>{fmtNum(row.calls)}회</span>
-    <small>평균 {fmtMs(row.avg_latency_ms)} · 느린 응답 {fmtMs(row.p95_latency_ms)}{row.cost > 0 ? ` · ${fmtCost(row.cost)}` : ""}</small>
+    <small>보통 {fmtMs(row.p50_latency_ms)} · 느릴 때 {fmtMs(row.p95_latency_ms)}{row.cost > 0 ? ` · ${fmtCost(row.cost)}` : ""}</small>
   </li>;
 
   return <>
@@ -74,8 +74,8 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
     <dl className={styles.stats}>
       <div><dt>대화</dt><dd>{fmtNum(data.traces)}</dd></div>
       <div><dt>비용</dt><dd>{fmtCost(data.cost)}</dd></div>
-      <div><dt>캐시 적중률</dt><dd>{data.input_tokens ? pct(data.cache_ratio) : "—"}</dd></div>
-      <div><dt>보통 응답 시간</dt><dd>{fmtMs(data.latency_p50_ms)}<small>느린 응답(상위 5%) {fmtMs(data.latency_p95_ms)}</small></dd></div>
+      <div><dt>캐시 적중률</dt><dd>{data.input_tokens ? pct(data.cache_ratio) : "—"}<small>다시 쓴 입력 비율</small></dd></div>
+      <div><dt>보통 응답 시간</dt><dd>{fmtMs(data.latency_p50_ms)}<small>느릴 때(20번 중 1번) {fmtMs(data.latency_p95_ms)}</small></dd></div>
       <div><dt>답변 거절</dt><dd>{data.jev_total ? `${fmtNum(data.jev_rejected)}/${fmtNum(data.jev_total)}` : "—"}<small>{pct(data.jev_reject_rate)}</small></dd></div>
     </dl>
     <div className={styles.dash}>
@@ -95,7 +95,7 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
         {agents.map(row => <div key={row.name} className={styles.share}>
           <div><span>{agentLabel(row.name)}</span><span>{share(row.cost, spent)} · {fmtCost(row.cost)}</span></div>
           <div className={styles.bar}><span style={width(row.cost, spent)} /></div>
-          <p className={styles.muted}>호출 {fmtNum(row.calls)} · 평균 {fmtMs(row.avg_latency_ms)} · 느린 응답 {fmtMs(row.p95_latency_ms)}</p>
+          <p className={styles.muted}>호출 {fmtNum(row.calls)} · 보통 {fmtMs(row.p50_latency_ms)} · 느릴 때 {fmtMs(row.p95_latency_ms)}</p>
         </div>)}
       </section>
       <section aria-label="도구별 사용">
@@ -125,9 +125,9 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
         </tbody></Table>}
       </details>
       {data.course_paths && <details><summary>코스 답변 경로</summary>
-        {!data.course_paths.direct.count && !data.course_paths.general.count ? <p className={styles.muted}>이 기간에 코스 답변이 없어요.</p> : <Table label="코스 직접 반환 vs 일반 경로"><thead><tr><th>경로</th><th>건수</th><th>평균 응답 시간</th><th>보통 응답 시간</th></tr></thead><tbody>
-          <tr><td>직접 반환</td><td>{fmtNum(data.course_paths.direct.count)}</td><td>{fmtMs(data.course_paths.direct.avg_ms)}</td><td>{fmtMs(data.course_paths.direct.p50_ms)}</td></tr>
-          <tr><td>일반</td><td>{fmtNum(data.course_paths.general.count)}</td><td>{fmtMs(data.course_paths.general.avg_ms)}</td><td>{fmtMs(data.course_paths.general.p50_ms)}</td></tr>
+        {!data.course_paths.direct.count && !data.course_paths.general.count ? <p className={styles.muted}>이 기간에 코스 답변이 없어요.</p> : <Table label="코스 직접 반환 vs 일반 경로"><thead><tr><th>경로</th><th>건수</th><th>보통 응답 시간</th></tr></thead><tbody>
+          <tr><td>직접 반환</td><td>{fmtNum(data.course_paths.direct.count)}</td><td>{fmtMs(data.course_paths.direct.p50_ms)}</td></tr>
+          <tr><td>일반</td><td>{fmtNum(data.course_paths.general.count)}</td><td>{fmtMs(data.course_paths.general.p50_ms)}</td></tr>
         </tbody></Table>}
       </details>}
       <a href={data.langfuse_url} target="_blank" rel="noopener noreferrer">Langfuse에서 보기</a>

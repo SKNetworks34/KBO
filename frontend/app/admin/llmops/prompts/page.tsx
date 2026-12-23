@@ -46,7 +46,8 @@ function PromptList() {
   }, []);
 
   return <main>
-    <div className={styles.row}><Link href="/admin/llmops/prompts/playground" className={styles.btn}>플레이그라운드</Link></div>
+    <h2 className="sr-only">프롬프트</h2>
+    <div className={styles.row}><Link href="/admin/llmops/prompts/playground" className={styles.btn}>프롬프트 시험</Link></div>
     {kind === "unconfigured" && <p className={styles.error} role="alert">Langfuse가 설정되지 않았어요.</p>}
     {kind === "error" && <p className={styles.error} role="alert">{error}</p>}
     {rows && !rows.length && <p className={styles.muted}>등록한 프롬프트가 없어요.</p>}

@@ -55,7 +55,8 @@ function ChatVideo({ href, label }: { href: string; label: string }) {
 // 하이라이트 영상 카드: ask_highlight 가 고른 장면을 서버가 DB 에서 만든 videoId·시작 시각으로 보여 준다(모델이 쓴 URL 이 아님).
 export const videoWatchUrl = (video: ChatVideoCard) => `https://www.youtube.com/watch?v=${video.videoId}&t=${video.start}s`;
 
-export function ChatAnswer({ text, places = [], videos = [] }: { text: string; places?: ChatCoursePlace[]; videos?: ChatVideoCard[] }) {
+// media={false} 는 플레이어와 외부 이미지를 불러오지 않는다(관리자 화면에서 답변을 읽을 때).
+export function ChatAnswer({ text, places = [], videos = [], media = true }: { text: string; places?: ChatCoursePlace[]; videos?: ChatVideoCard[]; media?: boolean }) {
   const placeSources = () => (tree: Root) => {
     const cited = new Set<number>();
     const addSources = (block: Element) => {
@@ -134,7 +135,7 @@ export function ChatAnswer({ text, places = [], videos = [] }: { text: string; p
         if (href && className === "chat-place-source") return <a href={href} className={className} title={title}
           target="_blank" rel="noopener noreferrer" aria-label={String(node?.properties.ariaLabel)}>{children}</a>;
         const label = Children.toArray(children).join("");
-        if (href && youtubeWatch(href)) return <ChatVideo href={href} label={label} />;
+        if (media && href && youtubeWatch(href)) return <ChatVideo href={href} label={label} />;
         if (["야놀자", "메뉴 근거", "후기 근거"].includes(label)) {
           if (!href || !href.startsWith("https://") || /[<>"\\]|%22|%3c|%3e|%5c/i.test(href) || (label === "야놀자" && !/^https:\/\/nol\.yanolja\.com\/stay\/domestic\/\d+$/.test(href))) return <span>{children}</span>;
           return <a href={href} className="chat-place-source" target="_blank" rel="noopener noreferrer" aria-label={`${label} 확인 (새 창)`}>{label} <span aria-hidden="true">↗</span></a>;
@@ -143,7 +144,8 @@ export function ChatAnswer({ text, places = [], videos = [] }: { text: string; p
         ? <Link href={href} title={title} className={className} prefetch={false}>{children}{className === "chat-detail-link" && <span aria-hidden="true"> →</span>}</Link>
         : <a href={href} title={title} className={className} target="_blank" rel="noopener noreferrer">{children}{className === "chat-detail-link" && <span aria-hidden="true"> →</span>}</a>;
       },
-      img: ({ src, alt, title }) => <ChatImage key={typeof src === "string" ? src : "blocked"} src={src} alt={alt} title={title} />,
+      img: ({ src, alt, title }) => media ? <ChatImage key={typeof src === "string" ? src : "blocked"} src={src} alt={alt} title={title} />
+        : <span>[이미지: {alt?.trim() || "참고 이미지"}]</span>,
       table: ({ children }) => <div className="chat-table-scroll" role="region" aria-label="답변 표" tabIndex={0}><table>{children}</table></div>,
     }}
   >{text}</Markdown>{videos.length > 0 && <div className="chat-videos">

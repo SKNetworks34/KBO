@@ -870,6 +870,7 @@ def _stat_row(name, label, bucket):
         "calls": bucket["calls"],
         "cost": round(bucket["cost"], 8),
         "avg_latency_ms": int(sum(lat) / len(lat)) if lat else None,
+        "p50_latency_ms": _percentile(lat, 50),
         "p95_latency_ms": _percentile(lat, 95),
     }
 
@@ -901,7 +902,6 @@ def _agent_rows(obs):
                 owner["errors"].add(row.get("id"))
     return [{
         **_stat_row(name, SPECIALIST_TOOLS.get(name, "총괄 에이전트"), bucket),
-        "p50_latency_ms": _percentile(bucket["latency"], 50),
         "error_rate": round(len(bucket["errors"]) / bucket["calls"], 4),
         "cache_ratio": round(bucket["cache"] / bucket["input"], 4) if bucket["input"] else None,
         "tools": [{"name": tool, "calls": calls} for tool, calls in

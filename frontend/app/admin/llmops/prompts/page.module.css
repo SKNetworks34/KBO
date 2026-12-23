@@ -2,14 +2,13 @@
 .header { composes: header from "../page.module.css"; }
 .muted { composes: muted from "../page.module.css"; }
 .filters { composes: filters from "../page.module.css"; }
-.table { composes: table from "../page.module.css"; }
 .btn { composes: btn from "../page.module.css"; }
 .status { composes: status from "../page.module.css"; }
 .error { composes: error from "../page.module.css"; }
 .promptName { display: block; min-width: 150px; word-break: keep-all; }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 12px 0; }
-.filters label, .stack { display: grid; gap: 6px; color: #354359; font-size: 13px; font-weight: 600; }
-.filters input, .filters select, .stack input, .stack select, .stack textarea { min-height: 44px; padding: 8px 10px; border: 1px solid #cbdcf5; border-radius: 8px; font: inherit; background: var(--background); }
+.stack { display: grid; gap: 6px; color: #354359; font-size: 13px; font-weight: 600; }
+.stack input, .stack select, .stack textarea { min-height: 44px; padding: 8px 10px; border: 1px solid #cbdcf5; border-radius: 8px; font: inherit; background: var(--background); }
 .stack textarea { min-height: 180px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
 .split { display: grid; grid-template-columns: minmax(220px, 280px) 1fr; gap: 16px; }
 .versions { list-style: none; padding: 0; margin: 0; display: grid; gap: 6px; }

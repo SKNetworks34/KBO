@@ -20,7 +20,7 @@ test("trace explorer keeps list, url filters, saved views, keyboard, and detail 
   for (const token of ["user", "session", "jev_allowed", "capability", "min_latency", "feedback", "prompt", "trace_ids", "kbo-llmops-trace-views", "Escape", "j", "k", "facets"]) {
     assert.match(page, new RegExp(token));
   }
-  for (const token of ["트리", "타임라인", "대화", "로그", "검수 대기에 추가", "플레이그라운드로", "cost_input", "/admin/llmops/prompts?trace="]) {
+  for (const token of ["트리", "타임라인", "대화", "로그", "검수 대기에 추가", "프롬프트 시험으로", "cost_input", "/admin/llmops/prompts?trace="]) {
     assert.match(traces, new RegExp(token.replace(/[?]/g, "\\?")));
   }
   assert.match(page, /\/api\/admin\/llmops\/evals\/queue-items\//);
@@ -109,6 +109,7 @@ function screen(name) {
     "./page.module.css": { __esModule: true, default: new Proxy({}, { get: (_, key) => String(key) }) },
     "next/link": { __esModule: true, default: ({ children, ...props }) => React.createElement("a", props, children) },
     "@/lib/api/client": {}, "@/lib/member-auth-request": {},
+    "@/styles/chat-answer.css": {}, "@/components/youtube-video-player": { YouTubeVideoPlayer: () => React.createElement("iframe") },
   };
   const cache = {};
   const load = id => {
@@ -127,6 +128,18 @@ function screen(name) {
   const component = load(`./${name}`);
   return (key, props) => require("react-dom/server").renderToStaticMarkup(React.createElement(component[key], props));
 }
+
+test("trace detail opens on this question and answer, with earlier turns folded and no auto media", () => {
+  const messages = [{ role: "user", content: "지난 질문" }, { role: "assistant", content: "지난 답" }, { role: "user", content: "주차 알려줘" }];
+  const node = { id: "r", type: "CHAIN", name: "LangGraph", start_time: "2026-12-22T05:00:00Z", end_time: "2026-12-22T05:00:01Z", latency_ms: 1000, model: null,
+    input_tokens: 0, output_tokens: 0, cache_tokens: 0, cost: 0, level: "DEFAULT", status_message: null, input: { messages }, output: null, prompt_name: null, prompt_version: null, children: [] };
+  const detail = { trace_id: "t1", question: "주차 알려줘", latency_ms: 1000, tokens: 0, cost: 0, cache_tokens: 0, langfuse_url: "#", scores: [], tree: [node],
+    answer: "**주차장**은 [영상](https://www.youtube.com/watch?v=vid1AAAAAAA) 참고 ![지도](https://image.tving.com/a.png)" };
+  const html = screen("traces")("TracePanel", { detail, onQueue: () => {}, onClose: () => {} });
+  for (const token of ["이번 질문", "<p>주차 알려줘</p>", "<strong>주차장</strong>", "이전 대화 2개", "입력 원문", "[이미지: 지도]"]) assert.ok(html.includes(token), token);
+  assert.doesNotMatch(html, /\*\*|<iframe|<img|지난 답/);
+  assert.ok(html.indexOf("이번 질문") < html.indexOf("<dt>시각</dt>"));
+});
 
 test("agents tab shows denominators, unmeasured scores and Korean names only", () => {
   const render = screen("agents");
@@ -148,8 +161,8 @@ test("agents tab shows denominators, unmeasured scores and Korean names only", (
   };
   const html = render("AgentsPanel", { data, from: "2026-12-17", to: "2026-12-23" });
   const text = html.replace(/<[^>]+>/g, " ");
-  for (const token of ["아직 측정 안 함 · 정답 문항 59개", "기록 안 됨", "12/16", "4/16", "16/16", "주차·교통 0.57 (고름)", "답변 허용 0.45 (거절)", "안 쓰인 종류 1개",
-    "총괄 에이전트", "모델 호출 기준", "실행 기준", "75%", "$0.0031", "이 기간에 안 쓰인 에이전트: 웹 정보 조사, 코스 생성·수정"]) {
+  for (const token of ["아직 측정 안 함 · 정답 문항 59개", "기록 안 됨", "12/16", "4/16", "16/16", "주차·교통 0.57 · 고름", "답변 허용 0.45 · 거절", "안 쓰인 종류 1개",
+    "총괄 에이전트", "모델 호출 기준", "실행 기준", "75%", "$0.0031", "이 기간에 안 쓰인 에이전트: 웹 정보 에이전트, 코스 에이전트"]) {
     assert.ok(text.includes(token), token);
   }
   assert.doesNotMatch(text, /[a-z]+_[a-z]+|supervisor|NON_PASS/);

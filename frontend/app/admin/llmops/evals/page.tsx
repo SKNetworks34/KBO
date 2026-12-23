@@ -150,6 +150,7 @@ export default function LlmopsEvalsPage() {
   });
 
   return <main>
+    <h2 className="sr-only">평가</h2>
     <div className={shared.seg} role="group" aria-label="평가 탭">
       {([["review", "검수"], ["datasets", "데이터셋"], ["experiments", "실험"], ["judge", "자동 채점"]] as const).map(([id, title]) =>
         <button key={id} type="button" aria-pressed={tab === id} onClick={() => { setTab(id); setItem(null); setCompare(null); setNotice(""); }}>{title}</button>)}
@@ -158,8 +159,8 @@ export default function LlmopsEvalsPage() {
     <p role="status" aria-live="polite" className={shared.status}>{busy ? "처리하는 중…" : notice}</p>
     {tab === "review" && queue && <>
       {queue.total > 0 && <>
-        <p>진행 {queue.completed}/{queue.total} · 대기 {queue.pending}</p>
-        <div className={styles.progress} aria-label="검수 진행"><span style={{ width: `${Math.round(queue.progress * 100)}%` }} /></div>
+        <p>검수 진행 {queue.completed}/{queue.total} · 대기 {queue.pending}</p>
+        <div className={styles.progress} aria-hidden="true"><span style={{ width: `${Math.round(queue.progress * 100)}%` }} /></div>
       </>}
       <div className={styles.row} role="group" aria-labelledby="auto-queue">
         <strong id="auto-queue" className={shared.muted}>자동 담기</strong>
@@ -217,8 +218,8 @@ export default function LlmopsEvalsPage() {
           {runs.map(row => <tr key={row.run_name}><td>{row.run_name}</td><td>{datasetLabel(row.dataset)}</td><td>{releaseLabel(row.prompt_label)}</td><td>{num(row.score)}</td></tr>)}
         </tbody></Table>
         <div className={shared.filters}>
-          <label>기준선 <select value={baseline} onChange={event => setBaseline(event.target.value)}><option value="">선택</option>{runs.map(row => <option key={row.run_name}>{row.run_name}</option>)}</select></label>
-          <label>후보 <select value={candidate} onChange={event => setCandidate(event.target.value)}><option value="">선택</option>{runs.map(row => <option key={row.run_name}>{row.run_name}</option>)}</select></label>
+          <label>지금 것 <select value={baseline} onChange={event => setBaseline(event.target.value)}><option value="">선택</option>{runs.map(row => <option key={row.run_name}>{row.run_name}</option>)}</select></label>
+          <label>바꿀 것 <select value={candidate} onChange={event => setCandidate(event.target.value)}><option value="">선택</option>{runs.map(row => <option key={row.run_name}>{row.run_name}</option>)}</select></label>
           <button type="button" disabled={!baseline || !candidate} onClick={() => void load<{ results: CompareRow[] }>(`/api/admin/llmops/evals/experiments/compare/?baseline=${encodeURIComponent(baseline)}&candidate=${encodeURIComponent(candidate)}`).then(data => setCompare(data.results)).catch(fail)}>비교</button>
         </div>
       </>}

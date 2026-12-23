@@ -18,10 +18,10 @@ type Topics = { clusters: Cluster[]; method: string; count: number; cached?: boo
 type LoadErrors = Partial<Record<"rules" | "events" | "days" | "clusters", string>>;
 
 const METRICS = [
-  ["hourly_cost", "시간당 비용"], ["p95_latency", "느린 응답(상위 5%)"], ["error_rate", "오류율"],
+  ["hourly_cost", "시간당 비용"], ["p95_latency", "느릴 때(20번 중 1번)"], ["error_rate", "오류율"],
   ["thumbs_down_rate", "아쉬워요 비율"], ["jev_reject_rate", "답변 거절률"],
 ] as const;
-const ANOMALY = [["cost", "비용"], ["p95_latency", "느린 응답(상위 5%)"], ["error_rate", "오류율"], ["thumbs_down_rate", "아쉬워요 비율"]] as const;
+const ANOMALY = [["cost", "비용"], ["p95_latency", "느릴 때(20번 중 1번)"], ["error_rate", "오류율"], ["thumbs_down_rate", "아쉬워요 비율"]] as const;
 const METHODS: Record<string, string> = { keyword: "단어 기준", embed: "의미 기준" };
 const metricText = (id: string) => METRICS.find(([key]) => key === id)?.[1] ?? id;
 const emptyForm = { name: "", metric: "hourly_cost", period_hours: "1", threshold: "1", webhook_url: "https://", cooldown_minutes: "60", enabled: true };
@@ -195,14 +195,14 @@ export default function LlmopsOpsPage() {
       <label>이름 <input autoFocus value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} /></label>
       <label>지표 <select value={form.metric} onChange={event => setForm({ ...form, metric: event.target.value })}>{METRICS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
       <label>기간(시간) <input type="number" min={1} value={form.period_hours} onChange={event => setForm({ ...form, period_hours: event.target.value })} /></label>
-      <label>임계값 <input type="number" min={0} step="any" value={form.threshold} onChange={event => setForm({ ...form, threshold: event.target.value })} /></label>
+      <label>이 값을 넘으면 <input type="number" min={0} step="any" value={form.threshold} onChange={event => setForm({ ...form, threshold: event.target.value })} /></label>
       <label>알림 받을 주소 <input value={form.webhook_url} onChange={event => setForm({ ...form, webhook_url: event.target.value })} /></label>
-      <label>재발송(분) <input type="number" min={0} value={form.cooldown_minutes} onChange={event => setForm({ ...form, cooldown_minutes: event.target.value })} /></label>
+      <label>다시 알리기 간격(분) <input type="number" min={0} value={form.cooldown_minutes} onChange={event => setForm({ ...form, cooldown_minutes: event.target.value })} /></label>
       <label>사용 <input type="checkbox" checked={form.enabled} onChange={event => setForm({ ...form, enabled: event.target.checked })} /></label>
       <button type="button" aria-disabled={busy} onClick={() => void save()}>{editId ? "규칙 수정" : "규칙 추가"}</button>
       <button type="button" onClick={closeForm}>취소</button>
     </div>}
-    {loadErrors.rules ? <LoadError reason={loadErrors.rules} /> : rules && (!rules.length ? <p className={styles.muted}>등록한 알림이 없어요.</p> : <Table label="알림 규칙"><thead><tr><th>이름</th><th>지표</th><th>기간</th><th>임계값</th><th>재발송</th><th>관리</th></tr></thead><tbody>
+    {loadErrors.rules ? <LoadError reason={loadErrors.rules} /> : rules && (!rules.length ? <p className={styles.muted}>등록한 알림이 없어요.</p> : <Table label="알림 규칙"><thead><tr><th>이름</th><th>지표</th><th>기간</th><th>이 값을 넘으면</th><th>다시 알리기 간격</th><th>관리</th></tr></thead><tbody>
       {rules.map(rule => <tr key={rule.id}><td>{rule.name}{rule.enabled ? "" : " (꺼짐)"}</td><td>{metricText(rule.metric)}</td><td>{rule.period_hours}시간</td><td>{rule.threshold}</td><td>{rule.cooldown_minutes}분</td>
         <td><button type="button" onClick={() => openForm(rule)}>수정</button>
           <button type="button" onClick={() => void remove(rule)}>삭제</button></td></tr>)}
