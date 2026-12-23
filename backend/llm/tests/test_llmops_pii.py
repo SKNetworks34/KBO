@@ -215,6 +215,13 @@ class LabelTests(EnvTestCase):
         # 모델이 번호를 조각내도 이어진 숫자가 8자리 이상이면 계좌다.
         self.assertEqual(llmops_pii.label("국민은행 123456-04-567890")["masked"], "국민은행 [계좌번호]-04-[계좌번호]")
 
+    def test_account_pieces_split_by_dots_slashes_or_dashes_are_counted_together(self):
+        self.model({part: ("account_number", 0.99) for part in ("110", "123", "456789", "85승", "56패")})
+        for sep in (".", "/", "–"):
+            self.assertEqual(llmops_pii.label(f"신한 110{sep}123{sep}456789")["masked"],
+                             f"신한 [계좌번호]{sep}[계좌번호]{sep}[계좌번호]", sep)
+        self.assertEqual(llmops_pii.label("85승 56패 3무")["masked"], "85승 56패 3무")
+
     def test_names_are_read_once_per_request(self):
         with self.assertNumQueries(2):  # 선수 1번, 구장 1번(별칭은 코드 상수)
             llmops_pii.label_many(["하나", "둘", "셋"])

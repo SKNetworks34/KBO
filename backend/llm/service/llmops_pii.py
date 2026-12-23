@@ -171,10 +171,11 @@ def _join(text, spans):
 
 
 def _digits_around(text, start, end):
-    """구간을 양옆에 이어진 숫자·하이픈·공백까지 넓혀 센 숫자 개수. 모델이 번호를 조각내도 함께 센다."""
-    while start and text[start - 1] in "0123456789- ":
+    """구간을 양옆에 이어진 숫자와 번호 구분자까지 넓혀 센 숫자 개수. 모델이 번호를 조각내도 함께 센다."""
+    number = "0123456789-–./ "
+    while start and text[start - 1] in number:
         start -= 1
-    while end < len(text) and text[end] in "0123456789- ":
+    while end < len(text) and text[end] in number:
         end += 1
     return sum(char.isdigit() for char in text[start:end])
 
