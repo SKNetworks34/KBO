@@ -38,7 +38,7 @@ def _host_blocked(host):
     try:
         host = (host or "").encode("idna").decode("ascii").lower().rstrip(".")
     except UnicodeError as exc:
-        raise OpsError("알림 받을 주소의 호스트 이름이 올바르지 않습니다.") from exc
+        raise OpsError("웹훅 주소의 호스트 이름이 올바르지 않습니다.") from exc
     if not host or host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
         return True
     try:
@@ -50,16 +50,16 @@ def _host_blocked(host):
 
 def validate_webhook(url):
     if not isinstance(url, str) or not url or len(url) > 500:
-        raise OpsError("알림 받을 주소가 올바르지 않습니다.")
+        raise OpsError("웹훅 주소가 올바르지 않습니다.")
     if any(ord(ch) < 32 or ord(ch) == 127 or ch.isspace() for ch in url):
-        raise OpsError("알림 받을 주소에 제어문자나 공백을 넣을 수 없습니다.")
+        raise OpsError("웹훅 주소에 제어문자나 공백을 넣을 수 없습니다.")
     try:
         parts = urlsplit(url)
         parts.port
     except ValueError as exc:
-        raise OpsError("알림 받을 주소가 올바르지 않습니다.") from exc
+        raise OpsError("웹훅 주소가 올바르지 않습니다.") from exc
     if parts.scheme != "https" or not parts.hostname or parts.username or parts.password:
-        raise OpsError("알림 받을 주소는 https이고 계정정보가 없어야 합니다.")
+        raise OpsError("웹훅 주소는 https이고 계정정보가 없어야 합니다.")
     if _host_blocked(parts.hostname):
         raise OpsError("사설·루프백 주소로는 알림을 보낼 수 없습니다.")
     return url
@@ -72,9 +72,9 @@ def _resolve_public(host):
     try:
         infos = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
     except (OSError, UnicodeError) as exc:
-        raise OpsError("알림 받을 주소의 호스트를 확인하지 못했습니다.", 502) from exc
+        raise OpsError("웹훅 주소의 호스트를 확인하지 못했습니다.", 502) from exc
     if not infos:
-        raise OpsError("알림 받을 주소의 호스트를 확인하지 못했습니다.", 502)
+        raise OpsError("웹훅 주소의 호스트를 확인하지 못했습니다.", 502)
     addresses = [ipaddress.ip_address(info[4][0]) for info in infos]
     if any((not a.is_global) or a.is_multicast for a in addresses):
         raise OpsError("사설·루프백 주소로는 알림을 보낼 수 없습니다.")
@@ -113,9 +113,9 @@ def parse_rule(data, current=None):
         threshold = float(data.get("threshold") if data.get("threshold") is not None else (current.threshold if current else None))
         cooldown = int(data.get("cooldown_minutes") if data.get("cooldown_minutes") is not None else (current.cooldown_minutes if current else 60))
     except (TypeError, ValueError) as exc:
-        raise OpsError("기간·임계값·재발송 간격이 올바르지 않습니다.") from exc
+        raise OpsError("기간, 기준값, 재알림 간격이 올바르지 않습니다.") from exc
     if period_hours < 1 or period_hours > 168 or cooldown < 1 or cooldown > 10080 or not math.isfinite(threshold):
-        raise OpsError("기간·임계값·재발송 간격이 올바르지 않습니다.")
+        raise OpsError("기간, 기준값, 재알림 간격이 올바르지 않습니다.")
     webhook = data.get("webhook_url") or ""
     if current and webhook in ("", _mask_url(current.webhook_url)):  # UI echoes the masked value back
         webhook = current.webhook_url
@@ -212,7 +212,7 @@ def send_webhook(url, text):
     except (httpx.HTTPError, httpx.InvalidURL) as exc:
         raise OpsError("알림 전송에 실패했습니다.", 502) from exc
     if response.status_code >= 400:
-        raise OpsError(f"알림 받을 주소 응답 HTTP {response.status_code}", 502)
+        raise OpsError(f"웹훅 주소 응답 HTTP {response.status_code}", 502)
     return response.status_code
 
 
@@ -262,7 +262,8 @@ def _day_start(value):
 
 def _day_metric(traces, metric):
     if metric == "cost":
-        return round(sum(t.get("cost") or 0 for t in traces), 8)
+        # 대화가 없는 날의 비용은 0이 아니라 값 없음: 0을 넣으면 중앙값이 0이 되어 정상인 날이 모두 이상이 된다.
+        return round(sum(t.get("cost") or 0 for t in traces), 8) if traces else None
     if metric == "p95_latency":
         return langfuse_admin._percentile([t["latency_ms"] for t in traces if t.get("latency_ms") is not None], 95)
     if metric == "error_rate":

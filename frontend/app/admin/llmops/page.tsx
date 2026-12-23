@@ -3,14 +3,16 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ApiError } from "@/lib/api/client";
-import { daysAgo, fmtCost, fmtMs, fmtTime, keyBlocked, kstRange, load, send, today, userTag } from "./api";
+import { AgentsPanel, type Agents } from "./agents";
+import { ClassifierPanel, type Classifier } from "./classifier";
+import { daysAgo, failText, fmtCost, fmtMs, fmtTime, keyBlocked, kstRange, load, send, today, userTag } from "./api";
 import { PeriodControls, Table } from "./ui";
 import { OverviewPanel, type Overview } from "./overview";
-import { PROMPT_LABELS, capabilityLabel, levelLabel, nodeLabel, promptLabel } from "@/lib/tool-labels";
+import { PROMPT_LABELS, agentLabel, capabilityLabel, levelLabel, nodeLabel, promptLabel } from "@/lib/tool-labels";
 import { TracePanel, type TraceDetail } from "./traces";
 import styles from "./page.module.css";
 
-type Tab = "overview" | "traces" | "logs";
+type Tab = "overview" | "agents" | "classifier" | "traces" | "logs";
 type Facet = { value: string; count: number };
 type TraceRow = {
   trace_id: string; start_time: string; question: string; latency_ms: number | null; cost: number;
@@ -19,18 +21,18 @@ type TraceRow = {
 type LogRow = { id: string; trace_id: string; name: string; level: string; status_message: string | null; start_time: string; langfuse_url: string };
 type SavedView = { name: string; query: string };
 
-const FILTERS = ["from", "to", "user", "session", "jev_allowed", "capability", "error", "model", "min_latency", "feedback", "prompt", "version", "trace_ids"] as const;
+const FILTERS = ["from", "to", "user", "session", "jev_allowed", "capability", "error", "model", "min_latency", "feedback", "prompt", "version", "trace_ids", "agent"] as const;
 const TEXT_FILTERS = ["user", "session", "min_latency", "prompt", "version", "trace_ids"] as const;
 const VIEWS_KEY = "kbo-llmops-trace-views";
 // 기간·답변·질문 종류·오류·평가 밖의 필터는 "필터 더 보기"에 둔다.
-const MORE = ["model", "min_latency", "user", "session", "prompt", "version", "trace_ids"] as const;
+const MORE = ["agent", "model", "min_latency", "user", "session", "prompt", "version", "trace_ids"] as const;
 const countOf = (rows: Facet[] | undefined, value: string) => rows?.find(row => row.value === value)?.count;
 
 function LlmopsAdminPage() {
   const search = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const tab = (["overview", "traces", "logs"].includes(search.get("tab") || "") ? search.get("tab") : "overview") as Tab;
+  const tab = (["overview", "agents", "classifier", "traces", "logs"].includes(search.get("tab") || "") ? search.get("tab") : "overview") as Tab;
   const from = search.get("from") || daysAgo(6);
   const to = search.get("to") || today();
   const [reload, setReload] = useState(0);
@@ -38,6 +40,8 @@ function LlmopsAdminPage() {
   const [kind, setKind] = useState<"idle" | "unconfigured" | "error" | "empty" | "ok">("idle");
   const [error, setError] = useState("");
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [agents, setAgents] = useState<Agents | null>(null);
+  const [classifier, setClassifier] = useState<Classifier | null>(null);
   const [traces, setTraces] = useState<TraceRow[] | null>(null);
   const [traceCursor, setTraceCursor] = useState<string | null>(null);
   const [facets, setFacets] = useState<Record<string, Facet[]>>({});
@@ -58,6 +62,10 @@ function LlmopsAdminPage() {
   const navKey = useRef(false);
   const restoreFocus = useRef(false);
   const filtersRef = useRef<HTMLDivElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false); // 좁은 화면에서만 접힌다
+  const activeFilters = FILTERS.slice(2).filter(key => search.get(key)).length;
   const timers = useRef<Record<string, number>>({});
   const query = useMemo(() => new URLSearchParams(kstRange(from, to)).toString(), [from, to]);
   const filterQuery = useMemo(() => {
@@ -75,18 +83,18 @@ function LlmopsAdminPage() {
     return params;
   }, [filterQuery, from, to]);
 
-  const setParams = useCallback((patch: Record<string, string>) => {
+  const setParams = useCallback((patch: Record<string, string>, options?: { scroll: boolean }) => {
     const next = new URLSearchParams(search.toString());
     for (const [key, value] of Object.entries(patch)) {
       if (value) next.set(key, value); else next.delete(key);
     }
-    router.replace(`${pathname}?${next.toString()}`);
+    router.replace(`${pathname}?${next.toString()}`, options);
   }, [pathname, router, search]);
 
   const fail = useCallback((cause: unknown) => {
     if (cause instanceof ApiError && cause.status === 503) { setKind("unconfigured"); setError(""); return; }
     setKind("error");
-    setError(cause instanceof Error ? cause.message : "조회에 실패했어요.");
+    setError(failText(cause));
   }, []);
 
   useEffect(() => {
@@ -99,6 +107,7 @@ function LlmopsAdminPage() {
   }, []);
 
   useEffect(() => {
+    if (tab === "agents" || tab === "classifier") return; // 아래 효과가 부른다
     const controller = new AbortController();
     queueMicrotask(() => { if (!controller.signal.aborted) { setBusy(true); setError(""); setNotice(""); setKind("idle"); } });
     const run = async () => {
@@ -111,7 +120,8 @@ function LlmopsAdminPage() {
           const data = await load<{ results: TraceRow[]; next_cursor: string | null; truncated: boolean; facets?: Record<string, Facet[]> }>(`/api/admin/llmops/traces/?${apiQuery}`, controller.signal);
           if (controller.signal.aborted) return;
           setTraces(data.results); setTraceCursor(data.next_cursor); setFacets(data.facets || {}); setTruncated(Boolean(data.truncated)); setKind(data.results.length ? "ok" : "empty");
-          setSelected(0); setPanel(false); setDetail(null); setPanelError(null);
+          // "판정이 애매한 질문" 링크(open=1)는 그 대화의 상세를 바로 연다.
+          setSelected(0); setPanel(search.get("open") === "1" && data.results.length === 1); setDetail(null); setPanelError(null);
         } else {
           const params = new URLSearchParams({ ...kstRange(from, to), level: search.get("level") || "" });
           const data = await load<{ results: LogRow[]; next_cursor: string | null; truncated: boolean }>(`/api/admin/llmops/logs/?${params}`, controller.signal);
@@ -127,6 +137,22 @@ function LlmopsAdminPage() {
     void run();
     return () => controller.abort();
   }, [tab, from, to, reload, query, apiQuery, search, fail]);
+
+  // 에이전트·질문 분류는 기간만 본다. 주소의 agent= 만 바뀔 때는 다시 부르지 않는다.
+  useEffect(() => {
+    if (tab !== "agents" && tab !== "classifier") return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    queueMicrotask(() => { if (!signal.aborted) { setBusy(true); setError(""); setNotice(""); setKind("idle"); } });
+    const request = tab === "agents"
+      ? load<Agents>(`/api/admin/llmops/agents/?${query}`, signal).then(data => { if (!signal.aborted) { setAgents(data); setTruncated(Boolean(data.truncated)); } })
+      : load<Classifier>(`/api/admin/llmops/classifier/?${query}`, signal).then(data => { if (!signal.aborted) { setClassifier(data); setTruncated(Boolean(data.truncated)); } });
+    // 정답률은 기간과 상관없어 기간에 실행이 없어도 화면을 그린다.
+    void request.then(() => { if (!signal.aborted) setKind("ok"); })
+      .catch(cause => { if (!signal.aborted) fail(cause); })
+      .finally(() => { if (!signal.aborted) setBusy(false); });
+    return () => controller.abort();
+  }, [tab, query, reload, fail]);
 
   useEffect(() => {
     queueMicrotask(() => setDrafts(Object.fromEntries(TEXT_FILTERS.map(key => [key, search.get(key) || ""]))));
@@ -145,7 +171,9 @@ function LlmopsAdminPage() {
   const clearFilters = () => {
     Object.values(timers.current).forEach(id => window.clearTimeout(id));
     setParams(Object.fromEntries(FILTERS.slice(2).map(key => [key, ""])));
-    filtersRef.current?.querySelector("select")?.focus();
+    // 필터가 접혀 있으면 입력칸 대신 '필터' 버튼으로 옮긴다.
+    const select = filtersRef.current?.querySelector("select");
+    if (select?.offsetParent) select.focus(); else filtersRef.current?.querySelector("button")?.focus();
   };
 
   useEffect(() => {
@@ -159,7 +187,7 @@ function LlmopsAdminPage() {
         // data.truncated(긴 입출력 잘림)는 상세 안에서만 알린다. 목록 문구는 목록 응답이 정한다.
         setDetail(data);
       })
-      .catch(cause => { if (!controller.signal.aborted) setPanelError({ text: cause instanceof Error ? cause.message : "상세를 불러오지 못했어요.", retry: true }); })
+      .catch(cause => { if (!controller.signal.aborted) setPanelError({ text: failText(cause), retry: true }); })
       .finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
   }, [tab, panel, selected, traces, detailTry]);
@@ -199,12 +227,15 @@ function LlmopsAdminPage() {
     rowRefs.current[selected]?.focus();
   }, [panel, selected]);
 
+  // 상세를 못 불러오면 목록이 숨어 누른 행이 사라지므로 오류 상자의 첫 버튼으로 옮긴다.
+  useEffect(() => { if (panelError && !detail) errorRef.current?.querySelector("button")?.focus(); }, [panelError, detail]);
+
   const closePanel = () => { restoreFocus.current = true; setPanel(false); setDetail(null); setPanelError(null); };
 
   const addQueue = async (traceId: string) => {
     setPanelError(null); setNotice("");
     try { await send("/api/admin/llmops/evals/queue-items/", "POST", { trace_id: traceId }); setNotice("검수 대기에 추가했어요."); }
-    catch (cause) { setPanelError({ text: cause instanceof Error ? cause.message : "검수 대기에 추가하지 못했어요.", retry: false }); }
+    catch (cause) { setPanelError({ text: failText(cause), retry: false }); }
   };
 
   const more = async (kind: "traces" | "logs") => {
@@ -221,7 +252,7 @@ function LlmopsAdminPage() {
         const data = await load<{ results: LogRow[]; next_cursor: string | null; truncated: boolean }>(`/api/admin/llmops/logs/?${params}`, new AbortController().signal);
         setLogs(rows => [...(rows || []), ...data.results]); setLogCursor(data.next_cursor); setTruncated(flag => flag || data.truncated);
       }
-    } catch (cause) { setMoreError(cause instanceof Error ? cause.message : "더 불러오지 못했어요."); }
+    } catch (cause) { setMoreError(failText(cause)); }
     finally { setBusy(false); }
   };
 
@@ -235,14 +266,16 @@ function LlmopsAdminPage() {
   const promptFilter = drafts.prompt ?? search.get("prompt") ?? "";
   // 상세가 열리면 목록을 숨기고 전체 폭을 쓴다.
   const opened = panel && Boolean(detail || panelError);
-  const errorBox = panelError && <div className={styles.error} role="alert"><p>{panelError.text}</p>
+  const errorBox = panelError && <div ref={errorRef} className={styles.error} role="alert"><p>{panelError.text}</p>
     {panelError.retry && <button type="button" onClick={() => setDetailTry(count => count + 1)}>다시 시도</button>}{" "}
     {!detail && <button type="button" onClick={closePanel}>← 목록</button>}</div>;
 
   return <main>
     <PeriodControls from={from} to={to} busy={busy} onChange={setParams} onRefresh={() => setReload(value => value + 1)} />
-    {(tab === "traces" || tab === "logs") && <div ref={filtersRef} className={styles.filters} hidden={tab === "traces" && opened}>
+    {(tab === "traces" || tab === "logs") && <h2 className="sr-only">{tab === "traces" ? "사용자 대화" : "오류 기록"}</h2>}
+    {(tab === "traces" || tab === "logs") && <div ref={filtersRef} className={tab === "traces" && !filtersOpen ? `${styles.filters} ${styles.filtersFolded}` : styles.filters} hidden={tab === "traces" && opened}>
       {tab === "traces" && <>
+        <button type="button" className={styles.filterToggle} aria-expanded={filtersOpen} onClick={() => setFiltersOpen(open => !open)}>필터{activeFilters ? ` (${activeFilters})` : ""}</button>
         <label>답변 <select value={search.get("jev_allowed") || ""} onChange={event => setParams({ jev_allowed: event.target.value })}>
           <option value="">전체</option>
           <option value="true">허용 ({countOf(facets.jev_allowed, "true") ?? "—"}{truncated ? " 상한 내 표본" : ""})</option>
@@ -261,8 +294,13 @@ function LlmopsAdminPage() {
           <option value="">전체</option>
           <option value="down">아쉬워요 ({countOf(facets.feedback, "down") ?? "—"}{truncated ? " 상한 내 표본" : ""})</option>
         </select></label>
-        {FILTERS.slice(2).some(key => search.get(key)) && <button type="button" onClick={clearFilters}>필터 지우기</button>}
-        <details className={styles.more} open={MORE.some(key => search.get(key)) || undefined}><summary>필터 더 보기</summary><div className={styles.moreBody}>
+        {activeFilters > 0 && <button type="button" className={styles.clearFilters} onClick={clearFilters}>필터 지우기</button>}
+        {/* 필터 값에만 맡기면 '전체'로 되돌릴 때 접혀 초점이 사라진다. */}
+        <details className={styles.more} open={moreOpen || MORE.some(key => search.get(key))} onToggle={event => setMoreOpen(event.currentTarget.open)}><summary>필터 더 보기</summary><div className={styles.moreBody}>
+        <label>에이전트 <select value={search.get("agent") || ""} onChange={event => setParams({ agent: event.target.value })}>
+          <option value="">전체</option>
+          {(facets.agent || []).map(row => <option key={row.value} value={row.value}>{agentLabel(row.value)} ({row.count}{truncated ? " 상한 내 표본" : ""})</option>)}
+        </select></label>
         <label>모델 <select value={search.get("model") || ""} onChange={event => setParams({ model: event.target.value })}>
           <option value="">전체</option>
           {(facets.model || []).map(row => <option key={row.value} value={row.value}>{row.value} ({row.count}{truncated ? " 상한 내 표본" : ""})</option>)}
@@ -284,14 +322,19 @@ function LlmopsAdminPage() {
       </>}
       {tab === "logs" && <label>레벨 <select value={search.get("level") || ""} onChange={event => setParams({ level: event.target.value })}><option value="">경고·오류</option><option value="WARNING">경고</option><option value="ERROR">오류</option></select></label>}
     </div>}
-    {kind === "unconfigured" && <p className={styles.error} role="alert">Langfuse가 설정되지 않았어요. 서버의 LANGFUSE 키와 호스트를 확인해 주세요.</p>}
+    {kind === "unconfigured" && <p className={styles.error} role="alert">Langfuse가 설정되지 않았어요. 서버의 Langfuse 연결 설정을 확인해 주세요.</p>}
     {kind === "error" && <p className={styles.error} role="alert">{error}</p>}
     <p role="status" aria-live="polite" className={styles.status}>{busy ? "불러오는 중…" : notice}</p>
-    {kind === "empty" && !busy && <div className={styles.empty}><p>이 기간에 표시할 결과가 없어요.</p></div>}
+    {/* 개요는 맨 위 줄이 "대화가 없어요"를 말한다. */}
+    {kind === "empty" && !busy && tab !== "overview" && <div className={styles.empty}><p>{tab === "logs" ? `이 기간에는 ${search.get("level") ? levelLabel(search.get("level")!) : "경고·오류"} 기록이 없어요.`
+      : activeFilters ? "조건에 맞는 대화가 없어요." : "이 기간에는 대화가 없어요."}</p></div>}
     {truncated && kind !== "unconfigured" && kind !== "error" && <p className={styles.muted}>페이지 상한에 도달해 일부만 표시했어요.</p>}
     {tab === "overview" && overview && kind !== "unconfigured" && kind !== "error" && <OverviewPanel data={overview} from={from} to={to} />}
+    {tab === "agents" && agents && kind !== "unconfigured" && kind !== "error" && <AgentsPanel data={agents} from={from} to={to}
+      picked={search.get("agent") || ""} onPick={name => setParams({ agent: name }, { scroll: false })} />}
+    {tab === "classifier" && classifier && kind !== "unconfigured" && kind !== "error" && <ClassifierPanel data={classifier} from={from} to={to} />}
     {tab === "traces" && traces && kind !== "error" && kind !== "unconfigured" && <>
-      <ul className={styles.list} hidden={opened}>
+      <ul className={styles.list} hidden={opened || !traces.length}>
         {traces.map((row, index) => <li key={row.trace_id}><button type="button" ref={el => { rowRefs.current[index] = el; }} aria-current={selected === index ? "true" : undefined} aria-labelledby={`q-${row.trace_id}`} aria-describedby={`m-${row.trace_id}`} onClick={() => { setSelected(index); setPanel(true); }}>
           <strong id={`q-${row.trace_id}`}>{row.question || row.trace_id}</strong>
           <span id={`m-${row.trace_id}`} className={styles.traceMeta}>
@@ -315,7 +358,7 @@ function LlmopsAdminPage() {
     </>}
     {moreError && <p className={styles.error} role="alert">{moreError}</p>}
     {tab === "traces" && traces && traceCursor && !opened && <button type="button" disabled={busy} onClick={() => void more("traces")}>더 보기</button>}
-    {tab === "logs" && logs && kind !== "error" && kind !== "unconfigured" && <Table label="오류 기록"><thead><tr><th>시각</th><th>레벨</th><th>이름</th><th>메시지</th><th>대화 번호</th></tr></thead><tbody>
+    {tab === "logs" && logs && logs.length > 0 && kind !== "error" && kind !== "unconfigured" && <Table label="오류 기록"><thead><tr><th>시각</th><th>레벨</th><th>이름</th><th>메시지</th><th>대화 번호</th></tr></thead><tbody>
       {logs.map(row => <tr key={row.id}><td>{fmtTime(row.start_time)}</td><td>{levelLabel(row.level)}</td><td title={row.name}>{nodeLabel(row.name)}{nodeLabel(row.name) === "내부 단계" && <small className={styles.code}>{row.name}</small>}</td><td>{row.status_message || "—"}</td><td><a href={row.langfuse_url} target="_blank" rel="noopener noreferrer">{row.trace_id}</a></td></tr>)}
     </tbody></Table>}
     {tab === "logs" && logs && logCursor && <button type="button" disabled={busy} onClick={() => void more("logs")}>더 보기</button>}

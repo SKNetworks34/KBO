@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { fmtCost, fmtMs, fmtNum, fmtTime, majorSteps, messagesOf, show, userTag, type Message } from "./api";
 import { PromptName } from "./ui";
 import { DatasetForm } from "./dataset-form";
+import { ChatAnswer } from "@/components/chat-answer";
 import { VERDICT, capabilityLabel, levelLabel, nodeLabel, toolLabel, typeLabel } from "@/lib/tool-labels";
 import styles from "./page.module.css";
 
@@ -102,29 +103,54 @@ function Tree(props: TreeProps) {
   })}</ul>;
 }
 
+// 답변 글은 마크다운으로 읽기 좋게. 관리자 화면에서는 플레이어·외부 이미지를 부르지 않는다.
+const Answer = ({ text }: { text: string }) => <div className={styles.answer}><ChatAnswer text={text} media={false} /></div>;
+
+function Messages({ messages, rich }: { messages: Message[]; rich?: boolean }) {
+  return <ol className={styles.messages}>{messages.map((message, index) => <li key={index}>
+    {message.role === "지시문"
+      ? <Lazy summary={<strong>지시문</strong>}>{() => <p>{message.text}</p>}</Lazy>
+      : <><strong>{message.role}</strong>{(message.text || !message.calls.length) && (rich && message.role === "AI" && message.text ? <Answer text={message.text} /> : <p>{message.text || "내용 없음"}</p>)}</>}
+    {message.calls.map((call, order) => <p key={order}>도구 호출: {toolLabel(call.name)} {call.args}</p>)}
+  </li>)}</ol>;
+}
+
 // 메시지 목록이면 역할별 글, 아니면 JSON 상자. 원문은 늘 볼 수 있다.
-function Io({ label, value, answer }: { label: string; value: unknown; answer?: string }) {
-  // 최상위 출력은 잘린 JSON이라 메시지로 읽히지 않는다. 답변 글을 보이고 JSON은 원문에 둔다.
-  const messages: Message[] | null = answer ? [{ role: "AI", text: answer, calls: [] }] : messagesOf(value);
+function Io({ label, value }: { label: string; value: unknown }) {
+  const messages = messagesOf(value);
   return <details className={styles.ioBlock} open>
     <summary>{label}</summary>
     {messages ? <>
-      <ol className={styles.messages}>{messages.map((message, index) => <li key={index}>
-        {message.role === "지시문"
-          ? <Lazy summary={<strong>지시문</strong>}>{() => <p>{message.text}</p>}</Lazy>
-          : <><strong>{message.role}</strong>{(message.text || !message.calls.length) && <p>{message.text || "내용 없음"}</p>}</>}
-        {message.calls.map((call, order) => <p key={order}>도구 호출: {toolLabel(call.name)} {call.args}</p>)}
-      </li>)}</ol>
+      <Messages messages={messages} />
       <Lazy summary="원문">{() => <pre className={styles.io}>{show(value)}</pre>}</Lazy>
     </> : <pre className={styles.io}>{show(value) || "없음"}</pre>}
   </details>;
 }
 
-function PlaygroundLink({ traceId, obsId }: { traceId: string; obsId: string }) {
-  return <div className={styles.actions}><Link href={`/admin/llmops/prompts?trace=${encodeURIComponent(traceId)}&obs=${encodeURIComponent(obsId)}`}>플레이그라운드로</Link></div>;
+// 전체 흐름은 이번 질문과 답변을 먼저 보이고 앞 대화는 접는다.
+// 최상위 출력은 잘린 JSON이라 답변 글을 쓰고 JSON은 원문에 둔다.
+function Flow({ node, question, answer }: { node: Node; question: string; answer?: string }) {
+  const messages = messagesOf(node.input) ?? [];
+  const at = messages.map(message => message.role).lastIndexOf("사용자");
+  const previous = messages.slice(0, Math.max(at, 0));
+  return <>
+    <ol className={styles.messages}>
+      <li><strong>이번 질문</strong><p>{messages[at]?.text || question || "질문 없음"}</p></li>
+      <li><strong>답변</strong>{answer ? <Answer text={answer} /> : <p>답 없음</p>}</li>
+    </ol>
+    {previous.length > 0 && <Lazy className={styles.ioBlock} summary={`이전 대화 ${previous.length}개`}>{() => <Messages messages={previous} rich />}</Lazy>}
+    <div className={styles.ioBlock}>
+      <Lazy summary="입력 원문">{() => <pre className={styles.io}>{show(node.input) || "없음"}</pre>}</Lazy>
+      <Lazy summary="출력 원문">{() => <pre className={styles.io}>{show(node.output) || "없음"}</pre>}</Lazy>
+    </div>
+  </>;
 }
 
-function Step({ node, mark, traceId, answer }: { node: Node; mark: Mark; traceId: string; answer?: string }) {
+function PlaygroundLink({ traceId, obsId }: { traceId: string; obsId: string }) {
+  return <div className={styles.actions}><Link href={`/admin/llmops/prompts?trace=${encodeURIComponent(traceId)}&obs=${encodeURIComponent(obsId)}`}>프롬프트 시험으로</Link></div>;
+}
+
+function Step({ node, mark, traceId, flow }: { node: Node; mark: Mark; traceId: string; flow?: { question: string; answer?: string } }) {
   const label = nodeLabel(node.name, node.type), [kind, kindName] = kindOf(node);
   return <>
     <h3 className={styles.stepTitle}><KindIcon kind={kind} />{label}</h3>
@@ -135,6 +161,7 @@ function Step({ node, mark, traceId, answer }: { node: Node; mark: Mark; traceId
       {node.name !== label && <code>{node.name}</code>}
     </p>
     {(mark.slow || mark.pricey) && <p className={styles.warnText}>{[mark.slow, mark.pricey].filter(Boolean).join(" · ")}</p>}
+    {flow && <Flow node={node} {...flow} />}
     <dl className={styles.stepFacts}>
       {!!(node.input_tokens || node.output_tokens || node.cache_tokens || node.cost) && <>
         <dt>토큰</dt><dd>입력 {fmtNum(node.input_tokens)} · 출력 {fmtNum(node.output_tokens)} · 캐시 {fmtNum(node.cache_tokens)}</dd>
@@ -146,8 +173,7 @@ function Step({ node, mark, traceId, answer }: { node: Node; mark: Mark; traceId
     </dl>
     {node.truncated && <p className={styles.muted}>입출력 잘림</p>}
     <PlaygroundLink traceId={traceId} obsId={node.id} />
-    <Io label="입력" value={node.input} />
-    <Io label="출력" value={node.output} answer={answer} />
+    {!flow && <><Io label="입력" value={node.input} /><Io label="출력" value={node.output} /></>}
   </>;
 }
 
@@ -192,10 +218,12 @@ function Transcript({ detail, nodes }: { detail: TraceDetail; nodes: Node[] }) {
       <p>{detail.jev_allowed == null ? "판정 없음" : detail.jev_allowed ? "답변 허용" : "답변 거절"}{kinds && ` · ${kinds}`}</p>
       {jev && <Lazy summary="판정 원문">{() => <pre className={styles.io}>{show(textOf(jev.output) || jev.input) || jev.status_message || "원문 없음"}</pre>}</Lazy>}
     </article>
-    {tools.map(tool => <Lazy key={tool.id} className={styles.turn} summary={<><strong>{tool.name.startsWith("ask_") ? "서브에이전트" : "도구"} · {toolLabel(tool.name)}</strong> <Code name={tool.name} label={toolLabel(tool.name)} /></>}>
+    {tools.map(tool => <Lazy key={tool.id} className={styles.turn} summary={<><strong>{tool.name.startsWith("ask_") ? "" : "도구 · "}{toolLabel(tool.name)}</strong> <Code name={tool.name} label={toolLabel(tool.name)} /></>}>
       {() => <pre className={styles.io}>{show(textOf(tool.output) || textOf(tool.input)) || "결과 없음"}</pre>}
     </Lazy>)}
-    <article className={styles.turn}><strong>최종 답</strong><p>{detail.answer || "답 없음"}</p></article>
+    <article className={styles.turn}><strong>최종 답</strong>
+      {detail.answer ? <><Answer text={detail.answer} /><Lazy summary="원문">{() => <pre className={styles.io}>{detail.answer}</pre>}</Lazy></> : <p>답 없음</p>}
+    </article>
   </div>;
 }
 
@@ -303,7 +331,7 @@ export function TracePanel({ detail, onQueue, onClose, onPrev, onNext, children 
         <div className={styles.tree}><Tree nodes={shown} picked={node?.id} closed={closed} marks={marks} onPick={pick} onFold={fold} /></div>
       </div>
       {node && <section ref={pane} tabIndex={-1} className={styles.stepPane} aria-label={`선택한 단계: ${nodeLabel(node.name, node.type)}`}>
-        <Step key={node.id} node={node} mark={marks(node)} traceId={detail.trace_id} answer={roots.has(node.id) ? detail.answer : undefined} />
+        <Step key={node.id} node={node} mark={marks(node)} traceId={detail.trace_id} flow={roots.has(node.id) && node.name === "LangGraph" ? { question: detail.question, answer: detail.answer } : undefined} />
       </section>}
     </div>}
     {view === "timeline" && <>

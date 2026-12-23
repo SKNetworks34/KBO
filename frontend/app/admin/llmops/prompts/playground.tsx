@@ -30,6 +30,7 @@ export function Playground({ name, versions, initialVersion, trace, obs }: {
   const replayOnly = Boolean(trace && obs);
   const canRun = Boolean(name && version) || replayOnly;
   const shownName = name || replay?.prompt_name;
+  const off = config?.enabled === false;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -84,20 +85,22 @@ export function Playground({ name, versions, initialVersion, trace, obs }: {
   };
 
   return <section>
-    <h2>플레이그라운드</h2>
+    <h2>프롬프트 시험</h2>
     {!versions && shownName && <p><PromptName name={shownName} /></p>}
-    {config && !config.enabled && <p className={styles.warn}>플레이그라운드는 기본으로 꺼져 있어요. 서버에서 LLMOPS_PLAYGROUND_ENABLED와 일 비용 상한을 켜야 실행됩니다.</p>}
-    {config && <p className={styles.muted}>모델 {config.models.join(", ") || "없음"} · 오늘 사용 {config.spent_usd} / 상한 {config.daily_cap_usd || "없음"} USD</p>}
+    {off && <p className={styles.muted}>프롬프트 시험이 꺼져 있어요.</p>}
+    {config?.enabled && <p className={styles.muted}>모델 {config.models.join(", ") || "없음"} · 오늘 사용 {config.spent_usd} / 상한 {config.daily_cap_usd || "없음"} USD</p>}
     {replay && <pre className={styles.pre}>{JSON.stringify(replay.messages, null, 2)}</pre>}
     <div className={styles.filters}>
+      {!off && <>
       {!!list.length && <label>버전 <select value={version} onChange={event => setVersion(Number(event.target.value))}>{list.map(item => <option key={item} value={item}>{item}</option>)}</select></label>}
       {!!list.length && <label>비교 버전 <select value={compare} onChange={event => setCompare(event.target.value)}><option value="">없음</option>{list.map(item => <option key={item} value={item}>{item}</option>)}</select></label>}
       <label>모델 <select value={model} onChange={event => setModel(event.target.value)}>{(config?.models || []).map(item => <option key={item}>{item}</option>)}</select></label>
       {!replay && <label>입력 <input value={input} onChange={event => setInput(event.target.value)} /></label>}
+      </>}
       <button type="button" disabled={busy || !config?.enabled || !canRun} onClick={() => void run()}>1회 실행</button>
     </div>
-    {!canRun && <p className={styles.warn}>프롬프트 이름이나 대화 단계가 없어 실행할 수 없어요. 목록에서 버전을 고르거나 사용자 대화에서 여세요.</p>}
-    {!replay && <label className={styles.stack}>변수 (한 줄에 name=value)<textarea value={varText} onChange={event => { setVarText(event.target.value); setVars({}); }} /></label>}
+    {!off && !canRun && <p className={styles.warn}>프롬프트 이름이나 대화 단계가 없어 실행할 수 없어요. 목록에서 버전을 고르거나 사용자 대화에서 여세요.</p>}
+    {!off && !replay && <label className={styles.stack}>변수 (한 줄에 name=value)<textarea value={varText} onChange={event => { setVarText(event.target.value); setVars({}); }} /></label>}
     {error && <p className={styles.error} role="alert">{error}</p>}
     {results && <div className={results.length > 1 ? styles.compare : undefined}>{results.map(row => <article key={String(row.version)}>
       <p className={styles.muted}>v{String(row.version ?? "replay")} · {row.latency_ms}ms · 토큰 {row.input_tokens}/{row.output_tokens} · 비용 {row.cost}</p>

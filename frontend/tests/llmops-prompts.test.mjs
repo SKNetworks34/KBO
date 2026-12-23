@@ -17,7 +17,10 @@ test("prompt admin sources keep promote warning, traces link, and label-only pat
   assert.match(detail, /"POST"/);
   assert.match(detail, /이 버전으로 되돌리기/);
   assert.match(list, /trace.*obs|Playground trace/);
-  assert.match(play, /LLMOPS_PLAYGROUND_ENABLED/);
+  // 꺼짐은 한 줄로만 알리고 서버 변수 이름은 문서에 둔다.
+  assert.match(play, /프롬프트 시험이 꺼져 있어요/);
+  assert.doesNotMatch(play, /LLMOPS_/);
+  assert.match(read("../../docs/LLMOPS.md"), /LLMOPS_PLAYGROUND_ENABLED/);
   assert.match(play, /compare_version/);
   assert.match(play, /canRun/);
   assert.match(play, /prompts\/item\/\?name=/);

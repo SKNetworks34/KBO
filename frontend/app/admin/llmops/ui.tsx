@@ -1,10 +1,10 @@
-import { createContext, useContext, type CSSProperties, type ReactNode } from "react";
+import { createContext, useContext, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { daysAgo, today } from "./api";
+import { daysAgo, fmtNum, today } from "./api";
 import { promptLabel } from "@/lib/tool-labels";
 import styles from "./page.module.css";
 
-export type ChartPoint = { label: string; value: number | null; note?: string; anomaly?: boolean };
+export type ChartPoint = { label: string; value: number | null; note?: string; anomaly?: boolean; muted?: boolean };
 
 // 기간·새로고침 같은 화면 조작은 레이아웃의 제목 줄에 그린다(DOM 순서도 화면과 같게).
 export const HeaderSlot = createContext<HTMLElement | null>(null);
@@ -13,15 +13,33 @@ const PRESETS = [["오늘", 0], ["7일", 6], ["30일", 29]] as const;
 
 export function PeriodControls({ from, to, busy, onChange, onRefresh }: { from: string; to: string; busy: boolean; onChange: (range: Record<string, string>) => void; onRefresh: () => void }) {
   const slot = useContext(HeaderSlot);
+  // 좁은 화면에서는 날짜 칸을 접고, 직접 고른 기간일 때만 펼쳐 둔다.
+  const [datesOpen, setDatesOpen] = useState<boolean | null>(null);
+  const showDates = datesOpen ?? !PRESETS.some(([, days]) => from === daysAgo(days) && to === today());
+  const pick = (range: Record<string, string>) => { setDatesOpen(true); onChange(range); };
   return slot && createPortal(<>
     <div className={styles.seg} role="group" aria-label="기간">
       {PRESETS.map(([label, days]) => <button key={label} type="button" aria-pressed={from === daysAgo(days) && to === today()} onClick={() => onChange({ from: daysAgo(days), to: today() })}>{label}</button>)}
     </div>
-    <label>시작 <input type="date" value={from} onChange={event => onChange({ from: event.target.value })} /></label>
-    <label>종료 <input type="date" value={to} onChange={event => onChange({ to: event.target.value })} /></label>
+    <button type="button" className={styles.dateToggle} aria-expanded={showDates} onClick={() => setDatesOpen(!showDates)}>날짜 지정</button>
+    <div className={showDates ? styles.dates : styles.datesFolded}>
+      <label>시작 <input type="date" value={from} onChange={event => pick({ from: event.target.value })} /></label>
+      <label>종료 <input type="date" value={to} onChange={event => pick({ to: event.target.value })} /></label>
+    </div>
     {/* disabled는 초점을 body로 떨어뜨리므로 aria-disabled로 막는다. */}
     <button type="button" aria-disabled={busy} onClick={() => { if (!busy) onRefresh(); }}>새로고침</button>
   </>, slot);
+}
+
+export const width = (value: number, max: number) => ({ width: `${max ? value / max * 100 : 0}%` });
+
+export function Counts({ rows, label, total }: { rows: { name: string; calls: number }[]; label: (name: string) => string; total?: number }) {
+  const most = total ?? Math.max(0, ...rows.map(row => row.calls));
+  return <ul className={styles.rows}>{rows.map(row => <li key={row.name}>
+    <span>{label(row.name)}</span>
+    <div className={styles.bar}><span style={width(row.calls, most)} /></div>
+    <span>{total == null ? `${fmtNum(row.calls)}회` : `${fmtNum(row.calls)}/${fmtNum(total)}`}</span>
+  </li>)}</ul>;
 }
 
 // 글자 폭 추정(ch 단위): 점·쉼표는 좁고 한글은 두 배.
@@ -52,7 +70,7 @@ export function BarChart({ points, format, label }: { points: ChartPoint[]; form
   return <>
     <div className={styles.plot} role="img" aria-label={label}>
       {points.map((point, index) => <div key={point.label + index} className={styles.slot} title={describe(point)}>
-        {!!point.value && <span className={point.anomaly ? styles.barAnomaly : styles.barFill} style={{ height: `${height(index)}%` }} />}
+        {!!point.value && <span className={point.anomaly ? styles.barAnomaly : point.muted ? styles.barMuted : styles.barFill} style={{ height: `${height(index)}%` }} />}
       </div>)}
       {marks.map(mark => <span key={mark.index} className={mark.anomaly ? `${styles.chartValue} ${styles.warn}` : styles.chartValue} style={{ ...place(mark.index, mark.text), bottom: `calc(${height(mark.index)}% + 2px)` }}>{mark.text}</span>)}
     </div>

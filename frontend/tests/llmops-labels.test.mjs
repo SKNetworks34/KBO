@@ -12,7 +12,10 @@ test("admin labels translate code names and keep unknown names as they are", () 
   assert.equal(labels.toolLabel("get_games"), "경기 일정 조회");
   assert.equal(labels.toolLabel("new_tool"), "new_tool");
   assert.equal(labels.agentLabel("supervisor"), "총괄 에이전트");
-  assert.equal(labels.agentLabel("ask_baseball"), "야구 정보 확인");
+  // 에이전트는 어느 화면에서나 프롬프트 목록과 같은 이름이다.
+  assert.equal(labels.agentLabel("ask_baseball"), "야구 정보 에이전트");
+  assert.equal(labels.toolLabel("ask_travel_research"), "여행 정보 에이전트");
+  assert.equal(labels.nodeLabel("ask_course", "TOOL"), "코스 에이전트");
   assert.equal(labels.capabilityLabel("carry_in"), "반입 물품");
   assert.equal(labels.capabilityLabel("(없음)"), "분류 없음");
   assert.equal(labels.typeLabel("generation"), "모델 호출");

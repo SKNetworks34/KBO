@@ -20,6 +20,8 @@ CAPABILITIES = tuple(CAPABILITY_TOOLS)
 HISTORY_WINDOW = 4
 # 대화 한 줄이 너무 길면(붙여넣기 등) 참고 신호가 이번 질문을 덮어써 판단이 흔들린다.
 HISTORY_MESSAGE_CHAR_LIMIT = 200
+# 질문 종류(noul)를 고르는 기준. LLMOps "판정이 애매한 질문"이 같은 값을 쓴다.
+NOUL_THRESHOLD = 0.5
 
 CAPABILITY_INSTRUCTIONS = {
     "web_research": "서비스 범위의 대상이 정해진 공개 페이지·사용자 제공 URL 읽기/요약/확인을 요청했는가. 첨부 후속 질문도 포함. 웹검색·최신 정보라는 표현만으로 선택하지 않는다. 새 출처 발굴·추가 리서치는 제외한다",
@@ -173,7 +175,7 @@ def classify(question: str, history=None, context=None) -> dict:
     course_request = result.choices["course_request"].choice
     if course_request not in COURSE_REQUEST_CRITERIA:
         raise ValueError(f"unexpected course request label: {course_request!r}")
-    capabilities = [name for name in CAPABILITIES if result.nouls[name].noul >= 0.5] if guard == "PASS" else []
+    capabilities = [name for name in CAPABILITIES if result.nouls[name].noul >= NOUL_THRESHOLD] if guard == "PASS" else []
     return {"allowed": guard == "PASS", "capabilities": capabilities, "course_request": course_request}
 
 

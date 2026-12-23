@@ -3,7 +3,7 @@ from django.urls import include, path, re_path
 from llm.views.message import ChatMessageView, ChatUsageView
 from llm.views.feedback import ChatFeedbackView, AdminFeedbackListView, AdminFeedbackDetailView
 from llm.views.llmops_admin import (
-    LlmopsLogsView, LlmopsOverviewView, LlmopsTraceDetailView, LlmopsTraceListView,
+    LlmopsAgentsView, LlmopsClassifierView, LlmopsLogsView, LlmopsOverviewView, LlmopsTraceDetailView, LlmopsTraceListView,
 )
 from llm.views.llmops_ops import (
     LlmopsOpsAlertsView, LlmopsOpsAnomaliesView, LlmopsOpsRuleView, LlmopsOpsRulesView, LlmopsOpsTopicsView,
@@ -43,6 +43,8 @@ from llm.views.attachments import ChatAttachmentView, ChatAttachmentDetailView, 
 
 urlpatterns = [
     path("admin/llmops/overview/", LlmopsOverviewView.as_view(), name="admin-llmops-overview"),
+    path("admin/llmops/agents/", LlmopsAgentsView.as_view(), name="admin-llmops-agents"),
+    path("admin/llmops/classifier/", LlmopsClassifierView.as_view(), name="admin-llmops-classifier"),
     path("admin/llmops/traces/", LlmopsTraceListView.as_view(), name="admin-llmops-traces"),
     path("admin/llmops/traces/<str:trace_id>/", LlmopsTraceDetailView.as_view(), name="admin-llmops-trace-detail"),
     path("admin/llmops/logs/", LlmopsLogsView.as_view(), name="admin-llmops-logs"),
