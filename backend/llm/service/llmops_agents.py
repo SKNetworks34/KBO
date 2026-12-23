@@ -1,6 +1,7 @@
 """LLMOps "에이전트" 탭(에이전트별 사용)과 "질문 분류" 탭(분류 모델 사용·판정이 애매한 질문·정답률)."""
 import json
 from collections import Counter, defaultdict
+from datetime import datetime
 from pathlib import Path
 
 from llm.models import LlmopsEvalConfig
@@ -45,6 +46,8 @@ def summarize_scores(files):
             else:  # 실행 오류
                 merged.setdefault(row["id"], None)
     questions, tally, wrong = gold_questions(), Counter(), []
+    if unknown := sorted(set(merged) - set(questions)):
+        raise ValueError(f"정답 문항에 없는 id가 있어요: {', '.join(unknown[:5])}")
     for key, row in sorted((k, v) for k, v in merged.items() if v):
         actual, expected = row["actual"], row["expected"]
         tally["count"] += 1
@@ -85,8 +88,13 @@ def summarize_scores(files):
     }
 
 
-def save_scores(files):
-    summary = summarize_scores(files)
+def save_scores(files, force=False):
+    """force 가 아니면 저장된 것보다 채점 문항이 적거나 측정일이 오래된 결과로 덮지 않는다."""
+    summary, old = summarize_scores(files), stored_scores()
+    if old and not force and (summary["count"] < old["count"] or
+                              datetime.fromisoformat(summary["measured_at"]) < datetime.fromisoformat(old["measured_at"])):
+        raise ValueError(f"저장된 결과(문항 {old['count']}개, {old['measured_at'][:10]} 측정)보다 문항이 적거나 오래됐어요. "
+                         "덮어쓰려면 --force 를 붙여 주세요.")
     row = llmops_eval._cfg(SCORE_KEY, summary)
     row.value = summary
     row.save(update_fields=["value", "updated_at"])

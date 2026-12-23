@@ -701,3 +701,17 @@ class LlmopsAdminServiceTests(TestCase):
             with self.assertRaises(CommandError):
                 call_command("import_eval_scores", "--input", str(path), stdout=StringIO())
         self.assertEqual(llmops_agents.stored_scores()["count"], 4)  # 실패한 가져오기는 저장값을 지우지 않는다
+
+        unknown = saved("u.json", 1_766_200_000, [result("nope", labels(), labels())] +
+                        [result(key, labels(), labels()) for key in ("greeting", "sql", "standings", "thanks")])
+        with self.assertRaisesRegex(CommandError, "nope"):
+            call_command("import_eval_scores", "--input", unknown, stdout=StringIO())
+        smaller = saved("s.json", 1_766_200_000, [result("greeting", labels(), labels())])
+        old = saved("o.json", 1_765_000_000, [result(key, labels(), labels())
+                                               for key in ("greeting", "sql", "standings", "thanks")])
+        for path in (smaller, old):
+            with self.assertRaisesRegex(CommandError, "--force"):
+                call_command("import_eval_scores", "--input", path, stdout=StringIO())
+        self.assertEqual(llmops_agents.stored_scores(), scores)
+        call_command("import_eval_scores", "--input", smaller, "--force", stdout=StringIO())
+        self.assertEqual(llmops_agents.stored_scores()["count"], 1)
