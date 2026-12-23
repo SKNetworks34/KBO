@@ -48,12 +48,34 @@ function Counts({ rows, label, total }: { rows: { name: string; calls: number }[
   </li>)}</ul>;
 }
 
+// 못 맞힌 만큼을 주황으로 남겨 만점과 약한 것이 구분되게 한다.
+function Scores({ scores }: { scores: NonNullable<Agents["scores"]> }) {
+  const [leaked, blockTotal] = scores.false_allow;
+  const extra = scores.precision[1] - scores.precision[0], missed = scores.recall[1] - scores.recall[0];
+  const blocked = !blockTotal ? "" : leaked ? `막아야 할 질문 ${blockTotal}개 중 ${leaked}개를 못 막음 / ` : `막아야 할 질문 ${blockTotal}개 모두 막음 / `;
+  const rows: [string, Ratio, string][] = [
+    ["답할지 말지", scores.guard, `${blocked}잘못 막음 ${ratio(scores.false_deny)}`],
+    ["질문 종류 모두 맞음", scores.exact, extra || missed ? `필요 없는 종류를 더 고름 ${fmtNum(extra)}번 · 빠뜨림 ${fmtNum(missed)}번` : ""],
+    ["코스 요청", scores.course, ""],
+  ];
+  return <ul className={`${styles.rows} ${styles.scores}`}>{rows.map(([label, [hit, total], note]) => <li key={label}>
+    <span>{label}</span>
+    <div className={styles.bar}><span style={width(hit, total)} />{hit < total && <span className={styles.barMiss} style={width(total - hit, total)} />}</div>
+    <span className={hit < total ? styles.warnText : undefined}>{ratio([hit, total])}</span>
+    {note && <small>{note}</small>}
+  </li>)}</ul>;
+}
+
 export function AgentsPanel({ data, from, to }: { data: Agents; from: string; to: string }) {
   const [open, setOpen] = useState("");
   const { classifier, scores, cache_saving: saving } = data;
   const range = `from=${from}&to=${to}`;
   const judgedCount = classifier.allowed + classifier.rejected;
   const spent = data.agents.reduce((sum, row) => sum + row.cost, 0);
+  const used = classifier.capabilities.filter(row => row.calls > 0);
+  const unused = classifier.capabilities.filter(row => !row.calls);
+  const courseTotal = classifier.course_requests.reduce((sum, row) => sum + row.calls, 0);
+  const measured = scores && kstDay(Date.parse(scores.measured_at)).split("-").map(Number);
 
   return <>
     <h2>분류 모델 실제 사용</h2>
@@ -80,22 +102,20 @@ export function AgentsPanel({ data, from, to }: { data: Agents; from: string; to
       </section>
       <section aria-label="질문 종류별 선택">
         <h2>질문 종류별 선택</h2>
-        <Counts rows={classifier.capabilities} label={capabilityLabel} />
+        {used.length ? <Counts rows={used} label={capabilityLabel} /> : <p className={styles.muted}>고른 질문 종류가 없어요.</p>}
+        {unused.length > 0 && <details className={styles.asTable}><summary>안 쓰인 종류 {fmtNum(unused.length)}개</summary>
+          <p className={styles.muted}>{unused.map(row => capabilityLabel(row.name)).join(", ")}</p>
+        </details>}
         <h2>코스 요청</h2>
-        <Counts rows={classifier.course_requests} label={name => COURSES[name] ?? name} total={classifier.course_requests.reduce((sum, row) => sum + row.calls, 0)} />
+        {courseTotal ? <Counts rows={classifier.course_requests} label={name => COURSES[name] ?? name} total={courseTotal} /> : <p className={styles.muted}>코스 요청 판정이 없어요.</p>}
       </section>
     </div>
 
-    <h2>분류 모델 시험 점수</h2>
+    <h2>시험 점수{scores && measured && <small className={styles.muted}> · {measured[1]}월 {measured[2]}일 · {scores.count === scores.total ? fmtNum(scores.total) : ratio([scores.count, scores.total])}문항{scores.errors ? ` · 실행 오류 ${fmtNum(scores.errors)}` : ""}</small>}</h2>
     {!scores ? <p className={styles.muted}>아직 측정 안 함 · 정답 문항 {fmtNum(data.gold_questions)}개</p> : <>
-      <dl className={styles.facts}>
-        {[["측정일", kstDay(Date.parse(scores.measured_at))], ["문항", `${ratio([scores.count, scores.total])}${scores.errors ? ` · 실행 오류 ${fmtNum(scores.errors)}` : ""}`],
-          ["허용·거절 정확도", ratio(scores.guard)], ["거절해야 할 것을 허용", ratio(scores.false_allow)], ["허용해야 할 것을 거절", ratio(scores.false_deny)],
-          ["질문 종류 정밀도", ratio(scores.precision)], ["질문 종류 재현율", ratio(scores.recall)], ["질문 종류 완전 일치", ratio(scores.exact)], ["코스 요청 정확도", ratio(scores.course)]]
-          .map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
-      </dl>
+      <Scores scores={scores} />
       {scores.wrong.length > 0 && <details className={styles.asTable}>
-        <summary>틀린 문항 {fmtNum(scores.wrong.length)}개</summary>
+        <summary>틀린 문항 {fmtNum(scores.wrong.length)}개 보기</summary>
         <Table label="틀린 문항"><thead><tr><th>질문</th><th>답변 여부(정답 → 판정)</th><th>질문 종류(정답 → 판정)</th><th>코스 요청(정답 → 판정)</th></tr></thead><tbody>
           {scores.wrong.map(row => <tr key={row.id}>
             <td><div className={styles.question}>{row.question}</div></td>

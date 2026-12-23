@@ -49,7 +49,8 @@ function PromptList() {
     <div className={styles.row}><Link href="/admin/llmops/prompts/playground" className={styles.btn}>플레이그라운드</Link></div>
     {kind === "unconfigured" && <p className={styles.error} role="alert">Langfuse가 설정되지 않았어요.</p>}
     {kind === "error" && <p className={styles.error} role="alert">{error}</p>}
-    {rows && <div className={styles.promptList}><Table label="프롬프트 버전 목록"><thead><tr><th>프롬프트</th><th>버전</th><th>라벨</th><th className={styles.updated}>수정</th><th>호출</th><th>평균 응답 시간</th><th>비용</th><th>아쉬워요</th></tr></thead>
+    {rows && !rows.length && <p className={styles.muted}>등록한 프롬프트가 없어요.</p>}
+    {rows && rows.length > 0 && <div className={styles.promptList}><Table label="프롬프트 버전 목록"><thead><tr><th>프롬프트</th><th>버전</th><th>라벨</th><th className={styles.updated}>수정</th><th>호출</th><th>평균 응답 시간</th><th>비용</th><th>아쉬워요</th></tr></thead>
       {byAgent(rows).map(([agent, prompts]) => <tbody key={agent}>
         {prompts.flatMap(prompt => prompt.versions.map(version => <tr key={`${prompt.name}-${version.version}`}>
           <td><Link href={`/admin/llmops/prompts/detail?name=${encodeURIComponent(prompt.name)}`}><span className={styles.promptName}><PromptName name={prompt.name} /></span></Link></td>

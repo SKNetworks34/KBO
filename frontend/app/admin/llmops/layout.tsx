@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Suspense, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useMemberAuth } from "@/lib/member-auth";
 import { HeaderSlot } from "./ui";
@@ -24,7 +24,10 @@ function LlmopsNav() {
     : path.startsWith("/admin/llmops/ops") ? "ops"
     : path.startsWith("/admin/llmops/prompts") ? "prompts"
     : tab === "agents" || tab === "traces" || tab === "logs" ? tab : "overview";
-  return <nav className={styles.nav} aria-label="LLMOps 탭">
+  const nav = useRef<HTMLElement>(null);
+  // 좁은 화면에서는 탭이 한 줄로 넘치므로 지금 탭이 보이게 민다.
+  useEffect(() => { nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "center" }); }, [current]);
+  return <nav ref={nav} className={styles.nav} aria-label="LLMOps 탭">
     {TABS.map(item => <Link key={item.id} href={item.href} aria-current={current === item.id ? "page" : undefined}>{item.label}</Link>)}
   </nav>;
 }

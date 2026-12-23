@@ -62,6 +62,8 @@ function LlmopsAdminPage() {
   const filtersRef = useRef<HTMLDivElement>(null);
   const errorRef = useRef<HTMLDivElement>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [filtersOpen, setFiltersOpen] = useState(false); // 좁은 화면에서만 접힌다
+  const activeFilters = FILTERS.slice(2).filter(key => search.get(key)).length;
   const timers = useRef<Record<string, number>>({});
   const query = useMemo(() => new URLSearchParams(kstRange(from, to)).toString(), [from, to]);
   const filterQuery = useMemo(() => {
@@ -155,7 +157,9 @@ function LlmopsAdminPage() {
   const clearFilters = () => {
     Object.values(timers.current).forEach(id => window.clearTimeout(id));
     setParams(Object.fromEntries(FILTERS.slice(2).map(key => [key, ""])));
-    filtersRef.current?.querySelector("select")?.focus();
+    // 필터가 접혀 있으면 입력칸 대신 '필터' 버튼으로 옮긴다.
+    const select = filtersRef.current?.querySelector("select");
+    if (select?.offsetParent) select.focus(); else filtersRef.current?.querySelector("button")?.focus();
   };
 
   useEffect(() => {
@@ -254,8 +258,9 @@ function LlmopsAdminPage() {
 
   return <main>
     <PeriodControls from={from} to={to} busy={busy} onChange={setParams} onRefresh={() => setReload(value => value + 1)} />
-    {(tab === "traces" || tab === "logs") && <div ref={filtersRef} className={styles.filters} hidden={tab === "traces" && opened}>
+    {(tab === "traces" || tab === "logs") && <div ref={filtersRef} className={tab === "traces" && !filtersOpen ? `${styles.filters} ${styles.filtersFolded}` : styles.filters} hidden={tab === "traces" && opened}>
       {tab === "traces" && <>
+        <button type="button" className={styles.filterToggle} aria-expanded={filtersOpen} onClick={() => setFiltersOpen(open => !open)}>필터{activeFilters ? ` (${activeFilters})` : ""}</button>
         <label>답변 <select value={search.get("jev_allowed") || ""} onChange={event => setParams({ jev_allowed: event.target.value })}>
           <option value="">전체</option>
           <option value="true">허용 ({countOf(facets.jev_allowed, "true") ?? "—"}{truncated ? " 상한 내 표본" : ""})</option>
@@ -274,7 +279,7 @@ function LlmopsAdminPage() {
           <option value="">전체</option>
           <option value="down">아쉬워요 ({countOf(facets.feedback, "down") ?? "—"}{truncated ? " 상한 내 표본" : ""})</option>
         </select></label>
-        {FILTERS.slice(2).some(key => search.get(key)) && <button type="button" onClick={clearFilters}>필터 지우기</button>}
+        {activeFilters > 0 && <button type="button" className={styles.clearFilters} onClick={clearFilters}>필터 지우기</button>}
         {/* 필터 값에만 맡기면 '전체'로 되돌릴 때 접혀 초점이 사라진다. */}
         <details className={styles.more} open={moreOpen || MORE.some(key => search.get(key))} onToggle={event => setMoreOpen(event.currentTarget.open)}><summary>필터 더 보기</summary><div className={styles.moreBody}>
         <label>에이전트 <select value={search.get("agent") || ""} onChange={event => setParams({ agent: event.target.value })}>
@@ -302,15 +307,17 @@ function LlmopsAdminPage() {
       </>}
       {tab === "logs" && <label>레벨 <select value={search.get("level") || ""} onChange={event => setParams({ level: event.target.value })}><option value="">경고·오류</option><option value="WARNING">경고</option><option value="ERROR">오류</option></select></label>}
     </div>}
-    {kind === "unconfigured" && <p className={styles.error} role="alert">Langfuse가 설정되지 않았어요. 서버의 LANGFUSE 키와 호스트를 확인해 주세요.</p>}
+    {kind === "unconfigured" && <p className={styles.error} role="alert">Langfuse가 설정되지 않았어요. 서버의 Langfuse 연결 설정을 확인해 주세요.</p>}
     {kind === "error" && <p className={styles.error} role="alert">{error}</p>}
     <p role="status" aria-live="polite" className={styles.status}>{busy ? "불러오는 중…" : notice}</p>
-    {kind === "empty" && !busy && <div className={styles.empty}><p>이 기간에 표시할 결과가 없어요.</p></div>}
+    {/* 한눈에는 맨 위 결론 줄이 "대화가 없어요"를 말한다. */}
+    {kind === "empty" && !busy && tab !== "overview" && <div className={styles.empty}><p>{tab === "logs" ? `이 기간에는 ${search.get("level") ? levelLabel(search.get("level")!) : "경고·오류"} 기록이 없어요.`
+      : activeFilters ? "조건에 맞는 대화가 없어요." : "이 기간에는 대화가 없어요."}</p></div>}
     {truncated && kind !== "unconfigured" && kind !== "error" && <p className={styles.muted}>페이지 상한에 도달해 일부만 표시했어요.</p>}
     {tab === "overview" && overview && kind !== "unconfigured" && kind !== "error" && <OverviewPanel data={overview} from={from} to={to} />}
     {tab === "agents" && agents && kind !== "unconfigured" && kind !== "error" && <AgentsPanel data={agents} from={from} to={to} />}
     {tab === "traces" && traces && kind !== "error" && kind !== "unconfigured" && <>
-      <ul className={styles.list} hidden={opened}>
+      <ul className={styles.list} hidden={opened || !traces.length}>
         {traces.map((row, index) => <li key={row.trace_id}><button type="button" ref={el => { rowRefs.current[index] = el; }} aria-current={selected === index ? "true" : undefined} aria-labelledby={`q-${row.trace_id}`} aria-describedby={`m-${row.trace_id}`} onClick={() => { setSelected(index); setPanel(true); }}>
           <strong id={`q-${row.trace_id}`}>{row.question || row.trace_id}</strong>
           <span id={`m-${row.trace_id}`} className={styles.traceMeta}>
@@ -334,7 +341,7 @@ function LlmopsAdminPage() {
     </>}
     {moreError && <p className={styles.error} role="alert">{moreError}</p>}
     {tab === "traces" && traces && traceCursor && !opened && <button type="button" disabled={busy} onClick={() => void more("traces")}>더 보기</button>}
-    {tab === "logs" && logs && kind !== "error" && kind !== "unconfigured" && <Table label="오류 기록"><thead><tr><th>시각</th><th>레벨</th><th>이름</th><th>메시지</th><th>대화 번호</th></tr></thead><tbody>
+    {tab === "logs" && logs && logs.length > 0 && kind !== "error" && kind !== "unconfigured" && <Table label="오류 기록"><thead><tr><th>시각</th><th>레벨</th><th>이름</th><th>메시지</th><th>대화 번호</th></tr></thead><tbody>
       {logs.map(row => <tr key={row.id}><td>{fmtTime(row.start_time)}</td><td>{levelLabel(row.level)}</td><td title={row.name}>{nodeLabel(row.name)}{nodeLabel(row.name) === "내부 단계" && <small className={styles.code}>{row.name}</small>}</td><td>{row.status_message || "—"}</td><td><a href={row.langfuse_url} target="_blank" rel="noopener noreferrer">{row.trace_id}</a></td></tr>)}
     </tbody></Table>}
     {tab === "logs" && logs && logCursor && <button type="button" disabled={busy} onClick={() => void more("logs")}>더 보기</button>}

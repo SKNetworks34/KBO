@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { failText, fmtCost, keyBlocked, load, send, show } from "../api";
 import { Table } from "../ui";
@@ -53,8 +54,9 @@ export default function LlmopsEvalsPage() {
   const datasetButton = useRef<HTMLButtonElement>(null);
   const [datasets, setDatasets] = useState<Dataset[] | null>(null);
   const [dataset, setDataset] = useState("kbo-feedback-reviewed");
-  const [datasetItems, setDatasetItems] = useState<DatasetItem[] | null>(null);
-  const [runs, setRuns] = useState<Run[]>([]);
+  // 어느 데이터셋의 항목인지 같이 둬서, 바꾸는 동안 앞의 빈 목록을 새 데이터셋의 0건으로 보이지 않는다.
+  const [datasetItems, setDatasetItems] = useState<{ name: string; rows: DatasetItem[] } | null>(null);
+  const [runs, setRuns] = useState<Run[] | null>(null);
   const [experimentOn, setExperimentOn] = useState(false);
   const [label, setLabel] = useState("production");
   const [baseline, setBaseline] = useState("");
@@ -80,10 +82,10 @@ export default function LlmopsEvalsPage() {
         const choices = tab === "experiments" ? answerable(data.results) : data.results;
         if (choices.length && !choices.some(row => row.name === dataset)) { setDataset(choices[0].name); return; }
         if (tab === "datasets") {
-          if (!choices.length) { setDatasetItems([]); return; }
+          if (!choices.length) { setDatasetItems({ name: dataset, rows: [] }); return; }
           const detail = await load<{ results: DatasetItem[] }>(`/api/admin/llmops/evals/datasets/${encodeURIComponent(dataset)}/`, signal);
           if (signal?.aborted) return;
-          setDatasetItems(detail.results);
+          setDatasetItems({ name: dataset, rows: detail.results });
         } else {
           const experiments = await load<{ results: Run[]; enabled: boolean }>("/api/admin/llmops/evals/experiments/", signal);
           if (signal?.aborted) return;
@@ -109,6 +111,7 @@ export default function LlmopsEvalsPage() {
     finally { setBusy(false); }
   };
 
+  const items = datasetItems?.name === dataset ? datasetItems.rows : null;
   const claimable = queue?.results.find(row => !row.locked || row.locked_by_me);
   // 잠금은 이 클릭에서만 시작한다. 탭을 열거나 새로고침할 때는 claim을 보내지 않는다.
   const start = () => act(async () => {
@@ -154,8 +157,10 @@ export default function LlmopsEvalsPage() {
     {error && <p className={shared.error} role="alert">{error}</p>}
     <p role="status" aria-live="polite" className={shared.status}>{busy ? "처리하는 중…" : notice}</p>
     {tab === "review" && queue && <>
-      <p>진행 {queue.completed}/{queue.total} · 대기 {queue.pending}</p>
-      <div className={styles.progress} aria-label="검수 진행"><span style={{ width: `${Math.round(queue.progress * 100)}%` }} /></div>
+      {queue.total > 0 && <>
+        <p>진행 {queue.completed}/{queue.total} · 대기 {queue.pending}</p>
+        <div className={styles.progress} aria-label="검수 진행"><span style={{ width: `${Math.round(queue.progress * 100)}%` }} /></div>
+      </>}
       <div className={styles.row} role="group" aria-labelledby="auto-queue">
         <strong id="auto-queue" className={shared.muted}>자동 담기</strong>
         {Object.entries(queue.rules).map(([name, rule]) =>
@@ -191,34 +196,41 @@ export default function LlmopsEvalsPage() {
       <div className={shared.filters}>
         <label>데이터셋 <select value={dataset} onChange={event => setDataset(event.target.value)}>{(datasets || [{ name: dataset }]).map(row => <option key={row.name} value={row.name}>{datasetLabel(row.name)}</option>)}</select></label>
       </div>
-      <Table label="데이터셋 항목"><thead><tr><th>항목</th><th>질문</th><th>용도</th><th>구분</th><th>개인정보</th><th>판정</th><th>대화 번호</th></tr></thead><tbody>
-        {(datasetItems || []).map(row => <tr key={row.id}><td>{row.id}</td><td>{datasetInput(row.input)}</td><td>{PURPOSES[String(row.metadata?.purpose)] ?? "—"}</td><td>{SPLITS[String(row.metadata?.split)] ?? "—"}</td><td>{String(row.metadata?.pii_status || "—")}</td><td>{VERDICT[row.metadata?.verdict as keyof typeof VERDICT] ?? String(row.metadata?.verdict || "—")}</td><td>{row.source_trace_id || "—"}</td></tr>)}
-      </tbody></Table>
+      {items && (!items.length ? <>
+        <p className={shared.muted}>아직 담긴 항목이 없어요.</p>
+        <Link href="/admin/llmops?tab=traces" className={shared.btn}>대화에서 추가하기</Link>
+      </> : <Table label="데이터셋 항목"><thead><tr><th>항목</th><th>질문</th><th>용도</th><th>구분</th><th>개인정보</th><th>판정</th><th>대화 번호</th></tr></thead><tbody>
+        {items.map(row => <tr key={row.id}><td>{row.id}</td><td>{datasetInput(row.input)}</td><td>{PURPOSES[String(row.metadata?.purpose)] ?? "—"}</td><td>{SPLITS[String(row.metadata?.split)] ?? "—"}</td><td>{String(row.metadata?.pii_status || "—")}</td><td>{VERDICT[row.metadata?.verdict as keyof typeof VERDICT] ?? String(row.metadata?.verdict || "—")}</td><td>{row.source_trace_id || "—"}</td></tr>)}
+      </tbody></Table>)}
     </>}
-    {tab === "experiments" && <>
-      <p className={shared.muted}>{experimentOn ? "실험 실행이 켜져 있어요." : "실험 실행은 기본 꺼짐입니다. LLMOPS_EXPERIMENT_ENABLED와 일 비용 상한이 필요해요."}</p>
+    {tab === "experiments" && runs && <>
+      <p className={`${shared.muted} ${styles.note}`}>{experimentOn ? "실험 실행이 켜져 있어요." : "실험 실행이 꺼져 있어요."}</p>
       <div className={shared.filters}>
-        <label>데이터셋 <select value={dataset} onChange={event => setDataset(event.target.value)}>{answerable(datasets || [{ name: dataset }]).map(row => <option key={row.name} value={row.name}>{datasetLabel(row.name)}</option>)}</select></label>
-        <label>프롬프트 라벨 <select value={label} onChange={event => setLabel(event.target.value)}>{Object.entries(RELEASE_LABELS).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
+        {experimentOn && <>
+          <label>데이터셋 <select value={dataset} onChange={event => setDataset(event.target.value)}>{answerable(datasets || [{ name: dataset }]).map(row => <option key={row.name} value={row.name}>{datasetLabel(row.name)}</option>)}</select></label>
+          <label>프롬프트 라벨 <select value={label} onChange={event => setLabel(event.target.value)}>{Object.entries(RELEASE_LABELS).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
+        </>}
         <button type="button" disabled={busy || !experimentOn} onClick={() => void act(async () => { await post("/api/admin/llmops/evals/experiments/", { dataset, prompt_label: label, baseline }); await refresh(); })}>실행</button>
       </div>
-      <Table label="실험 실행 목록"><thead><tr><th>실행</th><th>데이터셋</th><th>라벨</th><th>점수</th></tr></thead><tbody>
-        {runs.map(row => <tr key={row.run_name}><td>{row.run_name}</td><td>{datasetLabel(row.dataset)}</td><td>{releaseLabel(row.prompt_label)}</td><td>{num(row.score)}</td></tr>)}
-      </tbody></Table>
-      <div className={shared.filters}>
-        <label>기준선 <select value={baseline} onChange={event => setBaseline(event.target.value)}><option value="">선택</option>{runs.map(row => <option key={row.run_name}>{row.run_name}</option>)}</select></label>
-        <label>후보 <select value={candidate} onChange={event => setCandidate(event.target.value)}><option value="">선택</option>{runs.map(row => <option key={row.run_name}>{row.run_name}</option>)}</select></label>
-        <button type="button" disabled={!baseline || !candidate} onClick={() => void load<{ results: CompareRow[] }>(`/api/admin/llmops/evals/experiments/compare/?baseline=${encodeURIComponent(baseline)}&candidate=${encodeURIComponent(candidate)}`).then(data => setCompare(data.results)).catch(fail)}>비교</button>
-      </div>
+      {!runs.length ? experimentOn && <p className={shared.muted}>실행한 실험이 없어요.</p> : <>
+        <Table label="실험 실행 목록"><thead><tr><th>실행</th><th>데이터셋</th><th>라벨</th><th>점수</th></tr></thead><tbody>
+          {runs.map(row => <tr key={row.run_name}><td>{row.run_name}</td><td>{datasetLabel(row.dataset)}</td><td>{releaseLabel(row.prompt_label)}</td><td>{num(row.score)}</td></tr>)}
+        </tbody></Table>
+        <div className={shared.filters}>
+          <label>기준선 <select value={baseline} onChange={event => setBaseline(event.target.value)}><option value="">선택</option>{runs.map(row => <option key={row.run_name}>{row.run_name}</option>)}</select></label>
+          <label>후보 <select value={candidate} onChange={event => setCandidate(event.target.value)}><option value="">선택</option>{runs.map(row => <option key={row.run_name}>{row.run_name}</option>)}</select></label>
+          <button type="button" disabled={!baseline || !candidate} onClick={() => void load<{ results: CompareRow[] }>(`/api/admin/llmops/evals/experiments/compare/?baseline=${encodeURIComponent(baseline)}&candidate=${encodeURIComponent(candidate)}`).then(data => setCompare(data.results)).catch(fail)}>비교</button>
+        </div>
+      </>}
       {compare && <Table label="실험 비교"><thead><tr><th>항목</th><th>점수 차이</th><th>비용 차이</th><th>응답 시간 차이</th></tr></thead><tbody>
         {compare.map(row => <tr key={row.item_id}><td>{row.item_id}</td><td className={tone(row.score_delta)}>{num(row.score_delta)}</td><td className={tone(row.cost_delta, true)}>{num(row.cost_delta)}</td><td className={tone(row.latency_delta, true)}>{num(row.latency_delta)}</td></tr>)}
       </tbody></Table>}
     </>}
     {tab === "judge" && judge && <>
-      <dl className={shared.facts}>
+      {!judge.enabled && !judge.paired ? <p className={shared.muted}>자동 채점이 꺼져 있어요.</p> : <dl className={shared.facts}>
         {[["상태", judge.enabled ? "켜짐" : "꺼짐"], ["샘플 비율", judge.sample_rate], ["일 예산", fmtCost(judge.daily_budget)], ["오늘 사용", fmtCost(judge.spent)], ["일치율", judge.agreement == null ? "—" : `${Math.round(judge.agreement * 1000) / 10}%`], ["비교 건수", `${judge.agree}/${judge.paired}`]].map(([name, value]) =>
           <div key={String(name)}><dt>{name}</dt><dd>{String(value)}</dd></div>)}
-      </dl>
+      </dl>}
       <button type="button" disabled={busy || !judge.enabled} onClick={() => void act(async () => setJudge(await post<Judge>("/api/admin/llmops/evals/judge/")))}>샘플 채점</button>
     </>}
   </main>;

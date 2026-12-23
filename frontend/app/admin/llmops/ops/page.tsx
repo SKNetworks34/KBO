@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/lib/api/client";
 import { dayLabel, daysAgo, failText, fmtCost, fmtMs, fmtNum, fmtTime, kstRange, load, send, today } from "../api";
 import { BarChart, PeriodControls, Table } from "../ui";
@@ -69,6 +69,9 @@ export default function LlmopsOpsPage() {
   const [topicMeta, setTopicMeta] = useState("");
   const [form, setForm] = useState(emptyForm);
   const [editId, setEditId] = useState<number | null>(null);
+  // 0이면 입력칸을 접는다. 열 때마다 올려 첫 칸(autoFocus)이 다시 초점을 받게 한다.
+  const [formOpen, setFormOpen] = useState(0);
+  const createRef = useRef<HTMLButtonElement>(null);
   const query = useMemo(() => new URLSearchParams({ ...kstRange(from, to), metric, multiplier }).toString(), [from, to, metric, multiplier]);
 
   const fail = useCallback((cause: unknown) => {
@@ -122,13 +125,21 @@ export default function LlmopsOpsPage() {
     return () => controller.abort();
   }, [query, metric, reload]);
 
+  const openForm = (rule?: Rule) => {
+    setEditId(rule?.id ?? null);
+    setForm(rule ? { name: rule.name, metric: rule.metric, period_hours: String(rule.period_hours), threshold: String(rule.threshold), webhook_url: rule.webhook_url, cooldown_minutes: String(rule.cooldown_minutes), enabled: rule.enabled } : emptyForm);
+    setFormOpen(count => count + 1);
+  };
+  const closeForm = () => { setFormOpen(0); setEditId(null); setForm(emptyForm); createRef.current?.focus(); };
+
   const save = async () => {
+    if (busy) return;
     setSaving(true); setError(""); setNotice("");
     try {
       const body = { ...form, period_hours: Number(form.period_hours), threshold: Number(form.threshold), cooldown_minutes: Number(form.cooldown_minutes) };
       const path = editId ? `/api/admin/llmops/ops/rules/${editId}/` : "/api/admin/llmops/ops/rules/";
       await send(path, "POST", body);
-      setForm(emptyForm); setEditId(null); setReload(value => value + 1); setNotice("규칙을 저장했어요.");
+      closeForm(); setReload(value => value + 1); setNotice("규칙을 저장했어요.");
     } catch (cause) { fail(cause); }
     finally { setSaving(false); }
   };
@@ -138,6 +149,7 @@ export default function LlmopsOpsPage() {
     setSaving(true); setError(""); setNotice("");
     try {
       await send(`/api/admin/llmops/ops/rules/${rule.id}/`, "POST", { action: "delete" });
+      createRef.current?.focus(); // 누른 행은 다시 불러오면 사라진다.
       setReload(value => value + 1); setNotice("규칙을 삭제했어요.");
     } catch (cause) { fail(cause); }
     finally { setSaving(false); }
@@ -160,30 +172,6 @@ export default function LlmopsOpsPage() {
     {error && <p className={styles.error} role="alert">{error}</p>}
     <p role="status" aria-live="polite" className={styles.status}>{busy ? "불러오는 중…" : notice}</p>
 
-    <h2>알림 규칙</h2>
-    <div className={styles.filters}>
-      <label>이름 <input value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} /></label>
-      <label>지표 <select value={form.metric} onChange={event => setForm({ ...form, metric: event.target.value })}>{METRICS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
-      <label>기간(시간) <input type="number" min={1} value={form.period_hours} onChange={event => setForm({ ...form, period_hours: event.target.value })} /></label>
-      <label>임계값 <input type="number" min={0} step="any" value={form.threshold} onChange={event => setForm({ ...form, threshold: event.target.value })} /></label>
-      <label>알림 받을 주소 <input value={form.webhook_url} onChange={event => setForm({ ...form, webhook_url: event.target.value })} /></label>
-      <label>재발송(분) <input type="number" min={0} value={form.cooldown_minutes} onChange={event => setForm({ ...form, cooldown_minutes: event.target.value })} /></label>
-      <label>사용 <input type="checkbox" checked={form.enabled} onChange={event => setForm({ ...form, enabled: event.target.checked })} /></label>
-      <button type="button" disabled={busy} onClick={() => void save()}>{editId ? "규칙 수정" : "규칙 추가"}</button>
-    </div>
-    {loadErrors.rules ? <LoadError reason={loadErrors.rules} /> : <Table label="알림 규칙"><thead><tr><th>이름</th><th>지표</th><th>기간</th><th>임계값</th><th>재발송</th><th>관리</th></tr></thead><tbody>
-      {rules && !rules.length && <tr><td colSpan={6}>등록된 알림 규칙이 없어요. 위 양식으로 추가하세요.</td></tr>}
-      {rules?.map(rule => <tr key={rule.id}><td>{rule.name}{rule.enabled ? "" : " (꺼짐)"}</td><td>{metricText(rule.metric)}</td><td>{rule.period_hours}시간</td><td>{rule.threshold}</td><td>{rule.cooldown_minutes}분</td>
-        <td><button type="button" onClick={() => { setEditId(rule.id); setForm({ name: rule.name, metric: rule.metric, period_hours: String(rule.period_hours), threshold: String(rule.threshold), webhook_url: rule.webhook_url, cooldown_minutes: String(rule.cooldown_minutes), enabled: rule.enabled }); }}>수정</button>
-          <button type="button" onClick={() => void remove(rule)}>삭제</button></td></tr>)}
-    </tbody></Table>}
-
-    <h2>발송 이력</h2>
-    {loadErrors.events ? <LoadError reason={loadErrors.events} /> : <Table label="발송 이력"><thead><tr><th>시각</th><th>규칙</th><th>값</th><th>결과</th><th>상세</th></tr></thead><tbody>
-      {events && !events.length && <tr><td colSpan={5}>발송 이력이 없어요.</td></tr>}
-      {events?.map(row => <tr key={row.id}><td>{fmtTime(row.fired_at)}</td><td>{row.rule_name}</td><td>{fmtNum(row.metric_value)}</td><td>{row.ok ? "성공" : "실패"}</td><td>{row.detail === "sent" ? "보냄" : row.detail || (row.status_code ? `HTTP ${row.status_code}` : "—")}</td></tr>)}
-    </tbody></Table>}
-
     <h2>이상 구간</h2>
     <div className={styles.filters}>
       <label>이상 지표 <select value={metric} onChange={event => setMetric(event.target.value)}>{ANOMALY.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
@@ -193,12 +181,36 @@ export default function LlmopsOpsPage() {
 
     <h2>비슷한 질문 묶음</h2>
     <p className={styles.muted}>{topicMeta || "아쉬워요·답변 거절·오류 질문"}</p>
-    <button type="button" disabled={busy} onClick={() => void refreshTopics()}>다시 묶기</button>
-    {loadErrors.clusters ? <LoadError reason={loadErrors.clusters} /> : <ul className={styles.list}>
-      {clusters?.map(cluster => <li key={cluster.label + cluster.trace_ids.join(",")}><Link href={`${cluster.href || `/admin/llmops?tab=traces&trace_ids=${cluster.trace_ids.join(",")}`}&from=${from}&to=${to}`}>
+    <div className={styles.actions}><button type="button" aria-disabled={busy} onClick={() => { if (!busy) void refreshTopics(); }}>다시 묶기</button></div>
+    {loadErrors.clusters ? <LoadError reason={loadErrors.clusters} /> : clusters && (!clusters.length ? <p className={styles.muted}>묶을 질문이 없어요.</p> : <ul className={styles.list}>
+      {clusters.map(cluster => <li key={cluster.label + cluster.trace_ids.join(",")}><Link href={`${cluster.href || `/admin/llmops?tab=traces&trace_ids=${cluster.trace_ids.join(",")}`}&from=${from}&to=${to}`}>
         <strong>{cluster.label} · {cluster.size}건</strong>
         <div className={styles.muted}>{cluster.questions.join(" / ")}</div>
       </Link></li>)}
-    </ul>}
+    </ul>)}
+
+    <h2>알림 규칙</h2>
+    <div className={styles.actions}><button ref={createRef} type="button" aria-expanded={formOpen > 0} onClick={() => openForm()}>알림 만들기</button></div>
+    {formOpen > 0 && <div key={formOpen} className={styles.filters}>
+      <label>이름 <input autoFocus value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} /></label>
+      <label>지표 <select value={form.metric} onChange={event => setForm({ ...form, metric: event.target.value })}>{METRICS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+      <label>기간(시간) <input type="number" min={1} value={form.period_hours} onChange={event => setForm({ ...form, period_hours: event.target.value })} /></label>
+      <label>임계값 <input type="number" min={0} step="any" value={form.threshold} onChange={event => setForm({ ...form, threshold: event.target.value })} /></label>
+      <label>알림 받을 주소 <input value={form.webhook_url} onChange={event => setForm({ ...form, webhook_url: event.target.value })} /></label>
+      <label>재발송(분) <input type="number" min={0} value={form.cooldown_minutes} onChange={event => setForm({ ...form, cooldown_minutes: event.target.value })} /></label>
+      <label>사용 <input type="checkbox" checked={form.enabled} onChange={event => setForm({ ...form, enabled: event.target.checked })} /></label>
+      <button type="button" aria-disabled={busy} onClick={() => void save()}>{editId ? "규칙 수정" : "규칙 추가"}</button>
+      <button type="button" onClick={closeForm}>취소</button>
+    </div>}
+    {loadErrors.rules ? <LoadError reason={loadErrors.rules} /> : rules && (!rules.length ? <p className={styles.muted}>등록한 알림이 없어요.</p> : <Table label="알림 규칙"><thead><tr><th>이름</th><th>지표</th><th>기간</th><th>임계값</th><th>재발송</th><th>관리</th></tr></thead><tbody>
+      {rules.map(rule => <tr key={rule.id}><td>{rule.name}{rule.enabled ? "" : " (꺼짐)"}</td><td>{metricText(rule.metric)}</td><td>{rule.period_hours}시간</td><td>{rule.threshold}</td><td>{rule.cooldown_minutes}분</td>
+        <td><button type="button" onClick={() => openForm(rule)}>수정</button>
+          <button type="button" onClick={() => void remove(rule)}>삭제</button></td></tr>)}
+    </tbody></Table>)}
+
+    <h2>발송 이력</h2>
+    {loadErrors.events ? <LoadError reason={loadErrors.events} /> : events && (!events.length ? <p className={styles.muted}>아직 보낸 알림이 없어요.</p> : <Table label="발송 이력"><thead><tr><th>시각</th><th>규칙</th><th>값</th><th>결과</th><th>상세</th></tr></thead><tbody>
+      {events.map(row => <tr key={row.id}><td>{fmtTime(row.fired_at)}</td><td>{row.rule_name}</td><td>{fmtNum(row.metric_value)}</td><td>{row.ok ? "성공" : "실패"}</td><td>{row.detail === "sent" ? "보냄" : row.detail || (row.status_code ? `HTTP ${row.status_code}` : "—")}</td></tr>)}
+    </tbody></Table>)}
   </main>;
 }

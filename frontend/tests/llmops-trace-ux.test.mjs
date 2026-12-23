@@ -148,7 +148,7 @@ test("agents tab shows denominators, unmeasured scores and Korean names only", (
   };
   const html = render("AgentsPanel", { data, from: "2026-12-17", to: "2026-12-23" });
   const text = html.replace(/<[^>]+>/g, " ");
-  for (const token of ["아직 측정 안 함 · 정답 문항 59개", "기록 안 됨", "12/16", "4/16", "16/16", "주차·교통 0.57 (고름)", "답변 허용 0.45 (거절)",
+  for (const token of ["아직 측정 안 함 · 정답 문항 59개", "기록 안 됨", "12/16", "4/16", "16/16", "주차·교통 0.57 (고름)", "답변 허용 0.45 (거절)", "안 쓰인 종류 1개",
     "총괄 에이전트", "모델 호출 기준", "실행 기준", "75%", "$0.0031", "이 기간에 안 쓰인 에이전트: 웹 정보 조사, 코스 생성·수정"]) {
     assert.ok(text.includes(token), token);
   }
@@ -161,5 +161,10 @@ test("agents tab shows denominators, unmeasured scores and Korean names only", (
     wrong: [{ id: "q1", question: "날씨 어때?", capabilities: [["weather"], ["weather", "schedule"]] }],
   };
   const measured = render("AgentsPanel", { data: { ...data, scores }, from: "2026-12-17", to: "2026-12-23" });
-  for (const token of ["2026-12-23", ">5/5<", ">0/2<", ">4/5<", "5/59", "틀린 문항 1개", "날씨 → 날씨, 경기 일정"]) assert.ok(measured.includes(token), token);
+  for (const token of ["12월 23일", "5/59문항", ">5/5<", "막아야 할 질문 2개 모두 막음 / 잘못 막음 0/3", "필요 없는 종류를 더 고름 1번 · 빠뜨림 0번", "틀린 문항 1개 보기", "날씨 → 날씨, 경기 일정"]) assert.ok(measured.includes(token), token);
+  // 만점인 줄은 주황이 없고, 못 맞힌 줄만 주황 글자와 조각이 남는다.
+  assert.match(measured, /class="warnText">4\/5</);
+  assert.equal(measured.match(/barMiss/g).length, 1);
+  const leaked = render("AgentsPanel", { data: { ...data, scores: { ...scores, false_allow: [1, 2] } }, from: "2026-12-17", to: "2026-12-23" });
+  assert.match(leaked, /막아야 할 질문 2개 중 1개를 못 막음/);
 });

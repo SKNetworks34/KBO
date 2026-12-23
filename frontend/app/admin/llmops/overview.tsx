@@ -35,10 +35,6 @@ export const width = (value: number, max: number) => ({ width: `${max ? value / 
 // Series timestamps carry a +09:00 offset; daily buckets start at 00:00 so only the date is shown.
 const seriesLabel = (t: string, daily: boolean) => daily ? dayLabel(t) : `${+t.slice(8, 10)}일 ${t.slice(11, 13)}시`;
 
-function Todo({ count, href, children }: { count: number; href: string; children: string }) {
-  return count > 0 ? <Link href={href}>{children} <span aria-hidden="true">→</span></Link> : <span>{children}</span>;
-}
-
 export function OverviewPanel({ data, from, to }: { data: Overview; from: string; to: string }) {
   const [trend, setTrend] = useState<keyof typeof TRENDS>("cost");
   const range = `from=${from}&to=${to}`;
@@ -50,7 +46,19 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
   const agentNames = new Set(agents.map(row => row.name));
   const tools = (data.tools || []).filter(row => !agentNames.has(row.name));
   const mostCalls = Math.max(0, ...tools.map(row => row.calls));
-  const mostAsked = Math.max(0, ...data.jev_capabilities.map(row => row.calls));
+  // 거절한 대화는 질문 종류를 고르지 않아 "(없음)"에 모이므로 그 몫은 "답변 거절"로 부른다.
+  const kinds = data.jev_capabilities.flatMap(row => row.name !== "(없음)" ? [row]
+    : [{ name: "답변 거절", calls: row.rejected, rejected: row.rejected }, { ...row, calls: row.calls - row.rejected, rejected: 0 }].filter(item => item.calls > 0));
+  const mostAsked = Math.max(0, ...kinds.map(row => row.calls));
+  // 좋고 나쁨의 기준은 정한 것이 없어 건수가 있는지만 말한다. 건수는 겹칠 수 있어 합치지 않는다.
+  const review = data.review_queue_pending > 0 || data.thumbs_down > 0;
+  const verdict = !data.traces ? "이 기간에는 대화가 없어요."
+    : `${data.errors ? "오류가 있어요." : data.truncated ? "확인한 범위에는 오류가 없어요." : "오류는 없어요."}${review ? " 확인할 대화가 있어요." : data.errors ? "" : " 지금 할 일도 없어요."}`;
+  const todos = [
+    [data.errors, `/admin/llmops?tab=traces&error=true&${range}`, `오류 ${fmtNum(data.errors)}건 보기`],
+    [data.review_queue_pending, "/admin/llmops/evals", `검수 ${fmtNum(data.review_queue_pending)}건`],
+    [data.thumbs_down, `/admin/llmops?tab=traces&feedback=down&${range}`, `아쉬워요 ${fmtNum(data.thumbs_down)}건 보기`],
+  ] as const;
   const toolRow = (row: SpanStat) => <li key={row.name}>
     <span>{toolLabel(row.name)}</span>
     <div className={styles.bar}><span style={width(row.calls, mostCalls)} /></div>
@@ -59,12 +67,10 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
   </li>;
 
   return <>
-    <div className={styles.todo}>
-      <strong>할 일</strong>
-      <Todo count={data.review_queue_pending} href="/admin/llmops/evals">{`검수 대기 ${fmtNum(data.review_queue_pending)}건`}</Todo>
-      <Todo count={data.thumbs_down} href={`/admin/llmops?tab=traces&feedback=down&${range}`}>{`아쉬워요 ${fmtNum(data.thumbs_down)}건${data.thumbs_down ? " 보기" : ""}`}</Todo>
-      <Todo count={data.errors} href={`/admin/llmops?tab=traces&error=true&${range}`}>{`오류 ${fmtNum(data.errors)}건`}</Todo>
-    </div>
+    <section className={styles.todo} aria-label="할 일">
+      <h2>{verdict}</h2>
+      {todos.filter(([count]) => count > 0).map(([, href, label]) => <Link key={href} href={href} className={styles.btn}>{label}</Link>)}
+    </section>
     <dl className={styles.stats}>
       <div><dt>대화</dt><dd>{fmtNum(data.traces)}</dd></div>
       <div><dt>비용</dt><dd>{fmtCost(data.cost)}</dd></div>
@@ -100,8 +106,8 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
       </section>
       <section aria-label="질문 종류별 허용·거절">
         <div className={styles.sectionHead}><h2>질문 종류별 허용·거절</h2><Link href={`/admin/llmops?tab=agents&${range}`}>에이전트에서 보기</Link></div>
-        {!data.jev_capabilities.length && <p className={styles.muted}>판정 데이터가 없어요.</p>}
-        <ul className={styles.rows}>{data.jev_capabilities.map(row => <li key={row.name}>
+        {!kinds.length && <p className={styles.muted}>판정 데이터가 없어요.</p>}
+        <ul className={styles.rows}>{kinds.map(row => <li key={row.name}>
           <span>{capabilityLabel(row.name)}</span>
           <div className={styles.bar}><span style={width(row.calls - row.rejected, mostAsked)} /><span className={styles.barReject} style={width(row.rejected, mostAsked)} /></div>
           <span>허용 {fmtNum(row.calls - row.rejected)} · 거절 {fmtNum(row.rejected)}</span>
@@ -114,15 +120,15 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
           {[["모델 호출", fmtNum(data.llm_calls)], ["총 토큰", fmtNum(data.total_tokens)], ["캐시 토큰", fmtNum(data.cache_tokens)], ["캐시 생성(쓰기 비용)", fmtNum(data.cache_creation_tokens)], ["좋아요", fmtNum(data.thumbs_up)]]
             .map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
         </dl>
-        <Table label="모델별 호출·비용"><thead><tr><th>모델</th><th>모델 호출</th><th>토큰</th><th>비용</th></tr></thead><tbody>
+        {!data.models.length ? <p className={styles.muted}>이 기간에 모델 호출이 없어요.</p> : <Table label="모델별 호출·비용"><thead><tr><th>모델</th><th>모델 호출</th><th>토큰</th><th>비용</th></tr></thead><tbody>
           {data.models.map(row => <tr key={row.model}><td>{row.model}</td><td>{fmtNum(row.calls)}</td><td>{fmtNum(row.tokens)}</td><td>{fmtCost(row.cost)}</td></tr>)}
-        </tbody></Table>
+        </tbody></Table>}
       </details>
       {data.course_paths && <details><summary>코스 답변 경로</summary>
-        <Table label="코스 직접 반환 vs 일반 경로"><thead><tr><th>경로</th><th>건수</th><th>평균 응답 시간</th><th>보통 응답 시간</th></tr></thead><tbody>
+        {!data.course_paths.direct.count && !data.course_paths.general.count ? <p className={styles.muted}>이 기간에 코스 답변이 없어요.</p> : <Table label="코스 직접 반환 vs 일반 경로"><thead><tr><th>경로</th><th>건수</th><th>평균 응답 시간</th><th>보통 응답 시간</th></tr></thead><tbody>
           <tr><td>직접 반환</td><td>{fmtNum(data.course_paths.direct.count)}</td><td>{fmtMs(data.course_paths.direct.avg_ms)}</td><td>{fmtMs(data.course_paths.direct.p50_ms)}</td></tr>
           <tr><td>일반</td><td>{fmtNum(data.course_paths.general.count)}</td><td>{fmtMs(data.course_paths.general.avg_ms)}</td><td>{fmtMs(data.course_paths.general.p50_ms)}</td></tr>
-        </tbody></Table>
+        </tbody></Table>}
       </details>}
       <a href={data.langfuse_url} target="_blank" rel="noopener noreferrer">Langfuse에서 보기</a>
     </div>

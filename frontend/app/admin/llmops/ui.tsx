@@ -1,4 +1,4 @@
-import { createContext, useContext, type CSSProperties, type ReactNode } from "react";
+import { createContext, useContext, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { daysAgo, today } from "./api";
 import { promptLabel } from "@/lib/tool-labels";
@@ -13,12 +13,19 @@ const PRESETS = [["오늘", 0], ["7일", 6], ["30일", 29]] as const;
 
 export function PeriodControls({ from, to, busy, onChange, onRefresh }: { from: string; to: string; busy: boolean; onChange: (range: Record<string, string>) => void; onRefresh: () => void }) {
   const slot = useContext(HeaderSlot);
+  // 좁은 화면에서는 날짜 칸을 접고, 직접 고른 기간일 때만 펼쳐 둔다.
+  const [datesOpen, setDatesOpen] = useState<boolean | null>(null);
+  const showDates = datesOpen ?? !PRESETS.some(([, days]) => from === daysAgo(days) && to === today());
+  const pick = (range: Record<string, string>) => { setDatesOpen(true); onChange(range); };
   return slot && createPortal(<>
     <div className={styles.seg} role="group" aria-label="기간">
       {PRESETS.map(([label, days]) => <button key={label} type="button" aria-pressed={from === daysAgo(days) && to === today()} onClick={() => onChange({ from: daysAgo(days), to: today() })}>{label}</button>)}
     </div>
-    <label>시작 <input type="date" value={from} onChange={event => onChange({ from: event.target.value })} /></label>
-    <label>종료 <input type="date" value={to} onChange={event => onChange({ to: event.target.value })} /></label>
+    <button type="button" className={styles.dateToggle} aria-expanded={showDates} onClick={() => setDatesOpen(!showDates)}>날짜 지정</button>
+    <div className={showDates ? styles.dates : styles.datesFolded}>
+      <label>시작 <input type="date" value={from} onChange={event => pick({ from: event.target.value })} /></label>
+      <label>종료 <input type="date" value={to} onChange={event => pick({ to: event.target.value })} /></label>
+    </div>
     {/* disabled는 초점을 body로 떨어뜨리므로 aria-disabled로 막는다. */}
     <button type="button" aria-disabled={busy} onClick={() => { if (!busy) onRefresh(); }}>새로고침</button>
   </>, slot);
