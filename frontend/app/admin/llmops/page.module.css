@@ -55,6 +55,7 @@
 .dash h2 { margin: 0 0 8px; font-size: 16px; font-weight: 700; }
 .sectionHead { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; min-height: 46px; }
 .sectionHead h2 { margin: 0; }
+.trendHead { margin: 24px 0 8px; }
 .bar { display: flex; height: 10px; background: #e6eef9; border-radius: 999px; overflow: hidden; }
 .bar > span { display: block; height: 100%; background: var(--blue); }
 .bar > span.barMiss { background: #c2410c; }

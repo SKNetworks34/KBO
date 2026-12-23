@@ -46,8 +46,10 @@ const trim = (value: number) => Number(value.toPrecision(12));
 export const alertUnit = (metric: string) => ALERT_UNITS[metric]?.[0] ?? "";
 export const alertStored = (metric: string, shown: number) => trim(shown * (ALERT_UNITS[metric]?.[1] ?? 1));
 export const alertShown = (metric: string, stored: number) => trim(stored / (ALERT_UNITS[metric]?.[1] ?? 1));
+// 기준값을 조금 넘은 값이 기준값과 같게 보이지 않게 6자리까지 쓴다.
+const alertFormat = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 6 });
 export const fmtAlert = (metric: string, value: number | null | undefined) => value == null ? "—"
-  : metric === "hourly_cost" ? fmtCost(value) : `${costFormat.format(alertShown(metric, value))}${alertUnit(metric)}`;
+  : metric === "hourly_cost" ? `$${alertFormat.format(value)}` : `${alertFormat.format(alertShown(metric, value))}${alertUnit(metric)}`;
 
 // Date inputs hold KST calendar days; the backend reads date-only values as UTC days, so send explicit +09:00 bounds.
 export const kstDay = (ms: number) => dayFormat.format(ms);
