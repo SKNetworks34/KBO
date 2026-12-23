@@ -122,7 +122,7 @@ def parse_rule(data, current=None):
     if period_hours < 1 or period_hours > 168 or cooldown < 1 or cooldown > 10080 or not math.isfinite(threshold):
         raise OpsError("기간, 기준값, 재알림 간격이 올바르지 않습니다.")
     # 예전에 저장한 1 이상 값은 지표·기준값이 그대로면 이름 바꾸기와 끄기를 막지 않는다.
-    kept = current is not None and metric == current.metric and math.isclose(threshold, current.threshold)
+    kept = current is not None and metric == current.metric and threshold == current.threshold
     if metric in RATIO_METRICS and not kept and not 0 <= threshold < 1:  # 1 이상이면 절대 울리지 않는다
         raise OpsError("비율 기준값은 0% 이상 100% 미만이어야 합니다.")
     webhook = data.get("webhook_url") or ""

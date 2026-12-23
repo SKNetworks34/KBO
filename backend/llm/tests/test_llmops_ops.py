@@ -106,7 +106,7 @@ class LlmopsOpsApiTests(TestCase):
         saved = admin.post(path, {"name": "새 이름", "metric": "error_rate", "threshold": 10, "enabled": False}, format="json")
         self.assertEqual(saved.status_code, 200, saved.data)
         self.assertEqual((saved.data["name"], saved.data["enabled"], saved.data["threshold"]), ("새 이름", False, 10))
-        for change in ({"threshold": 11}, {"metric": "jev_reject_rate"}):
+        for change in ({"threshold": 11}, {"threshold": 10.000000001}, {"metric": "jev_reject_rate"}):
             self.assertEqual(admin.post(path, change, format="json").status_code, 400, change)
 
     def test_a_rule_with_history_keeps_its_metric(self):
