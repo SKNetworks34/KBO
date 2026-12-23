@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import ts from "typescript";
-import { screen as mount } from "./fixtures/llmops-screen.mjs";
+import { ApiError, deferred, screen as mount, text, within } from "./fixtures/llmops-screen.mjs";
 
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -38,12 +38,12 @@ test("trace explorer keeps list, url filters, saved views, keyboard, and detail 
   assert.match(read("../app/admin/llmops/api.ts"), /isComposing/);
   assert.match(page, /keyBlocked/);
   assert.match(page, /상한 내 표본/);
-  assert.match(page, /setTimeout\(\(\) => setParams/);
+  assert.match(page, /setTimeout\(\(\) => commitText/);
   assert.match(traces, /obsId=\{node\.id\}/);
   assert.match(traces, /detail\.answer/);
   assert.match(traces, /rel="noopener noreferrer"/);
   // 개인정보 라벨은 있을 때만 목록과 상세에 보이고, 평가 점수 줄에는 섞지 않는다.
-  assert.match(page, /\{row\.pii_status && <span[^\n]*>개인정보 \{row\.pii_status\}<\/span>\}/);
+  assert.match(page, /row\.pii_status === "확인 필요"\) && <span[^\n]*>개인정보 \{row\.pii_status\}<\/span>\}/);
   assert.match(traces, /\{detail\.pii_status && <span>개인정보 \{detail\.pii_status\}<\/span>\}/);
   assert.match(traces, /score\.name !== "pii_status"/);
 });
@@ -287,4 +287,137 @@ test("the wrong-answer table draws only columns that have a value", () => {
   const html = render("ClassifierPanel", { data: { truncated: false, classifier, scores, gold_questions: 1 }, from: "2026-12-17", to: "2026-12-23" });
   assert.match(html, /질문 종류\(정답/);
   assert.doesNotMatch(html, /허용·거절\(정답|코스 요청\(정답/);
+});
+
+const traceRow = (id, extra) => ({ trace_id: id, start_time: "2026-12-22T05:00:00Z", question: `질문 ${id}`, latency_ms: 100, cost: 0, jev_allowed: true, error: false, feedback: null, ...extra });
+const listPage = (rows, next_cursor = null) => ({ results: rows, next_cursor, truncated: false, facets: {} });
+const isList = path => path.startsWith("/api/admin/llmops/traces/?");
+const detailId = path => /traces\/([^/?]+)\/$/.exec(path)?.[1];
+const board = (server, url = "/admin/llmops?tab=traces") => mount("app/admin/llmops/dashboard", { url, server }).dive("LlmopsAdminPage");
+const panel = screen => screen.find(node => node.type?.name === "TracePanel");
+const openRow = (screen, id) => screen.click(screen.find(node => node.type === "button" && node.props["aria-labelledby"] === `q-${id}`));
+const listCalls = screen => screen.calls.filter(call => isList(call.path));
+const status = screen => text(screen.find(node => node.props.role === "status"));
+const field = (screen, label, tag) => within(screen.find(node => node.type === "label" && text(node).startsWith(label)), node => node.type === tag);
+
+test("a failed next conversation shows the error and retry, never the previous one", async () => {
+  let fail = true;
+  const screen = await board((method, path) => isList(path) ? listPage([traceRow("t1"), traceRow("t2")])
+    : detailId(path) === "t2" && fail ? Promise.reject(new ApiError("해당 trace를 찾지 못했습니다.", 404)) : { trace_id: detailId(path) });
+  await openRow(screen, "t1");
+  await screen.act(() => panel(screen).props.onNext());
+  assert.equal(panel(screen), undefined);
+  assert.match(screen.text(), /해당 trace를 찾지 못했습니다\./);
+  fail = false;
+  await screen.click("다시 시도");
+  assert.equal(panel(screen).props.detail.trace_id, "t2");
+  assert.doesNotMatch(screen.text(), /찾지 못했습니다/);
+});
+
+test("closing while a conversation loads ends the loading state", async () => {
+  const slow = deferred();
+  const screen = await board((method, path) => isList(path) ? listPage([traceRow("t1")], "20") : slow.promise);
+  await openRow(screen, "t1");
+  assert.equal(status(screen), "불러오는 중…");
+  await screen.press("Escape");
+  assert.equal(status(screen), "");
+  assert.equal(screen.button("더 보기").props["aria-disabled"], false);
+});
+
+test("더 보기 stays focusable and drops a reply that arrives after the filters changed", async () => {
+  const late = deferred();
+  const screen = await board((method, path) => !isList(path) ? {} : path.includes("cursor=") ? late.promise
+    : path.includes("feedback=down") ? listPage([traceRow("down")]) : listPage([traceRow("t1")], "20"));
+  await screen.click("더 보기");
+  const more = screen.button("더 보기");
+  assert.equal(more.props.disabled, undefined);
+  assert.equal(more.props["aria-disabled"], true);
+  await screen.click("더 보기");
+  assert.equal(listCalls(screen).filter(call => call.path.includes("cursor=")).length, 1);
+  await screen.change(field(screen, "평가", "select"), "down");
+  await screen.act(() => late.resolve(listPage([traceRow("old")], "40")));
+  assert.match(screen.text(), /질문 down/);
+  assert.doesNotMatch(screen.text(), /질문 old/);
+  assert.equal(screen.button("더 보기"), undefined);
+});
+
+test("더 보기 of the error log drops a reply for another period", async () => {
+  const late = deferred();
+  const log = id => ({ id, trace_id: id, name: "model", level: "ERROR", status_message: null, start_time: "2026-12-22T05:00:00Z", langfuse_url: "#" });
+  const screen = await board((method, path) => path.includes("cursor=") ? late.promise : { results: [log(path.includes("level=ERROR") ? "new" : "first")], next_cursor: "20", truncated: false }, "/admin/llmops?tab=logs");
+  await screen.click("더 보기");
+  await screen.change(field(screen, "구분", "select"), "ERROR");
+  await screen.act(() => late.resolve({ results: [log("old")], next_cursor: null, truncated: false }));
+  const table = text(screen.find(node => node.type?.name === "Table"));
+  assert.match(table, /new/);
+  assert.doesNotMatch(table, /old/);
+});
+
+test("filter fields only reload when the value changes", async () => {
+  const screen = await board(() => listPage([traceRow("t1")]));
+  const session = () => field(screen, "세션", "input");
+  await screen.fire(session(), "onBlur", { target: { value: "" } });
+  await screen.fire(session(), "onKeyDown", { key: "Enter", currentTarget: { value: "" } });
+  assert.equal(listCalls(screen).length, 1);
+  await screen.fire(session(), "onBlur", { target: { value: "s1" } });
+  assert.equal(listCalls(screen).length, 2);
+  await screen.fire(session(), "onBlur", { target: { value: "s1" } });
+  assert.equal(listCalls(screen).length, 2);
+});
+
+test("changing filters or closing the conversation removes open=1 from the address", async () => {
+  const screen = await board((method, path) => isList(path) ? listPage([traceRow("t1")]) : { trace_id: "t1" }, "/admin/llmops?tab=traces&trace_ids=t1&open=1");
+  assert.equal(panel(screen).props.detail.trace_id, "t1");
+  const before = listCalls(screen).length;
+  await screen.act(() => panel(screen).props.onClose());
+  assert.doesNotMatch(screen.url, /open=/);
+  assert.equal(listCalls(screen).length, before);
+  assert.equal(panel(screen), undefined);
+  for (const change of [board_ => board_.change(field(board_, "평가", "select"), "down"), board_ => board_.click("필터 지우기")]) {
+    const again = await board((method, path) => isList(path) ? listPage([traceRow("t1"), traceRow("t2")]) : {}, "/admin/llmops?tab=traces&trace_ids=t1&open=1&error=true");
+    await change(again);
+    assert.doesNotMatch(again.url, /open=/);
+  }
+});
+
+test("one user's conversations are filtered by the address only, latency in seconds", async () => {
+  const screen = await board(() => listPage([traceRow("t1")]), "/admin/llmops?tab=traces&user=member%3Aa1b2c3d4e5f6&min_latency=1500");
+  assert.doesNotMatch(screen.text(), /사용자 해시|a1b2c3d4e5f6/);
+  assert.equal(field(screen, "최소 응답 시간(초)", "input").props.value, "1.5");
+  await screen.click("사용자 a1b2c3 ×");
+  assert.doesNotMatch(screen.url, /user=/);
+  await screen.fire(field(screen, "최소 응답 시간(초)", "input"), "onBlur", { target: { value: "2.25" } });
+  assert.match(screen.url, /min_latency=2250/);
+  assert.match(listCalls(screen).at(-1).path, /min_latency=2250/);
+});
+
+test("the conversation detail links to the same user's conversations", () => {
+  const render = screen("traces");
+  const detail = { trace_id: "t1", question: "q", latency_ms: 1, tokens: 0, cost: 0, cache_tokens: 0, langfuse_url: "#", scores: [], tree: [], user_id: "member:a1b2c3d4e5f6" };
+  const html = render("TracePanel", { detail, range: "from=2026-12-17&to=2026-12-23", onQueue: () => {}, onClose: () => {} });
+  assert.match(html, /사용자 a1b2c3 <a href="\/admin\/llmops\?tab=traces&amp;user=member%3Aa1b2c3d4e5f6&amp;from=2026-12-17&amp;to=2026-12-23">이 사용자의 대화<\/a>/);
+});
+
+test("adding an already queued conversation says so", async () => {
+  const screen = await board((method, path) => method === "POST" ? { queued: true, added: false } : isList(path) ? listPage([traceRow("t1")]) : { trace_id: "t1" });
+  await openRow(screen, "t1");
+  await screen.act(() => panel(screen).props.onQueue("t1"));
+  assert.equal(status(screen), "이미 검수 목록에 있어요.");
+});
+
+test("the list shows only masked or suspect personal data, and error rows open the conversation here", async () => {
+  const screen = await board(() => listPage([traceRow("t1", { pii_status: "없음" }), traceRow("t2", { pii_status: "가림" }), traceRow("t3", { pii_status: "확인 필요" })]));
+  assert.match(screen.text(), /개인정보 가림.*개인정보 확인 필요/);
+  assert.doesNotMatch(screen.text(), /개인정보 없음/);
+  const logs = await board(() => ({ results: [{ id: "o1", trace_id: "abc", name: "model", level: "ERROR", status_message: null, start_time: "2026-12-22T05:00:00Z", langfuse_url: "https://langfuse.example" }], next_cursor: null, truncated: false }), "/admin/llmops?tab=logs&from=2026-12-01&to=2026-12-02");
+  assert.equal(logs.find(node => node.type === "a").props.href, "/admin/llmops?tab=traces&trace_ids=abc&open=1&from=2026-12-01&to=2026-12-02");
+});
+
+test("a linked conversation outside the period opens on its own day", async () => {
+  const screen = await board((method, path) => {
+    if (!isList(path)) return { trace_id: "old", start_time: "2026-10-01T05:00:00+00:00" };
+    return path.includes("from=2026-10-01") ? listPage([traceRow("old")]) : listPage([]);
+  }, "/admin/llmops?tab=traces&trace_ids=old&open=1");
+  assert.equal(screen.url, "/admin/llmops?tab=traces&trace_ids=old&open=1&from=2026-10-01&to=2026-10-01");
+  assert.equal(panel(screen).props.detail.trace_id, "old");
 });

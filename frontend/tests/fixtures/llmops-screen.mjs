@@ -14,6 +14,7 @@ const changed = (a, b) => !a || !b || a.length !== b.length || a.some((value, in
 const nodes = node => node == null || typeof node === "boolean" ? [] : Array.isArray(node) ? node.flatMap(nodes)
   : typeof node === "object" ? [node, ...nodes(node.props?.children)] : [node];
 export const text = node => nodes(node).filter(item => typeof item === "string" || typeof item === "number").join("");
+export const within = (node, predicate) => nodes(node).find(item => typeof item === "object" && predicate(item));
 // 훅이 없는 자식 컴포넌트만 이름을 골라 펼친다.
 export const expand = (node, names) => Array.isArray(node) ? node.map(item => expand(item, names))
   : node && typeof node === "object" ? typeof node.type === "function" && names.includes(node.type.name) ? expand(node.type(node.props), names)
@@ -54,13 +55,8 @@ export function screen(file, { server = () => { throw new Error("no server"); },
 
   let here = new URL(url, "http://test");
   let search = new URLSearchParams(here.search);
-  const visited = [];
-  const go = href => {
-    visited.push(href);
-    const next = new URL(href, here);
-    if (next.href === here.href) return;
-    here = next; search = new URLSearchParams(next.search); dirty = true;
-  };
+  // 같은 주소로 바꿔도 다시 읽는 일이 있었어서(P2-3) 늘 새 객체를 준다.
+  const go = href => { here = new URL(href, here); search = new URLSearchParams(here.search); dirty = true; };
   const router = { replace: go, push: go };
 
   const listeners = new Set(), timers = new Map();
@@ -137,7 +133,7 @@ export function screen(file, { server = () => { throw new Error("no server"); },
   const act = async fn => { const result = fn(); render(); await settle(); return result; };
 
   return {
-    calls, visited, listeners, find, all, button, settle, act,
+    calls, listeners, find, all, button, settle, act,
     get tree() { return tree; },
     get url() { return here.pathname + here.search; },
     text: () => text(tree),
