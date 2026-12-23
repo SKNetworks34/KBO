@@ -1,8 +1,9 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ApiError } from "@/lib/api/client";
-import { alertShown, alertStored, alertUnit, dayLabel, daysAgo, failText, fmtAlert, fmtCost, fmtMs, fmtTime, kstRange, load, send, today } from "../api";
+import { alertShown, alertStored, alertUnit, dayLabel, failText, fmtAlert, fmtCost, fmtMs, fmtTime, kstRange, load, readRange, send } from "../api";
 import { BarChart, PeriodControls, Table } from "../ui";
 import styles from "../page.module.css";
 
@@ -44,9 +45,16 @@ function LoadError({ reason }: { reason: string }) {
   return <p className={styles.error} role="alert">불러오지 못했어요. {reason}</p>;
 }
 
-export default function LlmopsOpsPage() {
-  const [from, setFrom] = useState(daysAgo(6));
-  const [to, setTo] = useState(today());
+function OpsPage() {
+  const search = useSearchParams();
+  const router = useRouter();
+  const pathname = usePathname();
+  const { from, to } = readRange(search.get("from"), search.get("to"));
+  const setRange = (range: Record<string, string>) => {
+    const next = new URLSearchParams(search.toString());
+    for (const [key, value] of Object.entries(range)) next.set(key, value);
+    router.replace(`${pathname}?${next.toString()}`, { scroll: false });
+  };
   const [metric, setMetric] = useState("cost");
   const [multiplier, setMultiplier] = useState("2");
   const [reload, setReload] = useState(0);
@@ -143,8 +151,7 @@ export default function LlmopsOpsPage() {
   };
 
   return <main>
-    <PeriodControls from={from} to={to} busy={busy} onRefresh={() => setReload(value => value + 1)}
-      onChange={range => { if ("from" in range) setFrom(range.from); if ("to" in range) setTo(range.to); }} />
+    <PeriodControls from={from} to={to} busy={busy} onRefresh={() => setReload(value => value + 1)} onChange={setRange} />
     {unconfigured && <p className={styles.error} role="alert">Langfuse가 설정되지 않았어요. 알림 규칙과 발송 이력은 볼 수 있습니다.</p>}
     {error && <p className={styles.error} role="alert">{error}</p>}
     <p role="status" aria-live="polite" className={styles.status}>{busy ? "불러오는 중…" : notice}</p>
@@ -180,4 +187,8 @@ export default function LlmopsOpsPage() {
       {events.map(row => <tr key={row.id}><td>{fmtTime(row.fired_at)}</td><td>{row.rule_name}</td><td>{fmtAlert(row.metric, row.metric_value)}</td><td>{row.ok ? "성공" : "실패"}</td><td>{row.detail === "sent" ? "보냄" : row.detail || (row.status_code ? `HTTP ${row.status_code}` : "—")}</td></tr>)}
     </tbody></Table>)}
   </main>;
+}
+
+export default function LlmopsOpsPage() {
+  return <Suspense fallback={<p role="status">불러오는 중…</p>}><OpsPage /></Suspense>;
 }

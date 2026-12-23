@@ -56,6 +56,16 @@ export const dayLabel = (date: string) => `${+date.slice(5, 7)}/${+date.slice(8,
 export const daysAgo = (n: number) => kstDay(Date.now() - n * 86400000);
 export const kstRange = (from: string, to: string) => ({ from: `${from}T00:00:00+09:00`, to: `${to}T23:59:59.999+09:00` });
 
+// 서버가 받는 기간: 2020-01-01 이후, 오늘 이하, 시작<=종료, 366일 이내. 날짜 칸은 치는 중에도 0002-12-17 같은 값을 낸다.
+const isDay = (value: string) => { const at = Date.parse(value); return !Number.isNaN(at) && new Date(at).toISOString().slice(0, 10) === value; };
+export const validRange = (from: string, to: string) =>
+  isDay(from) && isDay(to) && from >= "2020-01-01" && from <= to && to <= today() && Date.parse(to) - Date.parse(from) < 366 * 86400000;
+// 주소의 기간. 빠진 쪽은 기본값으로 채우고, 서버가 받지 않는 기간이면 기본 7일을 쓴다.
+export function readRange(from: string | null, to: string | null) {
+  const range = { from: from || daysAgo(6), to: to || today() };
+  return validRange(range.from, range.to) ? range : { from: daysAgo(6), to: today() };
+}
+
 // Single-key shortcuts must not fire on browser combos, IME composition or while typing/choosing.
 export function keyBlocked(event: { ctrlKey: boolean; metaKey: boolean; altKey: boolean; isComposing: boolean; target: unknown }) {
   if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return true;

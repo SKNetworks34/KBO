@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import ts from "typescript";
+import { screen } from "./fixtures/llmops-screen.mjs";
 
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 const page = read("../app/admin/llmops/ops/page.tsx");
@@ -59,4 +60,19 @@ test("every LLMOps tab title comes from Next metadata and matches its tab label"
     const metadata = route.metadata ?? await route.generateMetadata({ searchParams: Promise.resolve({ tab: new URLSearchParams(path.slice(1)).get("tab") ?? undefined }) });
     assert.equal(metadata.title, `${label} · LLMOps`, label);
   }
+});
+
+const day = n => new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Seoul" }).format(Date.now() - n * 86400000);
+const openOps = (server, url = "/admin/llmops/ops") => screen("app/admin/llmops/ops/page", { url, server }).dive("OpsPage");
+const anomalyCalls = ops => ops.calls.filter(call => call.path.includes("/ops/anomalies/"));
+
+test("alerts read and write the period in the address", async () => {
+  const ops = await openOps(() => ({ results: [], days: [] }), `/admin/llmops/ops?from=${day(29)}&to=${day(0)}`);
+  assert.match(anomalyCalls(ops)[0].path, new RegExp(`from=${day(29)}T`));
+  const period = () => ops.find(node => node.type?.name === "PeriodControls");
+  await ops.act(() => period().props.onChange({ from: day(13), to: day(0) }));
+  assert.equal(ops.url, `/admin/llmops/ops?from=${day(13)}&to=${day(0)}`);
+  assert.match(anomalyCalls(ops).at(-1).path, new RegExp(`from=${day(13)}T`));
+  const bad = await openOps(() => ({ results: [], days: [] }), "/admin/llmops/ops?from=1999-01-01");
+  assert.match(anomalyCalls(bad)[0].path, new RegExp(`from=${day(6)}T`));
 });

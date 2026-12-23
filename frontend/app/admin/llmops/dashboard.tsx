@@ -6,7 +6,7 @@ import { ApiError } from "@/lib/api/client";
 import { AgentsPanel, type Agents } from "./agents";
 import { ClassifierPanel, type Classifier } from "./classifier";
 import { ProblemClusters } from "./clusters";
-import { daysAgo, failText, fmtCost, fmtMs, fmtTime, keyBlocked, kstRange, load, send, today, userTag } from "./api";
+import { failText, fmtCost, fmtMs, fmtTime, keyBlocked, kstRange, load, readRange, send, userTag } from "./api";
 import { PeriodControls, Table } from "./ui";
 import { OverviewPanel, type Overview } from "./overview";
 import { PROMPT_LABELS, agentLabel, capabilityLabel, levelLabel, nodeLabel, promptLabel } from "@/lib/tool-labels";
@@ -34,8 +34,7 @@ function LlmopsAdminPage() {
   const router = useRouter();
   const pathname = usePathname();
   const tab = (["overview", "agents", "classifier", "traces", "logs"].includes(search.get("tab") || "") ? search.get("tab") : "overview") as Tab;
-  const from = search.get("from") || daysAgo(6);
-  const to = search.get("to") || today();
+  const { from, to } = readRange(search.get("from"), search.get("to"));
   const [reload, setReload] = useState(0);
   const [busy, setBusy] = useState(false);
   const [kind, setKind] = useState<"idle" | "unconfigured" | "error" | "empty" | "ok">("idle");

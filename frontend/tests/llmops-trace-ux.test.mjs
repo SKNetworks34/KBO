@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import ts from "typescript";
+import { screen as mount } from "./fixtures/llmops-screen.mjs";
 
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -229,4 +230,28 @@ test("classifier tab shows denominators, unmeasured scores and Korean names only
   assert.equal(measured.match(/barMiss/g).length, 1);
   const leaked = render("ClassifierPanel", { data: { ...data, scores: { ...scores, false_allow: [1, 2] } }, from: "2026-12-17", to: "2026-12-23" });
   assert.match(leaked, /거절해야 할 질문 1\/2 ·/);
+});
+
+const emptyOverview = { traces: 1, llm_calls: 1, input_tokens: 10, output_tokens: 0, total_tokens: 10, cache_tokens: 2, cache_creation_tokens: 0, cache_ratio: 0.2,
+  cost: 0.01, latency_p50_ms: 100, latency_p95_ms: 200, errors: 0, models: [], jev_reject_rate: null, jev_total: 0, jev_rejected: 0, jev_capabilities: [],
+  thumbs_up: 0, thumbs_down: 0, review_queue_pending: 0, truncated: false, langfuse_url: "#" };
+
+test("the trend unit follows the period length, not the points that arrived", () => {
+  const render = screen("overview");
+  // 자정 직후의 "오늘"은 0시 자료만 있다.
+  const data = { ...emptyOverview, series: [{ t: "2026-12-23T00:00:00+09:00", traces: 1, cost: 0, tokens: 0, errors: 0 }] };
+  const view = from => render("OverviewPanel", { data, from, to: "2026-12-23" });
+  assert.match(view("2026-12-23"), /시간대별 추이/);
+  assert.match(view("2026-12-22"), /시간대별 추이/);
+  assert.match(view("2026-12-21"), /날짜별 추이/);
+});
+
+test("tab links carry the chosen period and nothing else", async () => {
+  const nav = await mount("app/admin/llmops/layout", { url: "/admin/llmops?tab=agents&from=2026-11-01&to=2026-11-30&feedback=down", props: { children: null } }).dive("LlmopsNav");
+  const hrefs = nav.all().filter(node => node.type === "a").map(node => node.props.href);
+  assert.equal(hrefs.length, 8);
+  for (const href of hrefs) assert.match(href, /from=2026-11-01&to=2026-11-30$/);
+  assert.ok(hrefs.includes("/admin/llmops?tab=traces&from=2026-11-01&to=2026-11-30"));
+  assert.ok(hrefs.includes("/admin/llmops/ops?from=2026-11-01&to=2026-11-30"));
+  assert.doesNotMatch(hrefs.join(), /feedback/);
 });

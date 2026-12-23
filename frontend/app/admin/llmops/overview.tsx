@@ -43,7 +43,8 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
   const saved = !saving ? "" : saving.saved == null ? "절감액 계산 안 함(단가 없음)"
     : `절감액(추정) ${saving.saved < 0 ? "-" : ""}${fmtCost(Math.abs(saving.saved))}${saving.skipped ? ` · ${fmtNum(saving.skipped)}건 제외` : ""}`;
   const series = data.series || [];
-  const daily = series.every(point => point.t.slice(11, 13) === "00");
+  // 서버는 이틀을 넘는 기간만 날짜별로 묶는다. 받은 점으로 판단하면 자정 직후의 "오늘"이 날짜별이 된다.
+  const daily = Date.parse(to) - Date.parse(from) > 86400000;
   const { chart, format, pick } = TRENDS[trend];
   const agents = [...(data.agents || [])].sort((a, b) => b.cost - a.cost);
   const spent = agents.reduce((sum, row) => sum + row.cost, 0);
