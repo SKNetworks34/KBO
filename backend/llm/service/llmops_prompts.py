@@ -210,7 +210,7 @@ def promote_preview(params):
         "target_version": version,
         "current_prompt": current_text,
         "target_prompt": target_text,
-        "warning": "답변 동작 변경 — EVALUATION_CRITERIA.md 절차 필요",
+        "warning": "적용하면 챗봇 답변이 바뀝니다. 평가 결과를 먼저 확인하세요.",
     }
 
 

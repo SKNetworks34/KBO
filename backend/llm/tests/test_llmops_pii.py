@@ -198,10 +198,29 @@ class LabelTests(EnvTestCase):
         result = llmops_pii.label("생일 1990년 3월 2일")
         self.assertEqual(result["masked"], "생일 1990년 3월 2일")
         self.assertEqual([(s["kind"], s["mark"]) for s in result["spans"]], [("날짜", "date")])
-        self.assertEqual(result["status"], "none")
+        self.assertEqual(result["status"], "check")  # 생일은 사람이 본다
+        self.assertEqual(llmops_pii.label("1990년 3월 2일 경기 결과")["status"], "none")
+        for text in ("생년월일 900302 확인", "3월 2일에 태어났어", "내 생일 1990.03.02"):
+            self.assertEqual(llmops_pii.label(text)["status"], "check", text)  # 모델이 날짜를 놓쳐도
+        self.assertEqual(llmops_pii.label("생일 축하 노래 알려줘")["status"], "none")
         self.model({"홍길동": ("private_person", 0.4), "뭔가": ("new_label", 0.99)})
         self.assertEqual(llmops_pii.label("홍길동")["status"], "check")
         self.assertEqual(llmops_pii.label("뭔가")["masked"], "[비밀값]")  # 모르는 라벨도 가린다
+
+    def test_short_numbers_in_a_record_are_not_an_account(self):
+        self.model({part: ("account_number", 0.99) for part in ("75승", "60", "123456", "567890")})
+        record = "삼성이 1위(75승 60패 3무)예요"
+        result = llmops_pii.label(record)
+        self.assertEqual((result["masked"], result["status"]), (record, "none"))
+        # 모델이 번호를 조각내도 이어진 숫자가 8자리 이상이면 계좌다.
+        self.assertEqual(llmops_pii.label("국민은행 123456-04-567890")["masked"], "국민은행 [계좌번호]-04-[계좌번호]")
+
+    def test_account_pieces_split_by_dots_slashes_or_dashes_are_counted_together(self):
+        self.model({part: ("account_number", 0.99) for part in ("110", "123", "456789", "85승", "56패")})
+        for sep in (".", "/", "–"):
+            self.assertEqual(llmops_pii.label(f"신한 110{sep}123{sep}456789")["masked"],
+                             f"신한 [계좌번호]{sep}[계좌번호]{sep}[계좌번호]", sep)
+        self.assertEqual(llmops_pii.label("85승 56패 3무")["masked"], "85승 56패 3무")
 
     def test_names_are_read_once_per_request(self):
         with self.assertNumQueries(2):  # 선수 1번, 구장 1번(별칭은 코드 상수)
@@ -223,6 +242,22 @@ class LabelTests(EnvTestCase):
             self.assertEqual((result["status"], result["model"], result["masked"]), ("check", False, "홍길동 [전화번호]"))
             self.assertNotIn("홍길동", "\n".join(logs.output))
         self.assertEqual(post.call_count, 4)
+
+    def test_a_malformed_model_url_is_treated_as_no_model(self):
+        post = self.patch(llmops_pii.httpx, "post")
+        for url in ("http://[::1", "http://127.0.0.1:abc", "http://127.0.0.1:99999"):
+            os.environ["LLMOPS_PII_URL"] = url
+            with self.assertLogs("llm.service.llmops_pii", "WARNING"):
+                self.assertIs(llmops_pii.label("안녕")["model"], False, url)
+                self.assertIs(llmops_pii.model_ready(), False, url)
+        post.assert_not_called()
+
+    def test_longer_texts_get_more_time_up_to_a_limit(self):
+        os.environ.update(MODEL_ENV)
+        post = self.patch(llmops_pii.httpx, "post", side_effect=fake_model({}))
+        for texts, seconds in ((["안녕"], 10.002), (["가" * 20_000] * 1, 30), (["가" * 20_000] * 4, 45)):
+            llmops_pii.label_many(texts)
+            self.assertAlmostEqual(post.call_args.kwargs["timeout"], seconds, msg=len(texts))
 
     def test_a_public_plain_http_model_url_is_ignored(self):
         os.environ["LLMOPS_PII_URL"] = "http://pii.example.com:8765"
@@ -283,6 +318,22 @@ class LabelCommandTests(EnvTestCase):
         with self.assertRaises(CommandError):
             call_command("label_pii", stdout=StringIO())
         self.lf.api.scores.create.assert_not_called()
+
+    def test_one_unreadable_or_too_long_conversation_does_not_stop_the_rest(self):
+        self.conversations["t3"] = chat("t3", ("human", "가" * 20_001), start="2026-12-22T00:00:00.000Z")
+        read = langfuse_admin.conversation
+
+        def conversation(trace_id):
+            if trace_id == "t1":
+                raise langfuse_admin.LangfuseAdminError("해당 대화를 찾지 못했습니다.", 404)
+            return read(trace_id)
+
+        self.patch(langfuse_admin, "conversation", side_effect=conversation)
+        out = StringIO()
+        call_command("label_pii", stdout=out)
+        self.assertEqual([s.trace_id for s in self.written()], ["t2"])
+        self.assertIn("대화를 읽지 못해 건너뛴 대화 1개", out.getvalue())
+        self.assertIn("20,000자를 넘어 건너뛴 대화 1개", out.getvalue())
 
     def test_a_conversation_whose_model_call_fails_is_skipped(self):
         answers = iter([True, False])
@@ -425,6 +476,38 @@ class DatasetItemTests(EnvTestCase):
             self.assertEqual(self.save(**extra).status_code, 400, extra)
         self.lf.api.dataset_items.create.assert_not_called()
 
+    def test_a_failing_model_refuses_to_save_but_an_unset_one_still_saves(self):
+        llmops_pii.httpx.post.side_effect = httpx.ReadTimeout("slow")
+        response = self.save()
+        self.assertEqual(response.status_code, 503)
+        self.assertIn("개인정보 분류 모델", response.json()["detail"])
+        self.assertIs(response.json()["configured"], True)  # Langfuse 는 설정돼 있다
+        self.lf.api.dataset_items.create.assert_not_called()
+        del os.environ["LLMOPS_PII_URL"]  # 주소가 없으면 지금처럼 규칙만으로 저장한다
+        self.assertEqual(self.save().status_code, 201)
+        self.assertEqual(self.created()["metadata"]["pii_status"], "확인 필요")
+
+    def test_a_mistyped_model_address_also_refuses_to_save(self):
+        os.environ["LLMOPS_PII_URL"] = "http://pii.example.com:8765"  # 공개 평문 주소라 원문을 보내지 않는다
+        with self.assertLogs("llm.service.llmops_pii", "WARNING"):
+            response = self.save()
+        self.assertEqual(response.status_code, 503)
+        self.lf.api.dataset_items.create.assert_not_called()
+
+    def test_a_long_message_is_cut_without_a_number_piece_and_needs_a_check(self):
+        filler = "가 " * 9_995  # 19,990자: 이어지는 번호가 라벨러 상한 20,000자에 걸린다
+        talk = chat("t1", ("human", filler + "010 1234 5678 로 알려줘"), ("ai", filler + "010-1234-5678 입니다"),
+                    ("human", "순위"), answer="답")
+        self.patch(langfuse_admin, "_pages", side_effect=pages({"t1": talk}))
+        data = self.client_for(self.admin).post(self.preview_url, {"trace_id": "t1"}, format="json").json()
+        for row in data["history"]:
+            self.assertNotRegex(row["text"], r"\d")
+            self.assertEqual(row["status"], "check")
+        self.assertEqual(data["status"], "check")
+        history = [{"role": row["role"], "content": row["text"]} for row in data["history"]]
+        self.assertEqual(self.save(question="순위", history=history).status_code, 201)
+        self.assertEqual(self.created()["metadata"]["pii_status"], "확인 필요")
+
     def test_only_superusers_can_preview_or_save(self):
         staff = get_user_model().objects.create_user(username="pii-staff", password="x", is_staff=True)
         for url, body in ((self.preview_url, {"trace_id": "t1"}), (self.save_url, self.payload())):
@@ -495,10 +578,9 @@ class LabelerServerTests(SimpleTestCase):
         self.assertEqual(response.status_code, 500)
         self.assertNotIn("홍길동", response.text + "\n".join(logs.output))
 
-    def test_decode_joins_bioes_tokens_and_trims_spaces(self):
-        text = "김 민수 님 010"
+    def test_decode_joins_bioes_tokens(self):
         spans = self.module.decode(
-            text, ["O", "B-private_person", "E-private_person", "O", "S-private_phone"],
+            ["O", "B-private_person", "E-private_person", "O", "S-private_phone"],
             [(0, 0), (0, 1), (1, 4), (4, 6), (6, 10)], [0.1, 0.9, 0.7, 0.99, 0.8])
         self.assertEqual(spans, [{"start": 0, "end": 4, "label": "private_person", "score": 0.8},
-                                 {"start": 7, "end": 10, "label": "private_phone", "score": 0.8}])
+                                 {"start": 6, "end": 10, "label": "private_phone", "score": 0.8}])  # 공백은 backend 가 뺀다

@@ -14,7 +14,8 @@ from baseball.models import Player, Stadium
 from llm.service import langfuse_admin, langfuse_tracing
 
 log = logging.getLogger(__name__)
-TIMEOUT = 10.0  # 로컬 CPU 추론 한 번. 모델이 느린 기기면 늘린다.
+TIMEOUT = 10.0  # 로컬 CPU 추론 한 번. 모델이 느린 기기면 늘린다. 글 1,000자마다 1초를 더한다.
+MAX_TIMEOUT = 45.0  # 화면 요청이 nginx /api/ 기본 60초 안에 끝나야 한다.
 LOW_SCORE = 0.7  # 이보다 낮은 모델 점수가 있으면 "확인 필요"
 STATUS_LABELS = {"none": "없음", "masked": "가림", "check": "확인 필요"}
 ROSTER_EMPTY = "선수 명단이 비어 있어 선수 이름도 가려져요"
@@ -56,6 +57,9 @@ PERSON_CUE = re.compile(
 )
 # 모델에는 건강 정보 라벨이 없다. 가리지 않고 사람이 보게만 한다.
 HEALTH_CUE = re.compile("당뇨|고혈압|임신|장애|수술|복용|진단|알레르기|우울증|공황|천식|투병")
+# 날짜는 가리지 않지만, 생일을 말하는 글에 날짜가 있으면 사람이 본다. 모델이 날짜를 놓쳐도 흔한 모양은 잡는다.
+BIRTH_CUE = re.compile("생일|생년월일|태어")
+DATE = re.compile(r"\d{1,2}\s*월\s*\d{1,2}|\d{2}\s*년|\d{2,4}[./-]\d{1,2}[./-]\d{1,2}|(?<!\d)(?:\d{6}|\d{8})(?!\d)")
 RULES = (
     ("이메일", langfuse_tracing._EMAIL),
     ("주민등록번호", langfuse_tracing._RRN),
@@ -102,9 +106,13 @@ def _model_url():
     url = os.environ.get("LLMOPS_PII_URL", "").strip().rstrip("/")
     if not url:
         return ""
-    docker_host = urlsplit(url).hostname == "host.docker.internal" and langfuse_admin._http_url(url)
-    if langfuse_admin._secure_host(url) or docker_host:
-        return url
+    try:
+        urlsplit(url).port  # 잘못된 대괄호·포트는 ValueError
+        docker_host = urlsplit(url).hostname == "host.docker.internal" and langfuse_admin._http_url(url)
+        if langfuse_admin._secure_host(url) or docker_host:
+            return url
+    except ValueError:
+        pass
     log.warning("LLMOPS_PII_URL ignored: use https or a private address")
     return ""
 
@@ -129,8 +137,9 @@ def _model_spans(texts):
     url = _model_url()
     if not url:
         return None
+    timeout = min(TIMEOUT + sum(map(len, texts)) / 1000, MAX_TIMEOUT)
     try:
-        response = httpx.post(f"{url}/label", json={"texts": texts}, timeout=TIMEOUT, trust_env=False)
+        response = httpx.post(f"{url}/label", json={"texts": texts}, timeout=timeout, trust_env=False)
         response.raise_for_status()
         results = response.json()["results"]
         if len(results) != len(texts):
@@ -159,6 +168,16 @@ def _join(text, spans):
         else:
             joined.append([start, end, kind, span["score"]])
     return joined
+
+
+def _digits_around(text, start, end):
+    """구간을 양옆에 이어진 숫자와 번호 구분자까지 넓혀 센 숫자 개수. 모델이 번호를 조각내도 함께 센다."""
+    number = "0123456789-–./ "
+    while start and text[start - 1] in number:
+        start -= 1
+    while end < len(text) and text[end] in number:
+        end += 1
+    return sum(char.isdigit() for char in text[start:end])
 
 
 def _outside(text, spans, cuts):
@@ -209,7 +228,9 @@ def _label(text, model_spans, names):
     tokens = [(m.start(), m.end(), PLACEHOLDERS.get(m[1], m[1])) for m in TOKEN.finditer(text)]
     hits = [(m.start(), m.end(), kind, 1.0) for kind, pattern in RULES for m in pattern.finditer(text)
             if kind != "카드번호" or _luhn(m[0])]
-    pieces = _join(text, model_spans or [])
+    # 숫자가 8자리 미만이면 계좌번호가 아니다(모델이 "1위(75승 60패" 같은 승패 기록을 계좌로 본다).
+    pieces = [piece for piece in _join(text, model_spans or [])
+              if piece[2] != "계좌번호" or _digits_around(text, *piece[:2]) >= 8]
     public = _public(text, names) if pieces else []
     kept, dates = [], []
     for start, end, kind, score in pieces:
@@ -241,9 +262,10 @@ def _label(text, model_spans, names):
         cursor = end
     out.append(text[cursor:])
     missed_name = PERSON_CUE.search(text) and "이름" not in {kind for _, _, kind, *_ in [*masked, *tokens]}
+    birthday = BIRTH_CUE.search(text) and ("날짜" in {piece[2] for piece in pieces} or DATE.search(text))
     # 모델이 없거나 실패했으면 절대 "없음"이 아니다.
     if (model_spans is None or kept or any(score < LOW_SCORE for *_, score in masked)
-            or missed_name or HEALTH_CUE.search(text)):
+            or missed_name or birthday or HEALTH_CUE.search(text)):
         status = "check"
     else:
         status = "masked" if masked or tokens else "none"

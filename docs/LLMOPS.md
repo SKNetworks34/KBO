@@ -82,7 +82,7 @@ tools/pii-labeler/.venv/bin/pip install -r tools/pii-labeler/requirements.txt
 tools/pii-labeler/.venv/bin/python tools/pii-labeler/server.py
 ```
 
-torch/transformers는 `backend/requirements.txt`에 넣지 않는다. 첫 실행 때 공개 모델 `Prakani-Harness/privacy-filter-korean`(Apache-2.0)을 revision `e3706081aa61d8e49db75cd3f733bfa1ea074eb3`로 고정해 내려받는다. 앱 `.env`에 `LLMOPS_PII_URL=http://127.0.0.1:8765`를 넣는다. 원문을 보내므로 https나 사설·로컬 주소만 받는다.
+torch/transformers는 `backend/requirements.txt`에 넣지 않는다. 첫 실행 때 공개 모델 `Prakani-Harness/privacy-filter-korean`(Apache-2.0)을 revision `e3706081aa61d8e49db75cd3f733bfa1ea074eb3`로 고정해 내려받는다. 앱 `.env`에 `LLMOPS_PII_URL=http://127.0.0.1:8765`를 넣는다. 원문을 보내므로 https나 사설·로컬 주소만 받고, 그 밖의 주소나 잘못 적은 주소로는 보내지 않는다(규칙만 쓰되, 값이 있으므로 화면의 데이터셋 저장은 거절한다). 호출 제한 시간은 10초에 글 1,000자마다 1초를 더하며 45초까지다.
 
 backend가 Docker면 컨테이너의 `127.0.0.1`은 호스트가 아니다. 라벨러를 `PII_HOST=0.0.0.0`로 띄우고 `LLMOPS_PII_URL=http://host.docker.internal:8765`를 쓸 수 있지만, 라벨러에는 인증이 없으므로 외부에 열지 않는다.
 
@@ -95,21 +95,22 @@ backend가 Docker면 컨테이너의 `127.0.0.1`은 호스트가 아니다. 라�
 ### 라벨 붙이기
 
 ```bash
-cd backend && python manage.py label_pii --days 1 --limit 50 --dry-run
-cd backend && python manage.py label_pii --days 1 --limit 50
+cd backend
+python manage.py label_pii --days 1 --limit 50 --dry-run
+python manage.py label_pii --days 1 --limit 50
 ```
 
-score id가 `pii-status-<trace_id>`로 고정이라 다시 돌려도 중복되지 않는다. 라벨러에 연결할 수 없으면 아무것도 쓰지 않고 이유를 알린다. 도중에 모델 호출이 실패한 대화는 건너뛴다. 자동 일정은 넣지 않았다.
+score id가 `pii-status-<trace_id>`로 고정이라 다시 돌려도 중복되지 않는다. 라벨러에 연결할 수 없으면 아무것도 쓰지 않고 이유를 알린다. 도중에 모델 호출이 실패하거나, 대화를 읽지 못하거나, 글이 라벨러 상한 20,000자를 넘는 대화는 건너뛰고 이유별 개수를 알린다. 자동 일정은 넣지 않았다.
 
 ### 자동과 사람의 역할
 
-- 자동: 이메일·전화·주민등록번호·카드(Luhn 확인)·차량번호·자주 붙여 넣는 비밀키는 규칙으로, 이름·주소·계좌번호·링크는 모델로 가린다. 모델이 조각낸 구간은 같은 종류가 붙어 있거나 사이가 공백·쉼표뿐이면 하나로 잇는다.
+- 자동: 이메일·전화(점으로 나눈 번호 포함)·주민등록번호(외국인등록번호 포함)·카드(Luhn 확인)·차량번호·자주 붙여 넣는 비밀키는 규칙으로, 이름·주소·계좌번호·링크는 모델로 가린다. 모델이 조각낸 구간은 같은 종류가 붙어 있거나 사이가 공백·쉼표뿐이면 하나로 잇는다. 계좌번호는 이어진 숫자가 8자리 미만이면 가리지 않는다(승패 기록 오탐).
 - 야구 예외: DB의 선수·구장 이름, 구장 주소("서울 송파구 …"처럼 줄인 형태 포함), "문학구장" 같은 앱의 구장 별칭 안에 든 부분은 모델이 어떤 종류로 보든 가리지 않고 `kept`로 표시한다. 그보다 긴 부분은 가린다. 날짜는 경기 날짜와 구분할 수 없어 가리지 않고 표시만 한다.
-- 사람: "확인 필요"인 대화는 직접 본다. 모델 꺼짐·실패, 공개 이름이 있음, 점수가 낮음, 사람을 가리키는 말(이름은, 성함, 저는 …이고, 친구, 받는 사람, 예금주 등)이 있는데 가린 이름이 없음, 건강 관련 말(당뇨, 임신, 장애, 수술, 복용 등)이 있을 때다.
+- 사람: "확인 필요"인 대화는 직접 본다. 모델 꺼짐·실패, 공개 이름이 있음, 점수가 낮음, 사람을 가리키는 말(이름은, 성함, 저는 …이고, 친구, 받는 사람, 예금주 등)이 있는데 가린 이름이 없음, 건강 관련 말(당뇨, 임신, 장애, 수술, 복용 등)이 있음, 생일·생년월일·태어난 날을 말하면서 날짜가 있을 때다.
 
 ### 대화를 데이터셋에 추가
 
-"사용자 대화" 상세나 "평가 > 검수"의 "데이터셋에 추가"를 누르면 질문과 앞 대화(최근 4개)를 가린 글과 표시 위치, 분류 모델 판정을 미리 보여 준다. 원문은 보내지 않는다. 사람이 글을 고치고 정답을 확인한 뒤 "개인정보가 남아 있지 않은지 확인했어요"를 체크해야 저장된다(서버도 검사). 저장할 때 받은 글을 다시 한 번 가린다.
+"사용자 대화" 상세나 "평가 > 검수"의 "데이터셋에 추가"를 누르면 질문과 앞 대화(최근 4개)를 가린 글과 표시 위치, 분류 모델 판정을 미리 보여 준다. 20,000자를 넘는 글은 잘린 번호 조각이 남지 않게 잘라 보여 주고 "확인 필요"로 남긴다. 원문은 보내지 않는다. 사람이 글을 고치고 정답을 확인한 뒤 "개인정보가 남아 있지 않은지 확인했어요"를 체크해야 저장된다(서버도 검사). 저장할 때 받은 글을 다시 한 번 가리며, `LLMOPS_PII_URL` 값이 있는데 라벨러 응답이 없으면(주소를 잘못 적은 경우 포함) 저장하지 않고 503으로 알린다.
 
 - 용도: 분류 모델용(`kbo-user-classifier`, 정답은 `evaluation/seed.json`과 같은 `guard`·`capabilities`·`course_request`), 답변용(`kbo-user-answer`, 정답은 필수 포함 내용). 기존 평가 문항 파일과 섞지 않는다.
 - 구분: 학습용/시험용. metadata에 구분·개인정보 라벨·종류별 개수·검토자 해시·대화 번호·분류 판정을 고쳤는지를 남긴다. 같은 대화를 다시 저장하면 덮어쓴다.
@@ -155,7 +156,7 @@ score id가 `pii-status-<trace_id>`로 고정이라 다시 돌려도 중복되�
 cd backend && python manage.py import_eval_scores --input /path/jev-1.json /path/jev-2.json
 ```
 
-같은 문항은 성공한 실행 중 가장 최근 것을 쓰고, 다시 가져오면 저장된 점수를 통째로 바꾼다. 측정일은 파일 수정 시각이니 옮길 때 유지한다(`cp -p`).
+같은 문항은 성공한 실행 중 가장 최근 것을 쓰고, 다시 가져오면 저장된 점수를 통째로 바꾼다. 정답 문항에 없는 id가 있으면 거절한다. 저장된 것보다 채점 문항이 적거나 측정일이 오래되면 멈추며, 그래도 덮어쓰려면 `--force`를 붙인다. 측정일은 파일 수정 시각이니 옮길 때 유지한다(`cp -p`).
 
 ## 평가 후보 내보내기
 
@@ -172,14 +173,15 @@ cd backend && python manage.py export_feedback_candidates --output /tmp/feedback
 1. 👎와 `trace_id`가 있는 피드백만 어노테이션 큐로 보낸다. 큐가 없으면 score config `review_verdict`(`correct`/`incorrect`/`unsafe`)와 함께 만든다. 이미 들어간 trace는 다시 넣지 않는다.
 
 ```bash
-cd backend && python manage.py queue_feedback_reviews --dry-run
-cd backend && python manage.py queue_feedback_reviews
+cd backend
+python manage.py queue_feedback_reviews --dry-run
+python manage.py queue_feedback_reviews
 # 큐 이름 변경: --queue feedback-review
 ```
 
-2. 검수는 Langfuse UI의 어노테이션 큐에서 사람이 한다. 앱이나 명령이 답을 채점하거나 정답을 만들지 않는다.
+2. 검수는 Langfuse UI의 어노테이션 큐나 관리자 화면 "평가 > 검수"에서 사람이 한다. 앱이나 명령이 답을 채점하거나 정답을 만들지 않는다. 화면에서 연 항목은 600초 동안 그 관리자만 판정할 수 있고, 판정한 관리자는 완료한 판정을 바꿀 수 있다(`POST …/review/`에 `"change": true`, 감사 기록).
 
-3. 사람이 `review_verdict`를 매긴 trace만 데이터셋에 넣는다. input은 개인정보를 가린 질문, metadata는 verdict·reason·trace_id·version과 개인정보 라벨·종류별 개수다. `expected_output`은 넣지 않는다. item id는 trace_id 기반이라 재실행해도 같은 항목을 upsert한다. 검수 안 된 항목은 넣지 않는다. 질문에 개인정보가 남아 있지 않은지 확인한 뒤 `--pii-confirmed`를 붙여야 저장한다(없으면 아무것도 쓰지 않는다). 라벨러가 꺼져 있으면 이름·주소는 가려지지 않는다고 알린다.
+3. 사람이 `review_verdict`를 매긴 trace만 데이터셋에 넣는다. input은 개인정보를 가린 질문, metadata는 verdict·reason·trace_id·version과 개인정보 라벨·종류별 개수다. `expected_output`은 넣지 않는다. item id는 trace_id 기반이라 재실행해도 같은 항목을 upsert한다. 검수 안 된 항목은 넣지 않는다. 질문에 개인정보가 남아 있지 않은지 확인한 뒤 `--pii-confirmed`를 붙여야 저장한다(없으면 아무것도 쓰지 않는다). 라벨러 응답이 없는 대화는 저장하지 않고 건너뛰며 그 개수를 알린다(이미 가려 저장한 항목은 그대로 둔다).
 
 ```bash
 cd backend && python manage.py sync_review_dataset --pii-confirmed
@@ -188,7 +190,7 @@ cd backend && python manage.py sync_review_dataset --pii-confirmed
 
 수정 전후 실험(`run_experiment`)과 LLM 채점은 크레딧 충전 후 다음 단계다.
 
-실험·judge 주의: 실험은 외부 API(검색·지도 등 도구)를 **실제 호출함(비용·쿼터)**. 공유 증거 캐시(`evidence_memory`)는 읽기만 하고 쓰지 않는다. 비용은 `llmops_budget`의 `experiment`/`judge` 일 상한으로 예약·정산하며, 단가를 모르는 모델은 비용을 `None`으로 표시한다. 점수는 judge(`LLMOPS_JUDGE_ENABLED`)가 켜져야 생기고, 없으면 `llmops_experiment`는 exit 2(평가 불가)로 끝난다. 기준선은 로컬 기록이 없으면 Langfuse experiments `list_items`에서 읽는다.
+실험·judge 주의: 실험은 외부 API(검색·지도 등 도구)를 **실제 호출함(비용·쿼터)**. 공유 증거 캐시(`evidence_memory`)는 읽기만 하고 쓰지 않는다. 비용은 `llmops_budget`의 `experiment`/`judge` 일 상한으로 예약·정산하며, 단가를 모르는 모델은 비용을 `None`으로 표시한다. 채점은 앞 대화를 함께 보고, 실험은 답변용 데이터셋의 필수 포함 내용도 본다. 점수는 judge(`LLMOPS_JUDGE_ENABLED`)가 켜져야 생기고, 없으면 `llmops_experiment`는 exit 2(평가 불가)로 끝난다. 기준선은 로컬 기록이 없으면 Langfuse experiments `list_items`에서 읽는다.
 
 ## 알림 탭
 
@@ -196,15 +198,16 @@ cd backend && python manage.py sync_review_dataset --pii-confirmed
 
 ### 알림 규칙
 
-기준값은 화면에서 비율 지표(오류율·아쉬워요 비율·답변 거절률)는 %, 느린 응답은 초, 시간당 비용은 $로 넣는다. API와 저장 값은 0~1·ms·USD 그대로다. 비율 지표의 기준값이 0 이상 1 미만이 아니면 저장을 거절하고, 이미 저장된 규칙은 그대로 읽힌다. 웹훅 문장도 화면과 같은 이름과 단위로 보낸다.
+기준값은 화면에서 비율 지표(오류율·아쉬워요 비율·답변 거절률)는 %, 느린 응답은 초, 시간당 비용은 $로 넣는다. API와 저장 값은 0~1·ms·USD 그대로다. 비율 지표의 기준값이 0 이상 1 미만이 아니면 저장을 거절한다. 이미 1 이상으로 저장된 규칙은 그대로 읽히고, 지표와 기준값을 바꾸지 않으면 이름 변경과 끄기는 저장된다. 발송 이력이 있는 규칙은 지표를 바꿀 수 없으니 새 규칙을 만든다. 웹훅 문장도 화면과 같은 이름과 단위로 보낸다.
 
 ## 프롬프트 관리
 
 시스템 프롬프트는 코드 상수(fallback)를 유지한 채 Langfuse 이름 `kbo/<역할>`의 `production` 라벨을 읽는다. 키 없음·조회 실패·SDK fallback이면 코드 문자열을 그대로 쓰므로 답변 동작은 바뀌지 않는다. `kbo/club`의 `{today}`, `kbo/nearby`의 `{kinds}`/`{kind_label}`만 Langfuse 템플릿 `{{var}}`로 저장하고, 렌더 결과는 기존 `.format`/`.replace`와 같다.
 
 ```bash
-cd backend && python manage.py sync_prompts --dry-run
-cd backend && python manage.py sync_prompts --label production
+cd backend
+python manage.py sync_prompts --dry-run
+python manage.py sync_prompts --label production
 ```
 
 `--dry-run`은 올리거나 새 버전을 만들 이름만 출력한다. 저장된 최신 내용이 코드 fallback과 같으면 새 버전을 만들지 않는다. `--label`은 그 라벨만 붙인다. 이미 어떤 버전에 `production`이 있으면 이후 업로드는 `production`을 옮기지 않는다. 첫 업로드 때만 `production`이 붙는다. 롤백은 Langfuse UI에서 이전 버전에 `production`을 다시 붙인다. 런타임 캐시는 60초다.

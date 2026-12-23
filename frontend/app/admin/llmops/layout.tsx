@@ -20,7 +20,15 @@ const TABS = [
 
 function LlmopsNav() {
   const path = usePathname();
-  const tab = useSearchParams().get("tab") || "overview";
+  const search = useSearchParams();
+  const tab = search.get("tab") || "overview";
+  // 탭을 옮겨도 고른 기간은 남긴다. 다른 필터는 넘기지 않는다.
+  const range = new URLSearchParams();
+  for (const key of ["from", "to"]) {
+    const value = search.get(key);
+    if (value) range.set(key, value);
+  }
+  const query = range.toString();
   const current = path.startsWith("/admin/llmops/evals") ? "evals"
     : path.startsWith("/admin/llmops/ops") ? "ops"
     : path.startsWith("/admin/llmops/prompts") ? "prompts"
@@ -29,7 +37,7 @@ function LlmopsNav() {
   // 좁은 화면에서는 탭이 한 줄로 넘치므로 지금 탭이 보이게 민다.
   useEffect(() => { nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "center" }); }, [current]);
   return <nav ref={nav} className={styles.nav} aria-label="LLMOps 탭">
-    {TABS.map(item => <Link key={item.id} href={item.href} aria-current={current === item.id ? "page" : undefined}>{item.label}</Link>)}
+    {TABS.map(item => <Link key={item.id} href={query ? `${item.href}${item.href.includes("?") ? "&" : "?"}${query}` : item.href} aria-current={current === item.id ? "page" : undefined}>{item.label}</Link>)}
   </nav>;
 }
 

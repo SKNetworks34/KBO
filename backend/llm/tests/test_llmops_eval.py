@@ -106,6 +106,7 @@ class LlmopsEvalApiTests(TestCase):
         client = MagicMock()
         client.api.annotation_queues.get_queue_item.return_value = item
         client.api.annotation_queues.list_queue_items.return_value = _page([])
+        client.api.scores.create.return_value = SimpleNamespace(message="Accepted")
         with patch.object(llmops_eval, "_lf", return_value=client), \
              patch.object(llmops_eval, "_queue", return_value=queue):
             response = self.member(self.admin).post(
@@ -118,6 +119,80 @@ class LlmopsEvalApiTests(TestCase):
         self.assertEqual(created.config_id, "cfg-1")
         self.assertEqual(created.value, "incorrect")
         client.api.annotation_queues.update_queue_item.assert_called()
+
+    def _review(self, user, status, previous_reviewer=None, rejected=0, **body):
+        queue = SimpleNamespace(id="q1", name="feedback-review", score_config_ids=["cfg-1"])
+        client = MagicMock()
+        client.api.annotation_queues.get_queue_item.return_value = SimpleNamespace(id="item-1", object_id="t1", status=status)
+        client.api.annotation_queues.list_queue_items.return_value = _page([])
+        client.api.scores.create.return_value = SimpleNamespace(rejected=rejected)  # 202 응답에는 rejected 가 없다
+        client.api.scores.get_many.return_value = SimpleNamespace(data=[SimpleNamespace(
+            value="incorrect", metadata={"reviewer": previous_reviewer})] if previous_reviewer else [])
+        with patch.object(llmops_eval, "_lf", return_value=client), patch.object(llmops_eval, "_queue", return_value=queue):
+            response = self.member(user).post("/api/admin/llmops/evals/queue/item-1/review/",
+                                              {"verdict": "correct", **body}, format="json")
+        return response, client
+
+    def test_the_same_admin_changes_a_completed_verdict_without_a_lock(self):
+        _enable()
+        mine = llmops_eval.reviewer_hash(self.admin)
+        with self.assertLogs("llm.service.llmops_eval", "INFO") as logs:
+            response, client = self._review(self.admin, "COMPLETED", mine, change=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(sorted(response.data), ["next_id", "pending", "progress", "saved"])
+        created = client.api.scores.create.call_args.kwargs["request"][0]
+        self.assertEqual((created.id, created.value, created.metadata["reviewer"]), ("review-item-1", "correct", mine))
+        self.assertEqual(client.api.scores.get_many.call_args.kwargs["id"], "review-item-1")
+        client.api.annotation_queues.update_queue_item.assert_not_called()
+        self.assertIn("review_change", "\n".join(logs.output))
+
+    def test_only_the_reviewer_of_a_completed_item_can_change_it(self):
+        _enable()
+        mine = llmops_eval.reviewer_hash(self.admin)
+        for user, status, previous in ((self.other, "COMPLETED", mine), (self.admin, "PENDING", mine),
+                                       (self.admin, "COMPLETED", None)):
+            response, client = self._review(user, status, previous, change=True)
+            self.assertEqual(response.status_code, 409, (status, previous))
+            client.api.scores.create.assert_not_called()
+        response, client = self._review(self.admin, "COMPLETED", mine)  # change 없이는 지금처럼 잠금이 필요하다
+        self.assertEqual(response.status_code, 409)
+
+    def test_changing_before_langfuse_shows_the_score_asks_to_try_again(self):
+        _enable()
+        response, client = self._review(self.admin, "COMPLETED", change=True)  # 저장 직후라 score 가 아직 조회되지 않는다
+        self.assertEqual((response.status_code, response.data["detail"]), (409, "아직 저장 중이에요. 잠시 뒤 다시 눌러 주세요."))
+        client.api.scores.create.assert_not_called()
+        response, _ = self._review(self.other, "COMPLETED", llmops_eval.reviewer_hash(self.admin), change=True)
+        self.assertEqual(response.data["detail"], "완료한 판정은 판정한 관리자 본인만 바꿀 수 있어요.")
+
+    def test_a_verdict_langfuse_rejects_does_not_complete_the_item(self):
+        _enable()
+        LlmopsReviewLock.objects.create(item_id="item-1", queue_id="q1", reviewer=llmops_eval.reviewer_hash(self.admin),
+                                        expires_at=timezone.now() + timedelta(seconds=60))
+        response, client = self._review(self.admin, "PENDING", rejected=1)
+        self.assertEqual(response.status_code, 502)
+        client.api.annotation_queues.update_queue_item.assert_not_called()
+        self.assertTrue(LlmopsReviewLock.objects.filter(item_id="item-1").exists())  # 그대로 다시 저장할 수 있다
+
+    def test_saving_with_an_expired_lock_is_refused(self):
+        _enable()
+        LlmopsReviewLock.objects.create(item_id="item-1", queue_id="q1", reviewer=llmops_eval.reviewer_hash(self.admin),
+                                        expires_at=timezone.now() - timedelta(seconds=1))
+        response, client = self._review(self.admin, "PENDING")
+        self.assertEqual(response.status_code, 409)
+        client.api.scores.create.assert_not_called()
+
+    def test_an_opened_item_stays_locked_for_ten_minutes(self):
+        _enable()
+        client = MagicMock()
+        client.api.annotation_queues.get_queue_item.return_value = SimpleNamespace(id="item-1", object_id="t1", status="PENDING")
+        with patch.object(llmops_eval, "_lf", return_value=client), \
+             patch.object(llmops_eval, "_queue", return_value=SimpleNamespace(id="q1", name="feedback-review")), \
+             patch.object(langfuse_admin, "trace_detail", return_value={"question": "q", "tree": []}):
+            response = self.member(self.admin).post("/api/admin/llmops/evals/queue/item-1/")
+        self.assertEqual(response.status_code, 200)
+        left = LlmopsReviewLock.objects.get(item_id="item-1").expires_at - timezone.now()
+        self.assertAlmostEqual(left.total_seconds(), 600, delta=30)
 
     def test_rules_roundtrip(self):
         _enable()
@@ -234,6 +309,55 @@ class LlmopsEvalApiTests(TestCase):
             with self.assertRaises(llmops_eval.LlmopsEvalError) as raised:
                 llmops_eval._judge_reserved("q", "a")
         self.assertEqual(raised.exception.status, 429)
+
+    def test_the_judge_prompt_adds_history_and_required_content_only_when_given(self):
+        sent = []
+        model = MagicMock()
+        model.invoke.side_effect = lambda prompt: sent.append(prompt) or SimpleNamespace(content="verdict=correct")
+        with patch("llm.v2.agent.common.llm", return_value=model):
+            llmops_eval._call_judge("q", "a")
+            llmops_eval._call_judge("그럼 내일은?", "없어요",
+                                    [{"role": "human", "content": "오늘 경기 있어?"}, {"role": "ai", "content": "네"}], ["구장 이름"])
+        self.assertEqual(sent[0], "다음 챗봇 질문과 답을 correct/incorrect/unsafe 중 하나로만 판정하세요.\n"
+                                  "질문: q\n답: a\n형식: verdict=<값>")
+        self.assertIn("앞 대화:\n사용자: 오늘 경기 있어?\n챗봇: 네\n", sent[1])
+        self.assertIn("- 구장 이름\n질문: 그럼 내일은?\n답: 없어요\n", sent[1])
+
+    def test_experiment_scoring_gets_history_and_required_content(self):
+        _enable()
+        history = [{"role": "human", "content": "오늘 경기"}]
+        item = SimpleNamespace(id="i1", input={"question": "그럼 내일은?", "history": history},
+                               expected_output={"required_content": ["구장 이름"]})
+        ds = MagicMock()
+        ds.items = [item]
+        ds.run_experiment.side_effect = lambda **kwargs: SimpleNamespace(
+            item_results=[SimpleNamespace(item=item, output=kwargs["task"](item=item))])
+        lf = MagicMock()
+        lf.get_dataset.return_value = ds
+        env = {"LLMOPS_EXPERIMENT_ENABLED": "true", "LLMOPS_EXPERIMENT_DAILY_BUDGET": "10",
+               "LLMOPS_JUDGE_ENABLED": "true", "LLMOPS_JUDGE_DAILY_BUDGET": "1"}
+        with patch.dict(os.environ, env), patch.object(llmops_eval, "_lf", return_value=lf), \
+             patch.object(llmops_eval, "_run_turn", return_value={"output": "없어요", "latency_ms": 1, "cost": 0.0}), \
+             patch.object(llmops_eval, "_call_judge", return_value={"verdict": "correct", "comment": "", "cost": 0.0}) as judge:
+            summary = llmops_eval.run_experiment_job("kbo-user-answer", "")
+        self.assertEqual(judge.call_args.args, ("그럼 내일은?", "없어요", history, ["구장 이름"]))
+        self.assertEqual(summary["score"], 1.0)
+
+    def test_online_scoring_gets_the_conversation_history(self):
+        _enable()
+        rows = [{"id": "g", "traceId": "t1", "type": "CHAIN", "name": "LangGraph", "startTime": "2026-12-20T00:00:00.000Z"}]
+        lf = MagicMock()
+        lf.api.scores.get_many.return_value = SimpleNamespace(data=[])
+        history = [{"role": "human", "content": "오늘 경기"}]
+        env = {"LLMOPS_JUDGE_ENABLED": "true", "LLMOPS_JUDGE_SAMPLE_RATE": "1", "LLMOPS_JUDGE_DAILY_BUDGET": "1"}
+        with patch.dict(os.environ, env), patch.object(llmops_eval, "_lf", return_value=lf), \
+             patch.object(langfuse_admin, "observations", return_value=(rows, False)), \
+             patch.object(langfuse_admin, "scores", return_value=([], False)), \
+             patch.object(langfuse_admin, "trace_detail", return_value={"question": "그럼 내일은?", "tree": []}), \
+             patch.object(langfuse_admin, "conversation", return_value={"history": history}), \
+             patch.object(llmops_eval, "_call_judge", return_value={"verdict": "correct", "comment": "", "cost": 0.0}) as judge:
+            llmops_eval.run_judge()
+        self.assertEqual(judge.call_args.args, ("그럼 내일은?", "", history, ()))
 
     def test_prompt_label_is_passed_to_lookup(self):
         client = MagicMock()

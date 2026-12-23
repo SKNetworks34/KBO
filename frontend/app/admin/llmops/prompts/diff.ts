@@ -18,3 +18,16 @@ export function lineDiff(left: string, right: string): Line[] {
   while (j < m) { rows.push({ op: "insert", left: "", right: b[j] }); j++; }
   return rows;
 }
+
+// 바뀐 줄 앞뒤 두 줄만 남기고, 같은 줄이 이어지는 나머지 구간은 한 묶음(배열)으로 접는다.
+export function foldLines(lines: Line[]): (Line | Line[])[] {
+  const rows: (Line | Line[])[] = [];
+  lines.forEach((line, index) => {
+    const near = lines.slice(Math.max(0, index - 2), index + 3).some(other => other.op !== "equal");
+    const last = rows[rows.length - 1];
+    if (near) rows.push(line);
+    else if (Array.isArray(last)) last.push(line);
+    else rows.push([line]);
+  });
+  return rows.map(row => Array.isArray(row) && row.length === 1 ? row[0] : row);
+}

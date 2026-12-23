@@ -13,6 +13,7 @@ class Command(BaseCommand):
 
     def add_arguments(self, parser):
         parser.add_argument("--input", nargs="+", action="extend", required=True, type=Path)
+        parser.add_argument("--force", action="store_true", help="저장된 것보다 문항이 적거나 오래된 결과로도 덮어써요")
 
     def handle(self, *args, **options):
         files = []
@@ -23,7 +24,7 @@ class Command(BaseCommand):
             except (OSError, ValueError) as exc:
                 raise CommandError(f"{path}: 읽지 못했어요.") from exc
         try:
-            summary = llmops_agents.save_scores(files)
+            summary = llmops_agents.save_scores(files, force=options["force"])
         except ValueError as exc:
             raise CommandError(str(exc)) from exc
         exact, total = summary["guard"]

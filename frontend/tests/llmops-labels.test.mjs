@@ -11,9 +11,14 @@ new Function("exports", compiled)(labels);
 test("admin labels translate code names and keep unknown names as they are", () => {
   assert.equal(labels.toolLabel("get_games"), "경기 일정 조회");
   assert.equal(labels.toolLabel("new_tool"), "new_tool");
-  assert.equal(labels.agentLabel("supervisor"), "총괄 에이전트");
+  assert.equal(labels.toolLabel("supervisor"), "총괄 에이전트");
   // 에이전트는 어느 화면에서나 프롬프트 목록과 같은 이름이다.
-  assert.equal(labels.agentLabel("ask_baseball"), "야구 정보 에이전트");
+  assert.equal(labels.toolLabel("ask_baseball"), "야구 정보 에이전트");
+  // 상위 실행을 찾지 못한 모델 호출은 서버가 unknown 으로 준다.
+  assert.equal(labels.toolLabel("unknown"), "알 수 없음");
+  assert.equal(labels.nodeLabel(null), "이름 없음");
+  assert.equal(labels.nodeLabel(undefined, "GENERATION"), "모델 호출");
+  assert.equal(labels.TOOL_LABELS.present_planning_questions, "확인 질문");
   assert.equal(labels.toolLabel("ask_travel_research"), "여행 정보 에이전트");
   assert.equal(labels.nodeLabel("ask_course", "TOOL"), "코스 에이전트");
   assert.equal(labels.capabilityLabel("carry_in"), "반입 물품");

@@ -13,14 +13,7 @@ import httpx
 OBS_FIELDS = "core,basic,time,io,metadata,model,usage,prompt,metrics,trace_context"
 LIST_FIELDS = "core,basic,time,metadata,model,usage,prompt,trace_context"
 ROOT_IO_FIELDS = "core,basic,io"
-SPECIALIST_TOOLS = {
-    "ask_web_research": "웹 조사",
-    "ask_course": "코스",
-    "ask_baseball": "야구",
-    "ask_travel_research": "주변 조사",
-    "ask_highlight": "하이라이트",
-    "ask_place_data": "장소 확인",
-}
+SPECIALIST_TOOLS = ("ask_web_research", "ask_course", "ask_baseball", "ask_travel_research", "ask_highlight", "ask_place_data")
 AGENTS = ("supervisor", *SPECIALIST_TOOLS)
 SCORE_FIELDS = "core,details,subject,annotation"
 PII_SCORE = "pii_status"  # llm.management.commands.label_pii 가 남긴다: 없음 / 가림 / 확인 필요
@@ -30,15 +23,18 @@ MAX_PAGES = 20  # ponytail: 2000 observations; raise when traces regularly excee
 IO_LIMIT = 20000
 CACHE_HIT_KEYS = ("input_cache_read", "input_cached_tokens", "cache_read_input_tokens", "cache_read")
 KST = timezone(timedelta(hours=9))
+MIN_DATE = datetime(2020, 1, 1, tzinfo=KST)
+MAX_PERIOD = timedelta(days=366)
 RECENT_LIMIT = 5  # 에이전트 탭의 최근 대화
 TIMEOUT = 10.0
 TRACE_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
 
 class LangfuseAdminError(Exception):
-    def __init__(self, message, status=502):
+    def __init__(self, message, status=502, configured=False):
         super().__init__(message)
         self.status = status
+        self.configured = configured or status != 503  # 503 은 대개 Langfuse 미설정이다
 
 
 def _http_url(value):
@@ -133,6 +129,8 @@ def period(params):
         start = start.replace(hour=0, minute=0, second=0, microsecond=0)
     if params.get("to") and len(str(params.get("to"))) <= 10:
         end = end.replace(hour=23, minute=59, second=59, microsecond=999000)
+    if min(start, end) < MIN_DATE or end - start > MAX_PERIOD:
+        raise LangfuseAdminError("조회 기간은 2020-01-01 이후, 366일 이내여야 합니다.", 400)
     return start, end
 
 
@@ -271,8 +269,14 @@ def _num(value):
 
 
 def _cache_hits(usage):
-    """CACHE_HIT_KEYS 중 먼저 있는 키 하나가 캐시 읽기 토큰이다."""
+    """호출 1건: CACHE_HIT_KEYS 중 먼저 있는 키 하나가 캐시 읽기 토큰이다."""
     return next((_num(usage[key]) for key in CACHE_HIT_KEYS if key in usage), 0.0)
+
+
+def _cache_total(sums):
+    """여러 호출을 합친 값: 호출마다 키가 다를 수 있어 모두 더한다.
+    한 호출은 키를 하나만 적는다(SDK 는 LangChain usage_metadata 의 캐시 읽기를 input_cache_read 로만 옮긴다)."""
+    return sum(_num(sums.get(key)) for key in CACHE_HIT_KEYS)
 
 
 def _usage(row):
@@ -533,12 +537,18 @@ def _specialist_span(row, index):
     return next((item for item in _ancestors(row, index) if item.get("name") in SPECIALIST_TOOLS), None)
 
 
+def _owner(row):
+    """ask_* 실행 밖으로 보이는 관측의 주인. 하위 에이전트 안의 관측은 parent_id 메타데이터를 갖는데(sub_agents._delegate),
+    실행이 안 보이면 조회 범위 밖이므로 총괄로 돌리지 않는다."""
+    return "unknown" if _meta(row).get("parent_id") else "supervisor"
+
+
 def _agent_call(row, index):
     """이 관측이 어떤 에이전트의 호출 1번이면 그 이름. 총괄은 모델 호출, 하위 에이전트는 실행(ask_*) 단위다."""
     kind = (row.get("type") or "").upper()
     if kind == "TOOL" and row.get("name") in SPECIALIST_TOOLS:
         return row["name"]
-    return "supervisor" if kind == "GENERATION" and not _specialist_span(row, index) else None
+    return _owner(row) if kind == "GENERATION" and not _specialist_span(row, index) else None
 
 
 def _score_trace(score):
@@ -599,6 +609,12 @@ def _tree(nodes):
     return roots
 
 
+def _graphs(rows):
+    """LangGraph 단계를 최상위 먼저, 그다음 이른 순으로. 하위 에이전트의 입력은 지시문이라 질문은 앞의 것에서 읽는다."""
+    return sorted((r for r in rows if r.get("name") == "LangGraph"),
+                  key=lambda r: (bool(r.get("parentObservationId")), r.get("startTime") or ""))
+
+
 def conversation(trace_id):
     """개인정보 판정·데이터셋용: 질문 전문, 앞 대화(HISTORY_WINDOW 개), 답변, 분류 모델 판정."""
     if not isinstance(trace_id, str) or not TRACE_ID.match(trace_id):
@@ -607,8 +623,7 @@ def conversation(trace_id):
     if not rows:
         raise LangfuseAdminError("해당 대화를 찾지 못했습니다.", 404)
     from llm.v2.middleware.jev_guidelines import HISTORY_WINDOW
-    graphs = sorted((r for r in rows if r.get("name") == "LangGraph"),
-                    key=lambda r: (bool(r.get("parentObservationId")), r.get("startTime") or ""))
+    graphs = _graphs(rows)
     messages = _messages(graphs[0].get("input")) if graphs else []
     asked = next((i for i in range(len(messages) - 1, -1, -1) if messages[i]["role"] == "human"), None)
     summary = group_traces(rows)[0]
@@ -662,9 +677,7 @@ def group_traces(rows, feedback=None):
                 prompts.append({"name": name, "version": version})
             if _row_course_direct(row):
                 course_direct = True
-        # 하위 에이전트의 LangGraph 입력은 지시문이다. 최상위를 먼저, 없으면 가장 이른 것을 쓴다.
-        graphs = sorted((r for r in items if r.get("name") == "LangGraph"),
-                        key=lambda r: (bool(r.get("parentObservationId")), r.get("startTime") or ""))
+        graphs = _graphs(items)
         question = _preview(graphs[0].get("input")) if graphs else ""
         if not question:
             roots = [r for r in items if not r.get("parentObservationId")]
@@ -778,7 +791,7 @@ def _series(start, end, traces):
         p = points[key]
         # 비율은 구간 토큰 합으로 계산한다(시간별 비율을 평균 내지 않는다).
         row = {"t": key, "traces": p["traces"], "cost": round(p["cost"], 8), "tokens": p["tokens"], "errors": p["errors"],
-               "cache_ratio": round(_cache_hits(p["usage"]) / p["input"], 4) if p["input"] else None}
+               "cache_ratio": round(_cache_total(p["usage"]) / p["input"], 4) if p["input"] else None}
         if p["lat"]:
             row["p95_latency_ms"] = _percentile(p["lat"], 95)
         out.append(row)
@@ -799,7 +812,8 @@ def overview(params):
     generations = _metrics("observations", [{"measure": "count", "aggregation": "count"}], start, end, filters=[
         {"column": "type", "operator": "=", "value": "GENERATION", "type": "string"},
     ])
-    errors = _metrics("observations", [{"measure": "count", "aggregation": "count"}], start, end, filters=[
+    # 오류 링크의 목록(error=true)처럼 오류 단계가 있는 대화를 센다.
+    errors = _metrics("observations", [{"measure": "traceId", "aggregation": "uniq"}], start, end, filters=[
         {"column": "level", "operator": "=", "value": "ERROR", "type": "string"},
     ])
     usage_types = _metrics("observations", [{"measure": "usageByType", "aggregation": "sum"}], start, end, dimensions=[{"field": "usageType"}])
@@ -815,7 +829,7 @@ def overview(params):
         {"column": "name", "operator": "=", "value": "user_feedback", "type": "string"},
     ])
     usage_map = {item.get("usageType"): _num(item.get("sum_usageByType")) for item in usage_types}
-    cache_tokens = _cache_hits(usage_map)
+    cache_tokens = _cache_total(usage_map)
     input_tokens = _num(row.get("sum_inputTokens"))
     obs, truncated = observations(start, end, fields=LIST_FIELDS)
     truncated = _attach_root_io(obs, start, end) or truncated
@@ -852,12 +866,12 @@ def overview(params):
         "total_tokens": int(_num(row.get("sum_totalTokens"))),
         "cache_tokens": int(cache_tokens),
         "cache_creation_tokens": int(usage_map.get("input_cache_creation") or 0),
-        "cache_ratio": round(cache_tokens / input_tokens, 4) if input_tokens else 0,
+        "cache_ratio": round(cache_tokens / input_tokens, 4) if input_tokens else None,
         "cache_saving": cache_saving(obs),
         "cost": round(_num(row.get("sum_totalCost")), 8),
         "latency_p50_ms": _percentile(latencies, 50),
         "latency_p95_ms": _percentile(latencies, 95),
-        "errors": int(_num((errors[0] if errors else {}).get("count_count"))),
+        "errors": int(_num((errors[0] if errors else {}).get("uniq_traceId"))),
         "models": [
             {"model": item.get("providedModelName") or "(없음)", "cost": round(_num(item.get("sum_totalCost")), 8),
              "tokens": int(_num(item.get("sum_totalTokens"))), "calls": int(_num(item.get("count_count")))}
@@ -897,14 +911,12 @@ def _add_span(bucket, row, cost=None):
         bucket["latency"].append(latency)
 
 
-def _stat_row(name, label, bucket):
+def _stat_row(name, bucket):
     lat = bucket["latency"]
     return {
         "name": name,
-        "label": label,
         "calls": bucket["calls"],
         "cost": round(bucket["cost"], 8),
-        "avg_latency_ms": int(sum(lat) / len(lat)) if lat else None,
         "p50_latency_ms": _percentile(lat, 50),
         "p95_latency_ms": _percentile(lat, 95),
     }
@@ -925,17 +937,17 @@ def _busy_ms(spans):
 
 
 def _agent_rows(obs, traces=None):
-    """에이전트별 호출·응답 시간·비용·오류율·캐시 적중률·많이 쓴 도구. 호출 단위는 _agent_call 을 따른다.
-    개요는 쓰인 에이전트와 도구 3개만. traces(group_traces 결과, 최근 순)를 주면(에이전트 탭) 안 쓰인 것까지
-    모두 돌려주고 도구 전체·KST 날짜별 호출·비용·최근 대화를 더한다."""
+    """에이전트별 호출·응답 시간·비용·오류율·캐시 적중률. 호출 단위는 _agent_call 을 따른다.
+    개요는 쓰인 에이전트만. traces(group_traces 결과, 최근 순)를 주면(에이전트 탭) 안 쓰인 것까지
+    모두 돌려주고 쓴 도구·KST 날짜별 호출·비용·최근 대화를 더한다."""
     index = _by_id(obs)
     buckets = {name: {**_span_stats(), "errors": set(), "input": 0.0, "cache": 0.0, "tools": Counter(),
                       "days": defaultdict(lambda: [0, 0.0]), "spans": defaultdict(list), "failed": set()}
-               for name in AGENTS}
+               for name in (*AGENTS, "unknown")}
     for row in obs:
         kind = (row.get("type") or "").upper()
         span = _specialist_span(row, index)
-        owner = buckets[span["name"] if span else "supervisor"]
+        owner = buckets[span["name"] if span else _owner(row)]
         day = _kst_day(span or row)  # 하위 에이전트의 비용은 그 실행이 시작한 날에 센다
         call = _agent_call(row, index)
         if call:
@@ -962,16 +974,16 @@ def _agent_rows(obs, traces=None):
     rows = []
     for name, bucket in buckets.items():
         calls = bucket["calls"]
-        if traces is None and not calls:
+        if not calls and (traces is None or name == "unknown"):
             continue
         item = {
-            **_stat_row(name, SPECIALIST_TOOLS.get(name, "총괄 에이전트"), bucket),
+            **_stat_row(name, bucket),
             "error_rate": round(len(bucket["errors"]) / calls, 4) if calls else None,
             "cache_ratio": round(bucket["cache"] / bucket["input"], 4) if bucket["input"] else None,
-            "tools": [{"name": tool, "calls": count} for tool, count in
-                      sorted(bucket["tools"].items(), key=lambda pair: (-pair[1], pair[0]))[:3 if traces is None else None]],
         }
         if traces is not None:
+            item["tools"] = [{"name": tool, "calls": count} for tool, count in
+                             sorted(bucket["tools"].items(), key=lambda pair: (-pair[1], pair[0]))]
             item["days"] = [{"date": date, "calls": count, "cost": round(cost, 8)}
                             for date, (count, cost) in sorted(bucket["days"].items())]
             item["recent"] = [{
@@ -1007,7 +1019,7 @@ def _tool_rows(obs):
                 cost += _usage(child)["cost"]
             stack.extend(children.get(cid, []))
         _add_span(buckets[name], row, cost=cost)
-    return [_stat_row(name, name, buckets[name]) for name in sorted(buckets, key=lambda n: (-buckets[n]["calls"], n))]
+    return [_stat_row(name, buckets[name]) for name in sorted(buckets, key=lambda n: (-buckets[n]["calls"], n))]
 
 
 def _course_paths(traces, obs):
@@ -1027,14 +1039,8 @@ def _course_paths(traces, obs):
             "count": len(values),
             "p50_ms": _percentile(values, 50),
             "p95_ms": _percentile(values, 95),
-            "avg_ms": int(sum(values) / len(values)) if values else None,
         }
-    return {
-        "direct_key": "response_metadata.course_direct",
-        "request_key": "course_request",
-        "direct": pack(direct),
-        "general": pack(general),
-    }
+    return {"direct": pack(direct), "general": pack(general)}
 
 
 def _trace_ids(params):

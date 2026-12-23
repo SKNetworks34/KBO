@@ -194,7 +194,7 @@ class LlmopsPromptsAdminTests(TestCase):
                 "name": "kbo/main", "prompt": "x", "commit_message": "nope", "labels": ["production"],
             }, format="json")
         self.assertEqual(preview.status_code, 200, preview.data)
-        self.assertIn("EVALUATION_CRITERIA.md", preview.data["warning"])
+        self.assertEqual(preview.data["warning"], "적용하면 챗봇 답변이 바뀝니다. 평가 결과를 먼저 확인하세요.")
         self.assertEqual(preview.data["current_version"], 1)
         self.assertEqual(preview.data["current_prompt"], "hello\nold")
         self.assertEqual(preview.data["target_prompt"], "hello\nnew")

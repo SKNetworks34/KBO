@@ -16,7 +16,7 @@ class LlmopsEvalReviewView(LlmopsAdminView):
     def post(self, request, item_id):
         data = request.data if isinstance(request.data, dict) else {}
         return self.handle(lambda: llmops_eval.submit_review(
-            item_id, request.user, data.get("verdict"), data.get("memo") or "",
+            item_id, request.user, data.get("verdict"), data.get("memo") or "", data.get("change") is True,
         ))
 
 

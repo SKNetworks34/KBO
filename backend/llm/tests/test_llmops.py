@@ -9,6 +9,7 @@ from io import StringIO
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import httpx
 from django.conf import settings
 
 from django.contrib.auth import get_user_model
@@ -465,14 +466,22 @@ class QueueFeedbackReviewsTests(TestCase):
         client.api.annotation_queues.create_queue_item.assert_called()
 
 
+def _label_nothing(url, json=None, **kwargs):
+    """모델이 아무것도 못 찾은 라벨러 응답."""
+    return httpx.Response(200, json={"results": [[] for _ in json["texts"]]}, request=httpx.Request("POST", url))
+
+
 class SyncReviewDatasetTests(TestCase):
     def setUp(self):
         _clear_langfuse_env()
         self.addCleanup(_clear_langfuse_env)
         _enable_langfuse()
-        pii = patch.dict(os.environ, {"LLMOPS_PII_URL": ""})  # 라벨러 없이(규칙만)
+        pii = patch.dict(os.environ, {"LLMOPS_PII_URL": "http://127.0.0.1:8765"})
         pii.start()
         self.addCleanup(pii.stop)
+        model = patch("httpx.post", side_effect=_label_nothing)
+        self.model = model.start()
+        self.addCleanup(model.stop)
         User = get_user_model()
         self.owner = User.objects.create_user(username="dataset-owner", password="test-only-password")
         self.session = ChatSession.objects.create(user=self.owner)
@@ -541,7 +550,7 @@ class SyncReviewDatasetTests(TestCase):
         with patch.object(langfuse_tracing, "client", return_value=client), \
              patch.object(langfuse_tracing, "configured", return_value=True):
             with self.assertRaises(CommandError):
-                call_command("sync_review_dataset", dataset="bad/name")
+                call_command("sync_review_dataset", dataset="bad/name", pii_confirmed=True)
         client.api.dataset_items.create.assert_not_called()
 
     def test_writes_nothing_without_the_pii_confirmation(self):
@@ -557,11 +566,43 @@ class SyncReviewDatasetTests(TestCase):
         client = self._client({"t-reviewed": "incorrect"})
         with patch.object(langfuse_tracing, "client", return_value=client), \
              patch.object(langfuse_tracing, "configured", return_value=True):
-            call_command("sync_review_dataset", pii_confirmed=True, stderr=StringIO())
+            call_command("sync_review_dataset", pii_confirmed=True)
         kwargs = client.api.dataset_items.create.call_args.kwargs
         self.assertEqual(kwargs["input"], "[전화번호] 로 알려 줘")
-        self.assertEqual(kwargs["metadata"]["pii_status"], "확인 필요")  # 모델 없이는 "없음"·"가림"이 아니다
+        self.assertEqual(kwargs["metadata"]["pii_status"], "가림")
         self.assertEqual(kwargs["metadata"]["pii_counts"], {"전화번호": 1})
+
+    def _sync(self, client):
+        out, err = StringIO(), StringIO()
+        with patch.object(langfuse_tracing, "client", return_value=client), \
+             patch.object(langfuse_tracing, "configured", return_value=True):
+            call_command("sync_review_dataset", pii_confirmed=True, stdout=out, stderr=err)
+        return out.getvalue(), err.getvalue()
+
+    def test_a_model_timeout_skips_that_item_and_keeps_going(self):
+        def post(url, json=None, **kwargs):
+            if json["texts"] == ["reviewed question"]:
+                raise httpx.ReadTimeout("slow")
+            return _label_nothing(url, json=json)
+
+        self.model.side_effect = post
+        client = self._client({"t-reviewed": "incorrect", "t-pending": "correct"})
+        out, err = self._sync(client)
+        self.assertEqual([call.kwargs["source_trace_id"] for call in client.api.dataset_items.create.call_args_list],
+                         ["t-pending"])
+        self.assertIn("synced 1 ", out)
+        self.assertIn("건너뛴 대화 1개", err)
+
+    def test_a_run_without_the_model_does_not_overwrite_the_masked_item(self):
+        AnswerFeedback.objects.filter(answer_id="a-reviewed").update(question="010-1234-5678 로 알려 줘")
+        client = self._client({"t-reviewed": "incorrect"})
+        self._sync(client)
+        self.assertEqual(client.api.dataset_items.create.call_args.kwargs["input"], "[전화번호] 로 알려 줘")
+        with patch.dict(os.environ, {"LLMOPS_PII_URL": ""}):
+            out, err = self._sync(client)
+        self.assertEqual(client.api.dataset_items.create.call_count, 1)  # 원문(이름·주소 그대로)으로 덮지 않는다
+        self.assertIn("synced 0 ", out)
+        self.assertIn("건너뛴 대화 1개", err)
 
     def test_skips_unreviewed_queue_items(self):
         client = self._client({})

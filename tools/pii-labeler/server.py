@@ -18,8 +18,8 @@ MAX_CHARS = 20_000  # 글 하나
 log = logging.getLogger("pii-labeler")
 
 
-def decode(text, tags, offsets, scores):
-    """토큰별 BIOES/BIO 태그를 문자 구간으로 묶는다. 앞뒤 공백은 빼고 score 는 토큰 확률 평균이다."""
+def decode(tags, offsets, scores):
+    """토큰별 BIOES/BIO 태그를 문자 구간으로 묶는다. score 는 토큰 확률 평균이다. 앞뒤 공백은 backend 가 뺀다."""
     spans, current = [], None  # [start, end, label, [scores]]
     for tag, (start, end), score in zip(tags, offsets, scores):
         if start == end:  # 특수 토큰
@@ -36,15 +36,8 @@ def decode(text, tags, offsets, scores):
             spans.append(current)
         if prefix in ("E", "S"):
             current = None
-    out = []
-    for start, end, name, values in spans:
-        while start < end and text[start].isspace():
-            start += 1
-        while end > start and text[end - 1].isspace():
-            end -= 1
-        if start < end:
-            out.append({"start": start, "end": end, "label": name, "score": round(sum(values) / len(values), 4)})
-    return out
+    return [{"start": start, "end": end, "label": name, "score": round(sum(values) / len(values), 4)}
+            for start, end, name, values in spans]
 
 
 def load_model():
@@ -64,7 +57,7 @@ def load_model():
         offsets = encoded.pop("offset_mapping")[0].tolist()
         with torch.inference_mode():
             scores, ids = model(**encoded).logits[0].float().softmax(-1).max(-1)
-        return decode(text, [model.config.id2label[i] for i in ids.tolist()], offsets, scores.tolist())
+        return decode([model.config.id2label[i] for i in ids.tolist()], offsets, scores.tolist())
 
     return label
 
