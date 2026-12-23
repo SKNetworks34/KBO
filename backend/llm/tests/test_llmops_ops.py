@@ -394,6 +394,14 @@ class PiiMaskTests(TestCase):
         self.assertEqual(masked["nested"][2], "hello")
         self.assertEqual(masked["nested"][0], "[PHONE]")
 
+    def test_foreign_ids_and_dotted_phones_but_not_decimals_dates_or_versions(self):
+        self.assertEqual(
+            langfuse_tracing.mask_pii(data="900101-5123456 9001018234567 010.1234.5678 02.123.4567 +82.10.1234.5678."),
+            "[RRN] [RRN] [PHONE] [PHONE] [PHONE].")
+        safe = ("승률 0.9001015123456, 원주율 3.14159265358979, 2026.12.23, 12.23.2026, 10.0.1234.5678, "
+                "v1.010.1234.5678, 127.0.0.1, 관중 23,750명")
+        self.assertEqual(langfuse_tracing.mask_pii(data=safe), safe)
+
     def test_objects_are_serialized_then_masked(self):
         from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
         from pydantic import BaseModel
