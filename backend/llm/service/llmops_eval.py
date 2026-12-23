@@ -298,12 +298,6 @@ def open_item(item_id, user):
     }
 
 
-def _verdict_reviewer(lf, item_id):
-    """그 항목의 판정 score 에 남긴 판정자 해시. 없으면 None."""
-    rows = lf.api.scores.get_many(id=f"review-{item_id}", fields="details", limit=1).data
-    return (rows[0].metadata or {}).get("reviewer") if rows else None
-
-
 def submit_review(item_id, user, verdict, memo="", change=False):
     """잠금을 쥔 관리자가 판정한다. change 는 판정한 본인이 완료한 항목의 판정을 바꿀 때(잠금 없음)."""
     if verdict not in VERDICTS:
@@ -317,8 +311,14 @@ def submit_review(item_id, user, verdict, memo="", change=False):
     item = lf.api.annotation_queues.get_queue_item(queue.id, item_id)
     reviewer = reviewer_hash(user)
     if change:
-        if _item_status(item) != "COMPLETED" or _verdict_reviewer(lf, item.id) != reviewer:
-            raise LlmopsEvalError("완료한 판정은 판정한 관리자 본인만 바꿀 수 있어요.", 409)
+        refused = "완료한 판정은 판정한 관리자 본인만 바꿀 수 있어요."
+        if _item_status(item) != "COMPLETED":
+            raise LlmopsEvalError(refused, 409)
+        saved = lf.api.scores.get_many(id=f"review-{item.id}", fields="details", limit=1).data
+        if not saved:  # Langfuse 는 score 를 받고 약 1초 뒤에야 조회해 준다
+            raise LlmopsEvalError("아직 저장 중이에요. 잠시 뒤 다시 눌러 주세요.", 409)
+        if (saved[0].metadata or {}).get("reviewer") != reviewer:
+            raise LlmopsEvalError(refused, 409)
     else:
         lock = LlmopsReviewLock.objects.filter(item_id=item_id).first()
         if not lock or lock.reviewer != reviewer or lock.expires_at <= dj_tz.now():

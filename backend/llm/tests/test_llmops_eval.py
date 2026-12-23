@@ -155,6 +155,14 @@ class LlmopsEvalApiTests(TestCase):
         response, client = self._review(self.admin, "COMPLETED", mine)  # change 없이는 지금처럼 잠금이 필요하다
         self.assertEqual(response.status_code, 409)
 
+    def test_changing_before_langfuse_shows_the_score_asks_to_try_again(self):
+        _enable()
+        response, client = self._review(self.admin, "COMPLETED", change=True)  # 저장 직후라 score 가 아직 조회되지 않는다
+        self.assertEqual((response.status_code, response.data["detail"]), (409, "아직 저장 중이에요. 잠시 뒤 다시 눌러 주세요."))
+        client.api.scores.create.assert_not_called()
+        response, _ = self._review(self.other, "COMPLETED", llmops_eval.reviewer_hash(self.admin), change=True)
+        self.assertEqual(response.data["detail"], "완료한 판정은 판정한 관리자 본인만 바꿀 수 있어요.")
+
     def test_saving_with_an_expired_lock_is_refused(self):
         _enable()
         LlmopsReviewLock.objects.create(item_id="item-1", queue_id="q1", reviewer=llmops_eval.reviewer_hash(self.admin),
