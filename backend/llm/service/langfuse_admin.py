@@ -30,6 +30,7 @@ MAX_PAGES = 20  # ponytail: 2000 observations; raise when traces regularly excee
 IO_LIMIT = 20000
 CACHE_HIT_KEYS = ("input_cache_read", "input_cached_tokens", "cache_read_input_tokens", "cache_read")
 KST = timezone(timedelta(hours=9))
+RECENT_LIMIT = 5  # 에이전트 탭의 최근 대화
 TIMEOUT = 10.0
 TRACE_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
@@ -298,6 +299,39 @@ def _usage(row):
         "input": billed_in, "output": out, "total": total, "cache": cache, "cost": cost,
         "cost_input": cost_in, "cost_cache": cost_cache, "cost_output": cost_out, "cost_reasoning": cost_reason,
     }
+
+
+def cache_saving(obs):
+    """캐시로 읽고 쓴 토큰을 일반 입력 단가로 냈을 때와의 차이(읽기로 줄어든 금액 - 저장 추가 비용).
+    일반 입력 단가는 추적의 입력 비용/토큰에서만 구하고, 구할 수 없는 호출은 세기만 한다."""
+    calls, plain = [], defaultdict(lambda: [0.0, 0.0])  # 모델 → [일반 입력 비용, 토큰]
+    for row in obs:
+        usage, cost = row.get("usageDetails"), row.get("costDetails")
+        if str(row.get("type") or "").upper() != "GENERATION" or not isinstance(usage, dict):
+            continue
+        cost = cost if isinstance(cost, dict) else {}
+        model = row.get("model") or row.get("providedModelName")
+        tokens, rate = _num(usage.get("input")), None
+        if tokens and "input" in cost:
+            spent = _num(cost["input"])
+            rate = spent / tokens
+            plain[model][0] += spent
+            plain[model][1] += tokens
+        read, write = _cache_hits(usage), _num(usage.get("input_cache_creation"))
+        if read or write:
+            calls.append((model, read, write, rate, cost))
+    saved, priced = 0.0, 0
+    for model, read, write, rate, cost in calls:
+        if rate is None and model in plain:
+            rate = plain[model][0] / plain[model][1]
+        if (rate is None or (read and not any(key in cost for key in CACHE_HIT_KEYS))
+                or (write and "input_cache_creation" not in cost)):
+            continue
+        saved += (read + write) * rate - _cache_hits(cost) - _num(cost.get("input_cache_creation"))
+        priced += 1
+    if not calls:
+        return None
+    return {"saved": round(saved, 8) if priced else None, "calls": priced, "skipped": len(calls) - priced}
 
 
 def _ms(start, end):
@@ -819,6 +853,7 @@ def overview(params):
         "cache_tokens": int(cache_tokens),
         "cache_creation_tokens": int(usage_map.get("input_cache_creation") or 0),
         "cache_ratio": round(cache_tokens / input_tokens, 4) if input_tokens else 0,
+        "cache_saving": cache_saving(obs),
         "cost": round(_num(row.get("sum_totalCost")), 8),
         "latency_p50_ms": _percentile(latencies, 50),
         "latency_p95_ms": _percentile(latencies, 95),
@@ -875,38 +910,76 @@ def _stat_row(name, label, bucket):
     }
 
 
-def _agent_rows(obs):
-    """에이전트별 호출·응답 시간·비용·오류율·캐시 적중률·많이 쓴 도구. 호출 단위는 _agent_call 을 따른다."""
+def _kst_day(row):
+    started = _parse_time(row.get("startTime"))
+    return started.astimezone(KST).date().isoformat() if started else None
+
+
+def _busy_ms(spans):
+    """겹쳐 돈 시간은 한 번만 센 걸린 시간."""
+    total, until = 0, None
+    for start, end in sorted(spans):
+        total += _ms(max(start, until or start), end)  # 앞 실행 안에서 끝났으면 0
+        until = max(end, until or end)
+    return total
+
+
+def _agent_rows(obs, traces=None):
+    """에이전트별 호출·응답 시간·비용·오류율·캐시 적중률·많이 쓴 도구. 호출 단위는 _agent_call 을 따른다.
+    개요는 쓰인 에이전트와 도구 3개만. traces(group_traces 결과, 최근 순)를 주면(에이전트 탭) 안 쓰인 것까지
+    모두 돌려주고 도구 전체·KST 날짜별 호출·비용·최근 대화를 더한다."""
     index = _by_id(obs)
-    buckets = {name: {**_span_stats(), "errors": set(), "input": 0.0, "cache": 0.0, "tools": Counter()} for name in AGENTS}
+    buckets = {name: {**_span_stats(), "errors": set(), "input": 0.0, "cache": 0.0, "tools": Counter(),
+                      "days": defaultdict(lambda: [0, 0.0]), "spans": defaultdict(list), "failed": set()}
+               for name in AGENTS}
     for row in obs:
         kind = (row.get("type") or "").upper()
         span = _specialist_span(row, index)
         owner = buckets[span["name"] if span else "supervisor"]
+        day = _kst_day(span or row)  # 하위 에이전트의 비용은 그 실행이 시작한 날에 센다
         call = _agent_call(row, index)
         if call:
             _add_span(buckets[call], row, cost=0.0 if kind == "TOOL" else None)
+            if day:
+                owner["days"][day][0] += 1
+            spans = owner["spans"][row.get("traceId")]
+            if started := _parse_time(row.get("startTime")):
+                spans.append((started, _parse_time(row.get("endTime")) or started))
         if kind == "GENERATION":
             usage = _usage(row)
             if span:  # 총괄 비용은 _add_span 이 이미 더했다
                 owner["cost"] += usage["cost"]
+            if day:
+                owner["days"][day][1] += usage["cost"]
             owner["input"] += usage["input"]
             owner["cache"] += usage["cache"]
         elif kind == "TOOL" and row.get("name") not in SPECIALIST_TOOLS:
             owner["tools"][row.get("name") or "(없음)"] += 1
-        if str(row.get("level") or "").upper() == "ERROR":
-            # 하위 에이전트는 안에서 난 오류를 실행 1번에 한 번만 센다. 총괄은 실패한 모델 호출만 센다.
-            if span:
-                owner["errors"].add(span.get("id"))
-            elif call:
-                owner["errors"].add(row.get("id"))
-    return [{
-        **_stat_row(name, SPECIALIST_TOOLS.get(name, "총괄 에이전트"), bucket),
-        "error_rate": round(len(bucket["errors"]) / bucket["calls"], 4),
-        "cache_ratio": round(bucket["cache"] / bucket["input"], 4) if bucket["input"] else None,
-        "tools": [{"name": tool, "calls": calls} for tool, calls in
-                  sorted(bucket["tools"].items(), key=lambda item: (-item[1], item[0]))[:3]],
-    } for name, bucket in buckets.items() if bucket["calls"]]
+        # 하위 에이전트는 안에서 난 오류를 실행 1번에 한 번만 센다. 총괄은 실패한 모델 호출만 센다.
+        if str(row.get("level") or "").upper() == "ERROR" and (span or call):
+            owner["errors"].add((span or row).get("id"))
+            owner["failed"].add(row.get("traceId"))
+    rows = []
+    for name, bucket in buckets.items():
+        calls = bucket["calls"]
+        if traces is None and not calls:
+            continue
+        item = {
+            **_stat_row(name, SPECIALIST_TOOLS.get(name, "총괄 에이전트"), bucket),
+            "error_rate": round(len(bucket["errors"]) / calls, 4) if calls else None,
+            "cache_ratio": round(bucket["cache"] / bucket["input"], 4) if bucket["input"] else None,
+            "tools": [{"name": tool, "calls": count} for tool, count in
+                      sorted(bucket["tools"].items(), key=lambda pair: (-pair[1], pair[0]))[:3 if traces is None else None]],
+        }
+        if traces is not None:
+            item["days"] = [{"date": date, "calls": count, "cost": round(cost, 8)}
+                            for date, (count, cost) in sorted(bucket["days"].items())]
+            item["recent"] = [{
+                "trace_id": trace["trace_id"], "question": trace["question"], "start_time": trace["start_time"],
+                "latency_ms": _busy_ms(bucket["spans"][trace["trace_id"]]), "error": trace["trace_id"] in bucket["failed"],
+            } for trace in [t for t in traces if t["trace_id"] in bucket["spans"]][:RECENT_LIMIT]]
+        rows.append(item)
+    return rows
 
 
 def _tool_rows(obs):

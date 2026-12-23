@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { daysAgo, today } from "./api";
+import { daysAgo, fmtNum, today } from "./api";
 import { promptLabel } from "@/lib/tool-labels";
 import styles from "./page.module.css";
 
@@ -29,6 +29,17 @@ export function PeriodControls({ from, to, busy, onChange, onRefresh }: { from: 
     {/* disabled는 초점을 body로 떨어뜨리므로 aria-disabled로 막는다. */}
     <button type="button" aria-disabled={busy} onClick={() => { if (!busy) onRefresh(); }}>새로고침</button>
   </>, slot);
+}
+
+export const width = (value: number, max: number) => ({ width: `${max ? value / max * 100 : 0}%` });
+
+export function Counts({ rows, label, total }: { rows: { name: string; calls: number }[]; label: (name: string) => string; total?: number }) {
+  const most = total ?? Math.max(0, ...rows.map(row => row.calls));
+  return <ul className={styles.rows}>{rows.map(row => <li key={row.name}>
+    <span>{label(row.name)}</span>
+    <div className={styles.bar}><span style={width(row.calls, most)} /></div>
+    <span>{total == null ? `${fmtNum(row.calls)}회` : `${fmtNum(row.calls)}/${fmtNum(total)}`}</span>
+  </li>)}</ul>;
 }
 
 // 글자 폭 추정(ch 단위): 점·쉼표는 좁고 한글은 두 배.

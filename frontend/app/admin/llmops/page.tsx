@@ -4,6 +4,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ApiError } from "@/lib/api/client";
 import { AgentsPanel, type Agents } from "./agents";
+import { ClassifierPanel, type Classifier } from "./classifier";
 import { daysAgo, failText, fmtCost, fmtMs, fmtTime, keyBlocked, kstRange, load, send, today, userTag } from "./api";
 import { PeriodControls, Table } from "./ui";
 import { OverviewPanel, type Overview } from "./overview";
@@ -11,7 +12,7 @@ import { PROMPT_LABELS, agentLabel, capabilityLabel, levelLabel, nodeLabel, prom
 import { TracePanel, type TraceDetail } from "./traces";
 import styles from "./page.module.css";
 
-type Tab = "overview" | "agents" | "traces" | "logs";
+type Tab = "overview" | "agents" | "classifier" | "traces" | "logs";
 type Facet = { value: string; count: number };
 type TraceRow = {
   trace_id: string; start_time: string; question: string; latency_ms: number | null; cost: number;
@@ -31,7 +32,7 @@ function LlmopsAdminPage() {
   const search = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const tab = (["overview", "agents", "traces", "logs"].includes(search.get("tab") || "") ? search.get("tab") : "overview") as Tab;
+  const tab = (["overview", "agents", "classifier", "traces", "logs"].includes(search.get("tab") || "") ? search.get("tab") : "overview") as Tab;
   const from = search.get("from") || daysAgo(6);
   const to = search.get("to") || today();
   const [reload, setReload] = useState(0);
@@ -40,6 +41,7 @@ function LlmopsAdminPage() {
   const [error, setError] = useState("");
   const [overview, setOverview] = useState<Overview | null>(null);
   const [agents, setAgents] = useState<Agents | null>(null);
+  const [classifier, setClassifier] = useState<Classifier | null>(null);
   const [traces, setTraces] = useState<TraceRow[] | null>(null);
   const [traceCursor, setTraceCursor] = useState<string | null>(null);
   const [facets, setFacets] = useState<Record<string, Facet[]>>({});
@@ -81,12 +83,12 @@ function LlmopsAdminPage() {
     return params;
   }, [filterQuery, from, to]);
 
-  const setParams = useCallback((patch: Record<string, string>) => {
+  const setParams = useCallback((patch: Record<string, string>, options?: { scroll: boolean }) => {
     const next = new URLSearchParams(search.toString());
     for (const [key, value] of Object.entries(patch)) {
       if (value) next.set(key, value); else next.delete(key);
     }
-    router.replace(`${pathname}?${next.toString()}`);
+    router.replace(`${pathname}?${next.toString()}`, options);
   }, [pathname, router, search]);
 
   const fail = useCallback((cause: unknown) => {
@@ -105,6 +107,7 @@ function LlmopsAdminPage() {
   }, []);
 
   useEffect(() => {
+    if (tab === "agents" || tab === "classifier") return; // 아래 효과가 부른다
     const controller = new AbortController();
     queueMicrotask(() => { if (!controller.signal.aborted) { setBusy(true); setError(""); setNotice(""); setKind("idle"); } });
     const run = async () => {
@@ -113,11 +116,6 @@ function LlmopsAdminPage() {
           const data = await load<Overview>(`/api/admin/llmops/overview/?${query}`, controller.signal);
           if (controller.signal.aborted) return;
           setOverview(data); setTruncated(Boolean(data.truncated)); setKind(data.traces || data.llm_calls ? "ok" : "empty");
-        } else if (tab === "agents") {
-          const data = await load<Agents>(`/api/admin/llmops/agents/?${query}`, controller.signal);
-          if (controller.signal.aborted) return;
-          // 시험 점수는 기간과 상관없어 기간에 실행이 없어도 화면을 그린다.
-          setAgents(data); setTruncated(Boolean(data.truncated)); setKind("ok");
         } else if (tab === "traces") {
           const data = await load<{ results: TraceRow[]; next_cursor: string | null; truncated: boolean; facets?: Record<string, Facet[]> }>(`/api/admin/llmops/traces/?${apiQuery}`, controller.signal);
           if (controller.signal.aborted) return;
@@ -139,6 +137,22 @@ function LlmopsAdminPage() {
     void run();
     return () => controller.abort();
   }, [tab, from, to, reload, query, apiQuery, search, fail]);
+
+  // 에이전트·질문 분류는 기간만 본다. 주소의 agent= 만 바뀔 때는 다시 부르지 않는다.
+  useEffect(() => {
+    if (tab !== "agents" && tab !== "classifier") return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    queueMicrotask(() => { if (!signal.aborted) { setBusy(true); setError(""); setNotice(""); setKind("idle"); } });
+    const request = tab === "agents"
+      ? load<Agents>(`/api/admin/llmops/agents/?${query}`, signal).then(data => { if (!signal.aborted) { setAgents(data); setTruncated(Boolean(data.truncated)); } })
+      : load<Classifier>(`/api/admin/llmops/classifier/?${query}`, signal).then(data => { if (!signal.aborted) { setClassifier(data); setTruncated(Boolean(data.truncated)); } });
+    // 시험 점수는 기간과 상관없어 기간에 실행이 없어도 화면을 그린다.
+    void request.then(() => { if (!signal.aborted) setKind("ok"); })
+      .catch(cause => { if (!signal.aborted) fail(cause); })
+      .finally(() => { if (!signal.aborted) setBusy(false); });
+    return () => controller.abort();
+  }, [tab, query, reload, fail]);
 
   useEffect(() => {
     queueMicrotask(() => setDrafts(Object.fromEntries(TEXT_FILTERS.map(key => [key, search.get(key) || ""]))));
@@ -316,7 +330,9 @@ function LlmopsAdminPage() {
       : activeFilters ? "조건에 맞는 대화가 없어요." : "이 기간에는 대화가 없어요."}</p></div>}
     {truncated && kind !== "unconfigured" && kind !== "error" && <p className={styles.muted}>페이지 상한에 도달해 일부만 표시했어요.</p>}
     {tab === "overview" && overview && kind !== "unconfigured" && kind !== "error" && <OverviewPanel data={overview} from={from} to={to} />}
-    {tab === "agents" && agents && kind !== "unconfigured" && kind !== "error" && <AgentsPanel data={agents} from={from} to={to} />}
+    {tab === "agents" && agents && kind !== "unconfigured" && kind !== "error" && <AgentsPanel data={agents} from={from} to={to}
+      picked={search.get("agent") || ""} onPick={name => setParams({ agent: name }, { scroll: false })} />}
+    {tab === "classifier" && classifier && kind !== "unconfigured" && kind !== "error" && <ClassifierPanel data={classifier} from={from} to={to} />}
     {tab === "traces" && traces && kind !== "error" && kind !== "unconfigured" && <>
       <ul className={styles.list} hidden={opened || !traces.length}>
         {traces.map((row, index) => <li key={row.trace_id}><button type="button" ref={el => { rowRefs.current[index] = el; }} aria-current={selected === index ? "true" : undefined} aria-labelledby={`q-${row.trace_id}`} aria-describedby={`m-${row.trace_id}`} onClick={() => { setSelected(index); setPanel(true); }}>

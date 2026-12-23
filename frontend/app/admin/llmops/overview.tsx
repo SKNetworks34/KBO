@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useState } from "react";
 import { dayLabel, fmtCost, fmtMs, fmtNum } from "./api";
-import { BarChart, Table } from "./ui";
+import { BarChart, Table, width } from "./ui";
 import { agentLabel, capabilityLabel, toolLabel } from "@/lib/tool-labels";
 import styles from "./page.module.css";
 
@@ -12,6 +12,7 @@ type Series = { t: string; traces: number; cost: number; tokens: number; errors:
 export type Overview = {
   traces: number; llm_calls: number; input_tokens: number; output_tokens: number; total_tokens: number;
   cache_tokens: number; cache_creation_tokens: number; cache_ratio: number; cost: number; latency_p50_ms: number | null; latency_p95_ms: number | null;
+  cache_saving?: { saved: number | null; calls: number; skipped: number } | null;
   errors: number; models: { model: string; cost: number; tokens: number; calls: number }[];
   jev_reject_rate: number | null; jev_total: number; jev_rejected: number;
   jev_capabilities: { name: string; calls: number; rejected: number }[]; thumbs_up: number; thumbs_down: number;
@@ -31,13 +32,16 @@ const TRENDS = {
 };
 const TOOL_LIMIT = 6;
 export const share = (cost: number, total: number) => !total ? "—" : cost && cost / total < 0.005 ? "<1%" : `${Math.round(cost / total * 100)}%`;
-export const width = (value: number, max: number) => ({ width: `${max ? value / max * 100 : 0}%` });
 // Series timestamps carry a +09:00 offset; daily buckets start at 00:00 so only the date is shown.
 const seriesLabel = (t: string, daily: boolean) => daily ? dayLabel(t) : `${+t.slice(8, 10)}일 ${t.slice(11, 13)}시`;
 
 export function OverviewPanel({ data, from, to }: { data: Overview; from: string; to: string }) {
   const [trend, setTrend] = useState<keyof typeof TRENDS>("cost");
   const range = `from=${from}&to=${to}`;
+  const saving = data.cache_saving;
+  // 단가를 알 수 없는 호출은 빼고 센다. 캐시를 쓴 호출이 없으면 적지 않는다.
+  const saved = !saving ? "" : saving.saved == null ? "아낀 금액 계산 안 함(단가 없음)"
+    : `아낀 금액(추정) ${saving.saved < 0 ? "-" : ""}${fmtCost(Math.abs(saving.saved))}${saving.skipped ? ` · ${fmtNum(saving.skipped)}건 제외` : ""}`;
   const series = data.series || [];
   const daily = series.every(point => point.t.slice(11, 13) === "00");
   const { chart, format, pick } = TRENDS[trend];
@@ -74,7 +78,7 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
     <dl className={styles.stats}>
       <div><dt>대화</dt><dd>{fmtNum(data.traces)}</dd></div>
       <div><dt>비용</dt><dd>{fmtCost(data.cost)}</dd></div>
-      <div><dt>캐시 적중률</dt><dd>{data.input_tokens ? pct(data.cache_ratio) : "—"}<small>다시 쓴 입력 비율</small></dd></div>
+      <div><dt>캐시 적중률</dt><dd>{data.input_tokens ? pct(data.cache_ratio) : "—"}<small>다시 쓴 입력 비율</small>{saved && <small>{saved}</small>}</dd></div>
       <div><dt>보통 응답 시간</dt><dd>{fmtMs(data.latency_p50_ms)}<small>느릴 때(20번 중 1번) {fmtMs(data.latency_p95_ms)}</small></dd></div>
       <div><dt>답변 거절</dt><dd>{data.jev_total ? `${fmtNum(data.jev_rejected)}/${fmtNum(data.jev_total)}` : "—"}<small>{pct(data.jev_reject_rate)}</small></dd></div>
     </dl>
@@ -105,7 +109,7 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
         {tools.length > TOOL_LIMIT && <details><summary>도구 {tools.length - TOOL_LIMIT}개 더 보기</summary><ul className={styles.rows}>{tools.slice(TOOL_LIMIT).map(toolRow)}</ul></details>}
       </section>
       <section aria-label="질문 종류별 허용·거절">
-        <div className={styles.sectionHead}><h2>질문 종류별 허용·거절</h2><Link href={`/admin/llmops?tab=agents&${range}`}>에이전트에서 보기</Link></div>
+        <div className={styles.sectionHead}><h2>질문 종류별 허용·거절</h2><Link href={`/admin/llmops?tab=classifier&${range}`}>질문 분류에서 보기</Link></div>
         {!kinds.length && <p className={styles.muted}>판정 데이터가 없어요.</p>}
         <ul className={styles.rows}>{kinds.map(row => <li key={row.name}>
           <span>{capabilityLabel(row.name)}</span>

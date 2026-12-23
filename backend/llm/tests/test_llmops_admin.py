@@ -103,13 +103,13 @@ class LlmopsAdminApiTests(TestCase):
         )
 
     def test_auth_and_unconfigured(self):
-        for client in (APIClient(), self.member(self.staff)):
-            self.assertIn(client.get(self.path).status_code, (401, 403))
-        admin = self.member(self.admin)
-        response = admin.get(self.path)
-        self.assertEqual(response.status_code, 503)
-        self.assertEqual(response.data.get("configured"), False)
-        self.assertNotIn("sk-secret-test", json.dumps(response.data))
+        for path in (self.path, "/api/admin/llmops/agents/", "/api/admin/llmops/classifier/"):
+            for client in (APIClient(), self.member(self.staff)):
+                self.assertIn(client.get(path).status_code, (401, 403), path)
+            response = self.member(self.admin).get(path)
+            self.assertEqual(response.status_code, 503, path)
+            self.assertEqual(response.data.get("configured"), False)
+            self.assertNotIn("sk-secret-test", json.dumps(response.data))
 
     def _handler(self, observations, scores=None, queues=None, metrics=None, fail=None):
         scores = scores or []
@@ -225,6 +225,8 @@ class LlmopsAdminApiTests(TestCase):
         self.assertEqual(data["cache_tokens"], 40)
         self.assertEqual(data["cache_creation_tokens"], 7)
         self.assertEqual(data["cache_ratio"], round(40 / 107, 4))
+        # 입력 단가가 추적에 없으면 금액은 지어내지 않고 호출 수만 센다.
+        self.assertEqual(data["cache_saving"], {"saved": None, "calls": 0, "skipped": 2})
         self.assertEqual(data["latency_p95_ms"], 1000)
         self.assertEqual(data["jev_rejected"], 1)
         self.assertEqual(data["jev_reject_rate"], round(1 / 3, 4))
@@ -398,26 +400,30 @@ class LlmopsAdminApiTests(TestCase):
         ]
         with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(self._handler(sample))):
             report = admin.get("/api/admin/llmops/agents/", {"from": "2026-12-20", "to": "2026-12-21"})
+            classified = admin.get("/api/admin/llmops/classifier/", {"from": "2026-12-20", "to": "2026-12-21"})
             picked = admin.get("/api/admin/llmops/traces/", {"agent": "ask_baseball"})
             supervisor = admin.get("/api/admin/llmops/traces/", {"agent": "supervisor"})
         self.assertEqual(report.status_code, 200, report.data)
-        classifier = report.data["classifier"]
+        self.assertEqual(classified.status_code, 200, classified.data)
+        # 각 탭은 자기 것만 받는다.
+        self.assertEqual(sorted(report.data), ["agents", "configured", "truncated"])
+        self.assertNotIn("agents", classified.data)
+        classifier = classified.data["classifier"]
         self.assertEqual((classifier["runs"], classifier["allowed"], classifier["rejected"]), (2, 2, 1))
         self.assertEqual(len(classifier["capabilities"]), 17)
         self.assertEqual([(row["trace_id"], row["question"]) for row in classifier["borderline"]],
                          [("t3", "오늘 순위?"), ("t1", "오늘 순위?")])
         agents = {row["name"]: row for row in report.data["agents"]}
-        self.assertEqual(sorted(agents), ["ask_baseball", "supervisor"])
+        self.assertEqual(list(agents), list(langfuse_admin.AGENTS))
         self.assertEqual(agents["ask_baseball"]["tools"], [{"name": "get_games", "calls": 1}])
-        self.assertIn("ask_course", report.data["unused_agents"])
-        self.assertIsNone(report.data["scores"])
-        self.assertEqual(report.data["gold_questions"], 59)
+        self.assertEqual([(row["trace_id"], row["question"]) for row in agents["ask_baseball"]["recent"]], [("t1", "오늘 순위?")])
+        self.assertIsNone(classified.data["scores"])
+        self.assertEqual(classified.data["gold_questions"], 59)
         self.assertFalse(report.data["truncated"])
         self.assertEqual([row["trace_id"] for row in picked.data["results"]], ["t1"])
         self.assertEqual({row["value"]: row["count"] for row in picked.data["facets"]["agent"]},
                          {"supervisor": 2, "ask_baseball": 1, "(없음)": 1})
         self.assertEqual(sorted(row["trace_id"] for row in supervisor.data["results"]), ["t1", "t2"])
-        self.assertIn(self.member(self.staff).get("/api/admin/llmops/agents/").status_code, (401, 403))
 
     def test_overview_kbo_agents_tools_and_course_paths(self):
         _enable()
@@ -599,6 +605,40 @@ class LlmopsAdminServiceTests(TestCase):
         self.assertEqual([item["name"] for item in baseball["tools"]], ["get_games", "c", "d"])
         self.assertEqual((agents["supervisor"]["calls"], agents["supervisor"]["cache_ratio"]), (1, 0.5))
 
+    def test_agent_days_split_at_kst_midnight_and_recent_is_the_newest_five(self):
+        def run(oid, trace, start, end, **extra):
+            return _obs(oid, trace, type="TOOL", name="ask_baseball", start=start, end=end, **extra)
+
+        def generation(oid, trace, start, cost, **extra):
+            return _obs(oid, trace, type="GENERATION", name="ChatOpenAI", start=start, end=start, cost={"total": cost}, **extra)
+
+        rows = [
+            # 14:59:59Z 는 KST 12-20 23:59:59. 그 실행 안의 모델 호출이 자정을 넘겨도 비용은 실행이 시작한 날이다.
+            run("r1", "t1", "2026-12-20T14:59:59.000Z", "2026-12-20T15:00:02.000Z"),
+            generation("g1", "t1", "2026-12-20T15:00:01.000Z", 0.1, parent="r1"),
+            *[run(f"r{i}", f"t{i}", f"2026-12-20T15:0{i}:00.000Z", f"2026-12-20T15:0{i}:10.000Z") for i in range(2, 7)],
+            run("r5b", "t5", "2026-12-20T15:05:05.000Z", "2026-12-20T15:05:15.000Z"),  # 겹친 5초는 한 번
+            _obs("e6", "t6", type="TOOL", name="get_games", parent="r6", level="ERROR", start="2026-12-20T15:06:01.000Z"),
+            generation("s2", "t2", "2026-12-20T15:02:00.000Z", 0.2, level="ERROR"),  # 총괄의 오류는 야구 실행과 따로다
+        ]
+        traces = langfuse_admin.group_traces(rows)
+        agents = {row["name"]: row for row in langfuse_admin._agent_rows(rows, traces)}
+        self.assertEqual(list(agents), list(langfuse_admin.AGENTS))
+        baseball, main, unused = agents["ask_baseball"], agents["supervisor"], agents["ask_course"]
+        self.assertEqual(baseball["days"], [{"date": "2026-12-20", "calls": 1, "cost": 0.1},
+                                            {"date": "2026-12-21", "calls": 6, "cost": 0.0}])
+        self.assertEqual(main["days"], [{"date": "2026-12-21", "calls": 1, "cost": 0.2}])
+        self.assertEqual([(row["trace_id"], row["latency_ms"], row["error"]) for row in baseball["recent"]],
+                         [("t6", 10000, True), ("t5", 15000, False), ("t4", 10000, False), ("t3", 10000, False), ("t2", 10000, False)])
+        self.assertEqual([(row["trace_id"], row["error"]) for row in main["recent"]], [("t2", True)])
+        self.assertEqual((baseball["recent"][0]["question"], baseball["recent"][0]["start_time"]), ("오늘 순위?", "2026-12-20T15:06:00.000Z"))
+        self.assertEqual((unused["calls"], unused["cost"], unused["error_rate"], unused["tools"], unused["days"], unused["recent"]),
+                         (0, 0.0, None, [], [], []))
+        # 개요는 그대로: 쓰인 에이전트만, 새 항목 없이.
+        overview = langfuse_admin._agent_rows(rows)
+        self.assertEqual([row["name"] for row in overview], ["supervisor", "ask_baseball"])
+        self.assertFalse({"days", "recent"} & set(overview[1]))
+
     def test_cache_saving_uses_the_traced_input_price_only(self):
         def generation(usage, cost, model="m"):
             return {"type": "GENERATION", "providedModelName": model, "usageDetails": usage, "costDetails": cost}
@@ -608,11 +648,11 @@ class LlmopsAdminServiceTests(TestCase):
         # 일반 입력이 0인 호출은 같은 모델의 단가를 쓰고, 입력 단가가 없는 모델은 세기만 한다.
         borrowed = generation({"input_cache_read": 1000}, {"input_cache_read": 0.00001})
         unpriced = generation({"input": 3, "input_cache_read": 100}, {"total": 0.1}, model="other")
-        saving = llmops_agents.cache_saving([priced, borrowed, unpriced])
+        saving = langfuse_admin.cache_saving([priced, borrowed, unpriced])
         self.assertEqual((saving["calls"], saving["skipped"]), (2, 1))
         self.assertAlmostEqual(saving["saved"], (12398 + 655) * 1e-7 - 0.00012398 - 0.000081875 + 0.00009, places=8)
-        self.assertEqual(llmops_agents.cache_saving([unpriced]), {"saved": None, "calls": 0, "skipped": 1})
-        self.assertIsNone(llmops_agents.cache_saving([generation({"input": 3}, {"input": 3e-7})]))
+        self.assertEqual(langfuse_admin.cache_saving([unpriced]), {"saved": None, "calls": 0, "skipped": 1})
+        self.assertIsNone(langfuse_admin.cache_saving([generation({"input": 3}, {"input": 3e-7})]))
 
     def test_import_eval_scores_merges_files_by_id_and_the_latest_run_wins(self):
         def labels(guard="PASS", caps=(), course="NONE"):

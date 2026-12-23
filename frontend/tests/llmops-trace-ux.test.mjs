@@ -8,8 +8,8 @@ const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 
 test("llmops layout links overview agents traces logs evals ops prompts", () => {
   const layout = read("../app/admin/llmops/layout.tsx");
-  assert.match(layout, /label: "한눈에" \},\n[^\n]*label: "에이전트"/);
-  for (const href of ["/admin/llmops", "/admin/llmops?tab=agents", "/admin/llmops?tab=traces", "/admin/llmops?tab=logs", "/admin/llmops/evals", "/admin/llmops/ops", "/admin/llmops/prompts"]) {
+  assert.match(layout, /label: "한눈에" \},\n[^\n]*label: "에이전트" \},\n[^\n]*label: "질문 분류"/);
+  for (const href of ["/admin/llmops", "/admin/llmops?tab=agents", "/admin/llmops?tab=classifier", "/admin/llmops?tab=traces", "/admin/llmops?tab=logs", "/admin/llmops/evals", "/admin/llmops/ops", "/admin/llmops/prompts"]) {
     assert.match(layout, new RegExp(href.replace(/[?]/g, "\\?")));
   }
 });
@@ -25,6 +25,7 @@ test("trace explorer keeps list, url filters, saved views, keyboard, and detail 
   }
   assert.match(page, /\/api\/admin\/llmops\/evals\/queue-items\//);
   assert.match(page, /\/api\/admin\/llmops\/agents\//);
+  assert.match(page, /\/api\/admin\/llmops\/classifier\//);
   assert.match(page, /"trace_ids", "agent"\] as const/);
   assert.match(page, /search\.get\("open"\) === "1"/);
   assert.doesNotMatch(page, /v2\/chat\/admin|observation_id/);
@@ -98,7 +99,8 @@ test("overview keeps todo, metrics, trend, spend, tool, question type, cache and
   assert.match(overview, /tab=traces&feedback=down&\$\{range\}/);
   assert.match(overview, /tab=traces&error=true&\$\{range\}/);
   assert.match(read("../app/admin/llmops/page.tsx"), /<OverviewPanel data=\{overview\}/);
-  assert.equal(overview.match(/tab=agents&\$\{range\}/g).length, 2);
+  assert.equal(overview.match(/tab=agents&\$\{range\}/g).length, 1);
+  assert.equal(overview.match(/tab=classifier&\$\{range\}/g).length, 1);
 });
 
 // 화면 모듈을 그대로 옮겨 서버 렌더한다. 링크·CSS·API 클라이언트만 흉내낸다.
@@ -141,8 +143,53 @@ test("trace detail opens on this question and answer, with earlier turns folded 
   assert.ok(html.indexOf("이번 질문") < html.indexOf("<dt>시각</dt>"));
 });
 
-test("agents tab shows denominators, unmeasured scores and Korean names only", () => {
+test("agents tab lists every agent, opens the costliest one and keeps prompts for unused ones", () => {
   const render = screen("agents");
+  const agent = (name, calls, cost, extra) => ({ name, calls, cost, p50_latency_ms: calls ? 3000 : null, error_rate: calls ? 0 : null,
+    cache_ratio: calls ? 0.216 : null, tools: [], days: [], recent: [], ...extra });
+  const data = { truncated: false, agents: [
+    agent("supervisor", 29, 0.0314),
+    agent("ask_travel_research", 2, 0.0067, {
+      p50_latency_ms: 13000, tools: [{ name: "search_places", calls: 4 }, { name: "get_stadium", calls: 2 }],
+      days: [{ date: "2026-12-23", calls: 2, cost: 0.0067 }],
+      recent: [{ trace_id: "t1", question: "잠실 맛집 알려줘", start_time: "2026-12-23T05:00:00Z", latency_ms: 13000, error: true }],
+    }),
+    agent("ask_course", 0, 0),
+  ] };
+  const view = picked => render("AgentsPanel", { data, from: "2026-12-17", to: "2026-12-23", picked, onPick: () => {} });
+  const words = html => html.replace(/<[^>]+>/g, " ");
+  // 주소에 없거나 모르는 이름이면 비용이 가장 큰 에이전트.
+  for (const picked of ["", "nobody"]) assert.match(view(picked), /aria-current="true"[^>]*><span>총괄 에이전트</);
+  assert.ok(words(view("")).includes("모델 호출 기준"));
+  const travel = view("ask_travel_research");
+  for (const token of ["실행 기준", "호출 2", "보통 응답 13.0초", "비용 $0.0067(18%)", "오류율 0%", "캐시 적중률 21.6%", "장소 검색", "4회", "구장 정보 조회", "잠실 맛집 알려줘", "기본 역할"]) {
+    assert.ok(words(travel).includes(token), token);
+  }
+  assert.match(travel, /href="\/admin\/llmops\?tab=traces&amp;trace_ids=t1&amp;open=1&amp;from=2026-12-17&amp;to=2026-12-23"/);
+  assert.match(travel, /href="\/admin\/llmops\/prompts\/detail\?name=kbo%2Ftravel"/);
+  // 기록이 없는 날도 0으로 채워 기간의 모든 날짜를 보인다.
+  assert.equal(travel.match(/<tr><td>12\/\d+<\/td>/g).length, 7);
+  assert.doesNotMatch(words(travel), /[a-z]+_[a-z]+|supervisor/);
+  const course = view("ask_course");
+  assert.match(course, /class="unused"[^>]*><span>코스 에이전트</);
+  assert.ok(words(course).includes("이 기간에 호출이 없어요."));
+  assert.ok(course.includes("name=kbo%2Fcourse-editing"));
+  assert.doesNotMatch(words(course), /최근 대화|사용한 도구/);
+});
+
+test("overview keeps the cache saving next to the cache hit rate", () => {
+  const data = { traces: 1, llm_calls: 1, input_tokens: 10, output_tokens: 0, total_tokens: 10, cache_tokens: 2, cache_creation_tokens: 0, cache_ratio: 0.2,
+    cost: 0.01, latency_p50_ms: 100, latency_p95_ms: 200, errors: 0, models: [], jev_reject_rate: null, jev_total: 0, jev_rejected: 0, jev_capabilities: [],
+    thumbs_up: 0, thumbs_down: 0, review_queue_pending: 0, truncated: false, langfuse_url: "#" };
+  const render = screen("overview");
+  const view = cache_saving => render("OverviewPanel", { data: { ...data, cache_saving }, from: "2026-12-17", to: "2026-12-23" });
+  assert.ok(view({ saved: -0.002, calls: 3, skipped: 1 }).includes("아낀 금액(추정) -$0.002 · 1건 제외"));
+  assert.ok(view({ saved: null, calls: 0, skipped: 2 }).includes("계산 안 함"));
+  assert.doesNotMatch(view(null), /아낀 금액/);
+});
+
+test("classifier tab shows denominators, unmeasured scores and Korean names only", () => {
+  const render = screen("classifier");
   const data = {
     truncated: false,
     classifier: {
@@ -151,18 +198,11 @@ test("agents tab shows denominators, unmeasured scores and Korean names only", (
       course_requests: [{ name: "NONE", calls: 16 }, { name: "NEW", calls: 0 }, { name: "EDIT", calls: 0 }],
       borderline: [{ trace_id: "t1", question: "잠실 주차 돼?", judgments: [{ name: "parking_transport", score: 0.57, chosen: true }, { name: "guard", score: 0.45, chosen: false }] }],
     },
-    agents: [
-      { name: "supervisor", calls: 29, cost: 0.03, p50_latency_ms: 3139, p95_latency_ms: 6237, error_rate: 0, cache_ratio: 0.2943, tools: [{ name: "get_standings", calls: 4 }] },
-      { name: "ask_baseball", calls: 1, cost: 0.01, p50_latency_ms: 6003, p95_latency_ms: 6003, error_rate: 0, cache_ratio: null, tools: [] },
-    ],
-    unused_agents: ["ask_web_research", "ask_course"],
-    cache_saving: { saved: 0.0031, calls: 39, skipped: 0 },
     scores: null, gold_questions: 59,
   };
-  const html = render("AgentsPanel", { data, from: "2026-12-17", to: "2026-12-23" });
+  const html = render("ClassifierPanel", { data, from: "2026-12-17", to: "2026-12-23" });
   const text = html.replace(/<[^>]+>/g, " ");
-  for (const token of ["아직 측정 안 함 · 정답 문항 59개", "기록 안 됨", "12/16", "4/16", "16/16", "주차·교통 0.57 · 고름", "답변 허용 0.45 · 거절", "안 쓰인 종류 1개",
-    "총괄 에이전트", "모델 호출 기준", "실행 기준", "75%", "$0.0031", "이 기간에 안 쓰인 에이전트: 웹 정보 에이전트, 코스 에이전트"]) {
+  for (const token of ["아직 측정 안 함 · 정답 문항 59개", "기록 안 됨", "12/16", "4/16", "16/16", "주차·교통 0.57 · 고름", "답변 허용 0.45 · 거절", "안 쓰인 종류 1개"]) {
     assert.ok(text.includes(token), token);
   }
   assert.doesNotMatch(text, /[a-z]+_[a-z]+|supervisor|NON_PASS/);
@@ -173,11 +213,11 @@ test("agents tab shows denominators, unmeasured scores and Korean names only", (
     precision: [4, 5], recall: [4, 4], exact: [4, 5], course: [5, 5],
     wrong: [{ id: "q1", question: "날씨 어때?", capabilities: [["weather"], ["weather", "schedule"]] }],
   };
-  const measured = render("AgentsPanel", { data: { ...data, scores }, from: "2026-12-17", to: "2026-12-23" });
+  const measured = render("ClassifierPanel", { data: { ...data, scores }, from: "2026-12-17", to: "2026-12-23" });
   for (const token of ["12월 23일", "5/59문항", ">5/5<", "막아야 할 질문 2개 모두 막음 / 잘못 막음 0/3", "필요 없는 종류를 더 고름 1번 · 빠뜨림 0번", "틀린 문항 1개 보기", "날씨 → 날씨, 경기 일정"]) assert.ok(measured.includes(token), token);
   // 만점인 줄은 주황이 없고, 못 맞힌 줄만 주황 글자와 조각이 남는다.
   assert.match(measured, /class="warnText">4\/5</);
   assert.equal(measured.match(/barMiss/g).length, 1);
-  const leaked = render("AgentsPanel", { data: { ...data, scores: { ...scores, false_allow: [1, 2] } }, from: "2026-12-17", to: "2026-12-23" });
+  const leaked = render("ClassifierPanel", { data: { ...data, scores: { ...scores, false_allow: [1, 2] } }, from: "2026-12-17", to: "2026-12-23" });
   assert.match(leaked, /막아야 할 질문 2개 중 1개를 못 막음/);
 });

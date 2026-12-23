@@ -1,4 +1,4 @@
-"""LLMOps "에이전트" 탭: 분류 모델의 실제 사용·아슬아슬한 판정·시험 점수, 에이전트별 사용, 캐시 절약 추정."""
+"""LLMOps "에이전트" 탭(에이전트별 사용)과 "질문 분류" 탭(분류 모델의 실제 사용·아슬아슬한 판정·시험 점수)."""
 import json
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -138,45 +138,24 @@ def borderline(runs, questions):
     return sorted(rows, key=lambda row: distance(row["judgments"][0]))[:BORDERLINE_LIMIT]
 
 
-def cache_saving(obs):
-    """캐시로 읽고 쓴 토큰을 일반 입력 단가로 냈을 때와의 차이(읽기로 줄어든 금액 - 저장 추가 비용).
-    일반 입력 단가는 추적의 입력 비용/토큰에서만 구하고, 구할 수 없는 호출은 세기만 한다."""
-    calls, plain = [], defaultdict(lambda: [0.0, 0.0])  # 모델 → [일반 입력 비용, 토큰]
-    for row in obs:
-        usage, cost = row.get("usageDetails"), row.get("costDetails")
-        if str(row.get("type") or "").upper() != "GENERATION" or not isinstance(usage, dict):
-            continue
-        cost = cost if isinstance(cost, dict) else {}
-        model = row.get("model") or row.get("providedModelName")
-        tokens, rate = langfuse_admin._num(usage.get("input")), None
-        if tokens and "input" in cost:
-            spent = langfuse_admin._num(cost["input"])
-            rate = spent / tokens
-            plain[model][0] += spent
-            plain[model][1] += tokens
-        read, write = langfuse_admin._cache_hits(usage), langfuse_admin._num(usage.get("input_cache_creation"))
-        if read or write:
-            calls.append((model, read, write, rate, cost))
-    saved, priced = 0.0, 0
-    for model, read, write, rate, cost in calls:
-        if rate is None and model in plain:
-            rate = plain[model][0] / plain[model][1]
-        if (rate is None or (read and not any(key in cost for key in langfuse_admin.CACHE_HIT_KEYS))
-                or (write and "input_cache_creation" not in cost)):
-            continue
-        saved += (read + write) * rate - langfuse_admin._cache_hits(cost) - langfuse_admin._num(cost.get("input_cache_creation"))
-        priced += 1
-    if not calls:
-        return None
-    return {"saved": round(saved, 8) if priced else None, "calls": priced, "skipped": len(calls) - priced}
-
-
-def report(params):
-    from llm.v2.middleware.jev_guidelines import CAPABILITIES
-
+def _traced(params):
+    """기간의 관측. 질문 글은 최상위 단계의 입력에서 온다."""
     start, end = langfuse_admin.period(params)
     obs, truncated = langfuse_admin.observations(start, end, fields=langfuse_admin.LIST_FIELDS)
     truncated = langfuse_admin._attach_root_io(obs, start, end) or truncated
+    return start, end, obs, truncated
+
+
+def agents_report(params):
+    _, _, obs, truncated = _traced(params)
+    return {"configured": True, "truncated": truncated,
+            "agents": langfuse_admin._agent_rows(obs, langfuse_admin.group_traces(obs))}
+
+
+def classifier_report(params):
+    from llm.v2.middleware.jev_guidelines import CAPABILITIES
+
+    start, end, obs, truncated = _traced(params)
     runs, cut = langfuse_admin.observations(start, end, {"name": CLASSIFIER}, fields="core,basic,time,io")
     runs = [run for run in runs if run.get("name") == CLASSIFIER]
     traces = langfuse_admin.group_traces(obs)
@@ -184,8 +163,6 @@ def report(params):
         langfuse_admin._parse_time(run.get("startTime")), langfuse_admin._parse_time(run.get("endTime")))) is not None]
     picked = Counter(name for trace in traces for name in trace["capabilities"])
     courses = Counter(str(trace["course_request"]).upper() for trace in traces if trace["course_request"])
-    agents = langfuse_admin._agent_rows(obs)
-    used = {row["name"] for row in agents}
     return {
         "configured": True,
         "truncated": truncated or cut,
@@ -199,9 +176,6 @@ def report(params):
             "course_requests": [{"name": name, "calls": courses[name]} for name in llmops_eval.COURSE_REQUESTS],
             "borderline": borderline(runs, {trace["trace_id"]: trace["question"] for trace in traces}),
         },
-        "agents": agents,
-        "unused_agents": [name for name in langfuse_admin.AGENTS if name not in used],
-        "cache_saving": cache_saving(obs),
         "scores": stored_scores(),
         "gold_questions": len(gold_questions()),
     }

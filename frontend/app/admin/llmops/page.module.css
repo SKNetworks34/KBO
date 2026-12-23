@@ -31,7 +31,7 @@
 .status:empty { margin: 0; }
 .filters { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; padding-bottom: 16px; align-items: flex-end; border-bottom: 1px solid var(--border); }
 .filters label { display: grid; gap: 6px; color: #354359; font-size: 13px; font-weight: 600; }
-.filters input, .filters select, .headerActions input { min-height: 44px; padding: 8px 10px; border: 1px solid #cbdcf5; border-radius: 8px; font: inherit; background: var(--background); }
+.filters input, .filters select, .headerActions input, .agentPick select { min-height: 44px; padding: 8px 10px; border: 1px solid #cbdcf5; border-radius: 8px; font: inherit; background: var(--background); }
 .turn { padding: 10px 0; border-bottom: 1px solid var(--border); }
 .turn > p { white-space: pre-wrap; overflow-wrap: anywhere; }
 .turn summary { min-height: 32px; cursor: pointer; overflow-wrap: anywhere; }
@@ -95,7 +95,20 @@
 .chip { padding: 1px 6px; border: 1px solid #dec9ce; border-radius: 4px; background: #fbf3f5; color: #853648; font-size: 12px; white-space: nowrap; }
 .quietChip { padding: 1px 6px; border: 1px solid var(--border); border-radius: 4px; color: #65758d; font-size: 12px; white-space: nowrap; }
 .userTag { color: #65758d; font-size: 12px; white-space: nowrap; }
-.pickRow { cursor: pointer; }
+/* 에이전트 탭: 왼쪽 목록, 오른쪽 상세. 좁으면 선택 상자 아래에 상세. */
+.agents { display: grid; grid-template-columns: minmax(240px, 300px) minmax(0, 1fr); align-items: start; gap: 12px 32px; }
+.agentPick { display: none; }
+.agentHead, .agentList .list button { grid-template-columns: minmax(0, 1fr) 40px 76px; }
+.agentHead { display: grid; gap: 16px; margin: 0; padding: 0 8px 4px; color: #65758d; font-size: 12px; }
+.agentHead span + span, .agentList .list button > span + span { justify-self: end; font-variant-numeric: tabular-nums; }
+.agentList .list button { font-size: 13px; }
+.agentList .list button[aria-current="true"] { font-weight: 700; }
+.agentList .list button.unused { color: #65758d; }
+.agentDetail { min-width: 0; }
+.agentDetail h2 { margin: 0 0 4px; font-size: 18px; }
+.agentDetail h3 { margin: 20px 0 8px; font-size: 14px; font-weight: 700; }
+.agentDetail .sectionHead { margin-top: 12px; }
+.agentDetail .sectionHead h3 { margin: 0; }
 .question { min-width: 180px; }
 .scores { max-width: 640px; }
 .more[open] { flex-basis: 100%; }
@@ -203,6 +216,10 @@
 .dates, .datesFolded { display: contents; }
 .page .dateToggle, .page .filterToggle { display: none; }
 @media (max-width: 640px) {
+  .agents { grid-template-columns: minmax(0, 1fr); }
+  .agentList { display: none; }
+  .agentPick { display: grid; gap: 6px; color: #354359; font-size: 13px; font-weight: 600; }
+  .agentPick select { width: 100%; min-width: 0; }
   .page .dateToggle, .page .filterToggle { display: inline-flex; }
   .datesFolded, .filtersFolded > :not(.filterToggle, .clearFilters) { display: none; }
   /* 탭은 한 줄. 가려진 쪽에만 그림자가 보인다(덮개는 글과 함께 밀리고 그림자는 가장자리에 고정). */

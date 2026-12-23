@@ -25,7 +25,12 @@ class LlmopsOverviewView(LlmopsAdminView):
 
 class LlmopsAgentsView(LlmopsAdminView):
     def get(self, request):
-        return self.handle(lambda: llmops_agents.report(request.query_params))
+        return self.handle(lambda: llmops_agents.agents_report(request.query_params))
+
+
+class LlmopsClassifierView(LlmopsAdminView):
+    def get(self, request):
+        return self.handle(lambda: llmops_agents.classifier_report(request.query_params))
 
 
 class LlmopsTraceListView(LlmopsAdminView):
