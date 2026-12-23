@@ -487,6 +487,13 @@ class DatasetItemTests(EnvTestCase):
         self.assertEqual(self.save().status_code, 201)
         self.assertEqual(self.created()["metadata"]["pii_status"], "확인 필요")
 
+    def test_a_mistyped_model_address_also_refuses_to_save(self):
+        os.environ["LLMOPS_PII_URL"] = "http://pii.example.com:8765"  # 공개 평문 주소라 원문을 보내지 않는다
+        with self.assertLogs("llm.service.llmops_pii", "WARNING"):
+            response = self.save()
+        self.assertEqual(response.status_code, 503)
+        self.lf.api.dataset_items.create.assert_not_called()
+
     def test_a_long_message_is_cut_without_a_number_piece_and_needs_a_check(self):
         filler = "가 " * 9_995  # 19,990자: 이어지는 번호가 라벨러 상한 20,000자에 걸린다
         talk = chat("t1", ("human", filler + "010 1234 5678 로 알려줘"), ("ai", filler + "010-1234-5678 입니다"),

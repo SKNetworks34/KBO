@@ -82,7 +82,7 @@ tools/pii-labeler/.venv/bin/pip install -r tools/pii-labeler/requirements.txt
 tools/pii-labeler/.venv/bin/python tools/pii-labeler/server.py
 ```
 
-torch/transformers는 `backend/requirements.txt`에 넣지 않는다. 첫 실행 때 공개 모델 `Prakani-Harness/privacy-filter-korean`(Apache-2.0)을 revision `e3706081aa61d8e49db75cd3f733bfa1ea074eb3`로 고정해 내려받는다. 앱 `.env`에 `LLMOPS_PII_URL=http://127.0.0.1:8765`를 넣는다. 원문을 보내므로 https나 사설·로컬 주소만 받고, 잘못 적은 주소는 없는 것으로 본다. 호출 제한 시간은 10초에 글 1,000자마다 1초를 더하며 45초까지다.
+torch/transformers는 `backend/requirements.txt`에 넣지 않는다. 첫 실행 때 공개 모델 `Prakani-Harness/privacy-filter-korean`(Apache-2.0)을 revision `e3706081aa61d8e49db75cd3f733bfa1ea074eb3`로 고정해 내려받는다. 앱 `.env`에 `LLMOPS_PII_URL=http://127.0.0.1:8765`를 넣는다. 원문을 보내므로 https나 사설·로컬 주소만 받고, 그 밖의 주소나 잘못 적은 주소로는 보내지 않는다(규칙만 쓰되, 값이 있으므로 화면의 데이터셋 저장은 거절한다). 호출 제한 시간은 10초에 글 1,000자마다 1초를 더하며 45초까지다.
 
 backend가 Docker면 컨테이너의 `127.0.0.1`은 호스트가 아니다. 라벨러를 `PII_HOST=0.0.0.0`로 띄우고 `LLMOPS_PII_URL=http://host.docker.internal:8765`를 쓸 수 있지만, 라벨러에는 인증이 없으므로 외부에 열지 않는다.
 
@@ -110,7 +110,7 @@ score id가 `pii-status-<trace_id>`로 고정이라 다시 돌려도 중복되�
 
 ### 대화를 데이터셋에 추가
 
-"사용자 대화" 상세나 "평가 > 검수"의 "데이터셋에 추가"를 누르면 질문과 앞 대화(최근 4개)를 가린 글과 표시 위치, 분류 모델 판정을 미리 보여 준다. 20,000자를 넘는 글은 잘린 번호 조각이 남지 않게 잘라 보여 주고 "확인 필요"로 남긴다. 원문은 보내지 않는다. 사람이 글을 고치고 정답을 확인한 뒤 "개인정보가 남아 있지 않은지 확인했어요"를 체크해야 저장된다(서버도 검사). 저장할 때 받은 글을 다시 한 번 가리며, `LLMOPS_PII_URL`이 있는데 라벨러가 응답하지 않으면 저장하지 않고 503으로 알린다.
+"사용자 대화" 상세나 "평가 > 검수"의 "데이터셋에 추가"를 누르면 질문과 앞 대화(최근 4개)를 가린 글과 표시 위치, 분류 모델 판정을 미리 보여 준다. 20,000자를 넘는 글은 잘린 번호 조각이 남지 않게 잘라 보여 주고 "확인 필요"로 남긴다. 원문은 보내지 않는다. 사람이 글을 고치고 정답을 확인한 뒤 "개인정보가 남아 있지 않은지 확인했어요"를 체크해야 저장된다(서버도 검사). 저장할 때 받은 글을 다시 한 번 가리며, `LLMOPS_PII_URL` 값이 있는데 라벨러 응답이 없으면(주소를 잘못 적은 경우 포함) 저장하지 않고 503으로 알린다.
 
 - 용도: 분류 모델용(`kbo-user-classifier`, 정답은 `evaluation/seed.json`과 같은 `guard`·`capabilities`·`course_request`), 답변용(`kbo-user-answer`, 정답은 필수 포함 내용). 기존 평가 문항 파일과 섞지 않는다.
 - 구분: 학습용/시험용. metadata에 구분·개인정보 라벨·종류별 개수·검토자 해시·대화 번호·분류 판정을 고쳤는지를 남긴다. 같은 대화를 다시 저장하면 덮어쓴다.
