@@ -13,9 +13,11 @@ const ui = { exports: {} };
 new Function("require", "module", "exports", code)(id => mocks[id] ?? require(id), ui, ui.exports);
 const render = points => require("react-dom/server").renderToStaticMarkup(require("react").createElement(ui.exports.BarChart, { points, format: value => value == null ? "—" : `v${value}`, label: "추이" }));
 
-test("0 draws no bar, a missing value stays empty, and only the peak and last values are written", () => {
+test("0 draws a minimum-height bar, a missing value stays empty, and only the peak and last values are written", () => {
   const html = render([{ label: "1", value: 4 }, { label: "2", value: 0 }, { label: "3", value: null }, { label: "4", value: 1 }, { label: "5", value: 2 }]);
-  assert.equal((html.match(/class="barFill"/g) || []).length, 3);
+  // 0%와 값 없음은 막대로 구분된다. 0의 높이는 CSS 최소 높이(2px)가 낸다.
+  assert.equal((html.match(/class="barFill"/g) || []).length, 4);
+  assert.match(html, /height:0%/);
   assert.deepEqual([...html.matchAll(/class="chartValue"[^>]*>([^<]*)</g)].map(match => match[1]), ["v4", "v2"]);
   assert.match(html, /<td>—<\/td>/);
   assert.match(html, /표로 보기/);

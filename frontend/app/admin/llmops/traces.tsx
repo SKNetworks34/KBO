@@ -66,10 +66,14 @@ const ICONS: Record<string, string> = {
 };
 
 function kindOf(node: Node): [string, string] {
-  if (node.name.includes("Middleware")) return ["INTERNAL", "내부 단계"];
-  const type = node.name.startsWith("ask_") ? "AGENT" : (node.type || "").toUpperCase();
+  if (node.name?.includes("Middleware")) return ["INTERNAL", "내부 단계"];
+  const type = node.name?.startsWith("ask_") ? "AGENT" : (node.type || "").toUpperCase();
   return [type, typeLabel(type)];
 }
+
+// 오류 단계는 색만으로 구분하지 않고 "오류" 글자를 붙인다. 접힌 단계는 안의 오류도 알린다.
+const failed = (node: Node): boolean => node.level === "ERROR" || node.children.some(failed);
+const ErrorMark = () => <span className={styles.chip}>오류</span>;
 
 function KindIcon({ kind }: { kind: string }) {
   return <span className={styles.kind} data-kind={kind} aria-hidden="true"><svg viewBox="0 0 16 16"><path d={ICONS[kind] ?? ICONS.CHAIN} /></svg></span>;
@@ -88,6 +92,7 @@ function Tree(props: TreeProps) {
           <KindIcon kind={kind} />
           {kindName !== label && <span className="sr-only">{kindName} </span>}
           <span className={styles.nodeName} title={label}>{label}</span>
+          {(node.level === "ERROR" || (!open && failed(node))) && <ErrorMark />}
           {node.model && <span className={styles.model}>{node.model}</span>}
           <span className={styles.nums}>
             {mark.pricey && <span className={styles.warnText}>{fmtCost(node.cost)}</span>}
@@ -108,8 +113,8 @@ const Answer = ({ text }: { text: string }) => <div className={styles.answer}><C
 
 function Messages({ messages, rich }: { messages: Message[]; rich?: boolean }) {
   return <ol className={styles.messages}>{messages.map((message, index) => <li key={index}>
-    {message.role === "지시문"
-      ? <Lazy summary={<strong>지시문</strong>}>{() => <p>{message.text}</p>}</Lazy>
+    {message.role === "지시문" || message.role === "도구 정의"
+      ? <Lazy summary={<strong>{message.role}</strong>}>{() => <p>{message.text}</p>}</Lazy>
       : <><strong>{message.role}</strong>{(message.text || !message.calls.length) && (rich && message.role === "AI" && message.text ? <Answer text={message.text} /> : <p>{message.text || "내용 없음"}</p>)}</>}
     {message.calls.map((call, order) => <p key={order}>도구 호출: {toolLabel(call.name)} {call.args}</p>)}
   </li>)}</ol>;
@@ -158,7 +163,7 @@ function Step({ node, mark, traceId, flow }: { node: Node; mark: Mark; traceId: 
       {node.model && <span className={styles.model}>{node.model}</span>}
       <span className={mark.slow ? styles.warnText : undefined}>{fmtMs(node.latency_ms)}</span>
       {kindName !== label && <span>{kindName}</span>}
-      {node.name !== label && <code>{node.name}</code>}
+      {node.name && node.name !== label && <code>{node.name}</code>}
     </p>
     {(mark.slow || mark.pricey) && <p className={styles.warnText}>{[mark.slow, mark.pricey].filter(Boolean).join(" · ")}</p>}
     {flow && <Flow node={node} {...flow} />}
@@ -184,7 +189,7 @@ function Timeline({ nodes, origin, span, marks }: { nodes: Node[]; origin: numbe
     const width = span ? Math.max(1, (end - start) / span * 100) : 1;
     const label = nodeLabel(node.name, node.type), [kind, kindName] = kindOf(node);
     return <li key={node.id}>
-      <span className={styles.tlabel} title={label}><KindIcon kind={kind} />{kindName !== label && <span className="sr-only">{kindName} </span>}<span className={styles.nodeName}>{label}</span></span>
+      <span className={styles.tlabel} title={label}><KindIcon kind={kind} />{kindName !== label && <span className="sr-only">{kindName} </span>}<span className={styles.nodeName}>{label}</span>{node.level === "ERROR" && <ErrorMark />}</span>
       <div className={styles.time}><span style={{ left: `${left}%`, width: `${width}%` }} /></div>
       <span className={marks(node).slow ? styles.warnText : undefined}>{fmtMs(node.latency_ms)}</span>
     </li>;
@@ -218,7 +223,7 @@ function Transcript({ detail, nodes }: { detail: TraceDetail; nodes: Node[] }) {
       <p>{detail.jev_allowed == null ? "판정 없음" : detail.jev_allowed ? "답변 허용" : "답변 거절"}{kinds && ` · ${kinds}`}</p>
       {jev && <Lazy summary="판정 원문">{() => <pre className={styles.io}>{show(textOf(jev.output) || jev.input) || jev.status_message || "원문 없음"}</pre>}</Lazy>}
     </article>
-    {tools.map(tool => <Lazy key={tool.id} className={styles.turn} summary={<><strong>{tool.name.startsWith("ask_") ? "" : "도구 · "}{toolLabel(tool.name)}</strong> <Code name={tool.name} label={toolLabel(tool.name)} /></>}>
+    {tools.map(tool => <Lazy key={tool.id} className={styles.turn} summary={<><strong>{tool.name?.startsWith("ask_") ? "" : "도구 · "}{toolLabel(tool.name) || "이름 없음"}</strong> <Code name={tool.name} label={toolLabel(tool.name)} /></>}>
       {() => <pre className={styles.io}>{show(textOf(tool.output) || textOf(tool.input)) || "결과 없음"}</pre>}
     </Lazy>)}
     <article className={styles.turn}><strong>최종 답</strong>
@@ -227,8 +232,8 @@ function Transcript({ detail, nodes }: { detail: TraceDetail; nodes: Node[] }) {
   </div>;
 }
 
-export function TracePanel({ detail, onQueue, onClose, onPrev, onNext, children }: {
-  detail: TraceDetail; onQueue: (traceId: string) => void; onClose: () => void;
+export function TracePanel({ detail, range, filteredUser, onQueue, onClose, onPrev, onNext, children }: {
+  detail: TraceDetail; range?: string; filteredUser?: string | null; onQueue: (traceId: string) => void; onClose: () => void;
   onPrev?: () => void; onNext?: () => void; children?: ReactNode;
 }) {
   const [view, setView] = useState<View>("tree");
@@ -313,7 +318,8 @@ export function TracePanel({ detail, onQueue, onClose, onPrev, onNext, children 
       <span>비용 {fmtCost(detail.cost)}</span>
       <span>토큰 {fmtNum(detail.tokens)} (캐시 {fmtNum(detail.cache_tokens)})</span>
       <span>{detail.models?.join(", ") || "모델 없음"}</span>
-      {user && <span>{user}</span>}
+      {/* 전체 값은 화면에 보이지 않고 주소로만 넘긴다. */}
+      {user && <span>{user}{detail.user_id !== filteredUser && <> <Link href={`/admin/llmops?tab=traces&user=${encodeURIComponent(detail.user_id!)}${range ? `&${range}` : ""}`}>이 사용자의 대화</Link></>}</span>}
       {!!graded.length && <span>평가: {graded.map(scoreText).join(", ")}</span>}
       {detail.pii_status && <span>개인정보 {detail.pii_status}</span>}
     </p>
@@ -340,6 +346,9 @@ export function TracePanel({ detail, onQueue, onClose, onPrev, onNext, children 
       <Timeline nodes={shownNodes} origin={origin} span={span} marks={marks} />
     </>}
     {view === "transcript" && <Transcript detail={detail} nodes={nodes} />}
-    {view === "log" && <pre className={styles.io}>{nodes.map(item => `# ${item.type} ${item.name}\n입력\n${show(item.input)}\n출력\n${show(item.output)}`).join("\n\n")}</pre>}
+    {/* 입출력이 100만 자를 넘기도 해서 단계마다 접고 펼친 단계만 그린다. */}
+    {view === "log" && <div>{nodes.map(item => <Lazy key={item.id} className={styles.ioBlock} summary={`${item.type} ${item.name || "이름 없음"}`}>
+      {() => <pre className={styles.io}>{`입력\n${show(item.input)}\n출력\n${show(item.output)}`}</pre>}
+    </Lazy>)}</div>}
   </section>;
 }

@@ -1,6 +1,6 @@
 import { createContext, useContext, useState, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { daysAgo, fmtNum, today } from "./api";
+import { daysAgo, fmtNum, rangeProblem, today, validRange } from "./api";
 import { PROMPT_LABELS, promptLabel } from "@/lib/tool-labels";
 import styles from "./page.module.css";
 
@@ -11,24 +11,43 @@ export const HeaderSlot = createContext<HTMLElement | null>(null);
 
 const PRESETS = [["오늘", 0], ["7일", 6], ["30일", 29]] as const;
 
-export function PeriodControls({ from, to, busy, onChange, onRefresh }: { from: string; to: string; busy: boolean; onChange: (range: Record<string, string>) => void; onRefresh: () => void }) {
+export function PeriodControls({ from, to, busy, onChange, onRefresh, inline }: {
+  from: string; to: string; busy: boolean; onChange: (range: Record<string, string>) => void; onRefresh: () => void; inline?: boolean;
+}) {
   const slot = useContext(HeaderSlot);
   // 좁은 화면에서는 날짜 칸을 접고, 직접 고른 기간일 때만 펼쳐 둔다.
   const [datesOpen, setDatesOpen] = useState<boolean | null>(null);
+  // 날짜 칸은 치는 중에도 값을 낸다. 치는 값은 따로 들고 있다가 서버가 받는 기간일 때만 적용한다.
+  const [draft, setDraft] = useState({ from, to });
+  const [seen, setSeen] = useState(`${from}~${to}`);
+  if (seen !== `${from}~${to}`) { setSeen(`${from}~${to}`); setDraft({ from, to }); }
+  // 안 먹는 값은 날짜 칸을 벗어난 뒤에 안내한다. 연도를 치는 중에 깜빡이지 않게.
+  const [left, setLeft] = useState(false);
+  const problem = left ? rangeProblem(draft.from, draft.to) : "";
+  const described = problem ? "period-problem" : undefined;
   const showDates = datesOpen ?? !PRESETS.some(([, days]) => from === daysAgo(days) && to === today());
-  const pick = (range: Record<string, string>) => { setDatesOpen(true); onChange(range); };
-  return slot && createPortal(<>
+  const type = (patch: Partial<typeof draft>) => {
+    const range = { ...draft, ...patch };
+    setDatesOpen(true); setDraft(range); setLeft(false);
+    if (validRange(range.from, range.to)) onChange(range);
+  };
+  const preset = (days: number) => { const range = { from: daysAgo(days), to: today() }; setDraft(range); onChange(range); };
+  const picker = <>
     <div className={styles.seg} role="group" aria-label="기간">
-      {PRESETS.map(([label, days]) => <button key={label} type="button" aria-pressed={from === daysAgo(days) && to === today()} onClick={() => onChange({ from: daysAgo(days), to: today() })}>{label}</button>)}
+      {PRESETS.map(([label, days]) => <button key={label} type="button" aria-pressed={from === daysAgo(days) && to === today()} onClick={() => preset(days)}>{label}</button>)}
     </div>
     <button type="button" className={styles.dateToggle} aria-expanded={showDates} onClick={() => setDatesOpen(!showDates)}>날짜 지정</button>
     <div className={showDates ? styles.dates : styles.datesFolded}>
-      <label>시작 <input type="date" value={from} onChange={event => pick({ from: event.target.value })} /></label>
-      <label>종료 <input type="date" value={to} onChange={event => pick({ to: event.target.value })} /></label>
+      <label>시작 <input type="date" min="2020-01-01" max={today()} value={draft.from} aria-describedby={described} onBlur={() => setLeft(true)} onChange={event => type({ from: event.target.value })} /></label>
+      <label>종료 <input type="date" min="2020-01-01" max={today()} value={draft.to} aria-describedby={described} onBlur={() => setLeft(true)} onChange={event => type({ to: event.target.value })} /></label>
+      {problem && <span id="period-problem" role="alert" className={styles.dateProblem}>{problem}</span>}
     </div>
-    {/* disabled는 초점을 body로 떨어뜨리므로 aria-disabled로 막는다. */}
-    <button type="button" aria-disabled={busy} onClick={() => { if (!busy) onRefresh(); }}>새로고침</button>
-  </>, slot);
+  </>;
+  // disabled는 초점을 body로 떨어뜨리므로 aria-disabled로 막는다.
+  const refresh = <button type="button" aria-disabled={busy} onClick={() => { if (!busy) onRefresh(); }}>새로고침</button>;
+  // 알림 탭은 기간을 그래프 옆에 두고 새로고침만 제목 줄에 둔다.
+  if (inline) return <>{slot && createPortal(refresh, slot)}<div className={styles.headerActions}>{picker}</div></>;
+  return slot && createPortal(<>{picker}{refresh}</>, slot);
 }
 
 export const width = (value: number, max: number) => ({ width: `${max ? value / max * 100 : 0}%` });
@@ -70,7 +89,7 @@ export function BarChart({ points, format, label }: { points: ChartPoint[]; form
   return <>
     <div className={styles.plot} role="img" aria-label={label}>
       {points.map((point, index) => <div key={point.label + index} className={styles.slot} title={describe(point)}>
-        {!!point.value && <span className={point.anomaly ? styles.barAnomaly : point.muted ? styles.barMuted : styles.barFill} style={{ height: `${height(index)}%` }} />}
+        {point.value != null && <span className={point.anomaly ? styles.barAnomaly : point.muted ? styles.barMuted : styles.barFill} style={{ height: `${height(index)}%` }} />}
       </div>)}
       {marks.map(mark => <span key={mark.index} className={mark.anomaly ? `${styles.chartValue} ${styles.warn}` : styles.chartValue} style={{ ...place(mark.index, mark.text), bottom: `calc(${height(mark.index)}% + 2px)` }}>{mark.text}</span>)}
     </div>

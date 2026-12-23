@@ -222,7 +222,11 @@ test("llmops page paginates lists, shows truncation, and opens Langfuse with noo
   assert.match(page, /더 보기/);
   assert.match(page, /next_cursor/);
   assert.match(page, /truncated/);
-  assert.match(page, /rel="noopener noreferrer"/);
+  // 오류 기록은 앱 안 상세로 가고, Langfuse 링크는 상세와 개요가 갖는다.
+  for (const name of ["traces.tsx", "overview.tsx"]) {
+    const view = readFileSync(new URL(`../app/admin/llmops/${name}`, import.meta.url), "utf8");
+    assert.match(view, /href=\{[\w.]+langfuse_url\} target="_blank" rel="noopener noreferrer"/);
+  }
   assert.equal(page.includes('rel="noreferrer"'), false);
 });
 test("feedback entry shares the primary menu styling and is exclusive to superusers", () => {

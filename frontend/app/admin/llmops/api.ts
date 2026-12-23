@@ -26,8 +26,8 @@ const timeFormat = new Intl.DateTimeFormat("ko-KR", { timeZone: KST, dateStyle: 
 const dayFormat = new Intl.DateTimeFormat("sv-SE", { timeZone: KST });
 
 export const fmtNum = (value: number | null | undefined) => value == null ? "—" : numberFormat.format(value);
-// 총괄의 1은 모델 호출 1번, 하위 에이전트의 1은 실행 1번이라 숫자에 단위를 붙여 적는다.
-export const usageUnit = (agent: string) => agent === "supervisor" ? "모델 호출" : "실행";
+// 총괄과 unknown(상위 실행을 찾지 못한 모델 호출)의 1은 모델 호출 1번, 하위 에이전트의 1은 실행 1번이라 숫자에 단위를 붙여 적는다.
+export const usageUnit = (agent: string) => agent === "supervisor" || agent === "unknown" ? "모델 호출" : "실행";
 export const fmtUsage = (agent: string, count: number) => `${usageUnit(agent)} ${fmtNum(count)}`;
 export const fmtCost = (value: number | null | undefined) => value == null ? "—" : `$${costFormat.format(value)}`;
 export const fmtMs = (value: number | null | undefined) => value == null ? "—" : value >= 1000 ? `${(value / 1000).toFixed(1)}초` : `${Math.round(value)}ms`;
@@ -46,8 +46,10 @@ const trim = (value: number) => Number(value.toPrecision(12));
 export const alertUnit = (metric: string) => ALERT_UNITS[metric]?.[0] ?? "";
 export const alertStored = (metric: string, shown: number) => trim(shown * (ALERT_UNITS[metric]?.[1] ?? 1));
 export const alertShown = (metric: string, stored: number) => trim(stored / (ALERT_UNITS[metric]?.[1] ?? 1));
+// 기준값을 조금 넘은 값이 기준값과 같게 보이지 않게 6자리까지 쓴다.
+const alertFormat = new Intl.NumberFormat("en-US", { maximumSignificantDigits: 6 });
 export const fmtAlert = (metric: string, value: number | null | undefined) => value == null ? "—"
-  : metric === "hourly_cost" ? fmtCost(value) : `${costFormat.format(alertShown(metric, value))}${alertUnit(metric)}`;
+  : metric === "hourly_cost" ? `$${alertFormat.format(value)}` : `${alertFormat.format(alertShown(metric, value))}${alertUnit(metric)}`;
 
 // Date inputs hold KST calendar days; the backend reads date-only values as UTC days, so send explicit +09:00 bounds.
 export const kstDay = (ms: number) => dayFormat.format(ms);
@@ -55,6 +57,23 @@ export const today = () => kstDay(Date.now());
 export const dayLabel = (date: string) => `${+date.slice(5, 7)}/${+date.slice(8, 10)}`;
 export const daysAgo = (n: number) => kstDay(Date.now() - n * 86400000);
 export const kstRange = (from: string, to: string) => ({ from: `${from}T00:00:00+09:00`, to: `${to}T23:59:59.999+09:00` });
+
+// 서버가 받는 기간: 2020-01-01 이후, 오늘 이하, 시작<=종료, 366일 이내. 날짜 칸은 치는 중에도 0002-12-17 같은 값을 낸다.
+const isDay = (value: string) => { const at = Date.parse(value); return !Number.isNaN(at) && new Date(at).toISOString().slice(0, 10) === value; };
+// 받지 않는 까닭. 받는 기간이면 "".
+export function rangeProblem(from: string, to: string) {
+  if (!isDay(from) || !isDay(to)) return "날짜를 모두 입력해 주세요.";
+  if (from < "2020-01-01" || to < "2020-01-01") return "2020-01-01부터 고를 수 있어요.";
+  if (from > today() || to > today()) return "오늘까지만 고를 수 있어요.";
+  if (from > to) return "시작일이 종료일보다 늦어요.";
+  return Date.parse(to) - Date.parse(from) < 366 * 86400000 ? "" : "기간은 366일까지예요.";
+}
+export const validRange = (from: string, to: string) => !rangeProblem(from, to);
+// 주소의 기간. 빠진 쪽은 기본값으로 채우고, 서버가 받지 않는 기간이면 기본 7일을 쓴다.
+export function readRange(from: string | null, to: string | null) {
+  const range = { from: from || daysAgo(6), to: to || today() };
+  return validRange(range.from, range.to) ? range : { from: daysAgo(6), to: today() };
+}
 
 // Single-key shortcuts must not fire on browser combos, IME composition or while typing/choosing.
 export function keyBlocked(event: { ctrlKey: boolean; metaKey: boolean; altKey: boolean; isComposing: boolean; target: unknown }) {
@@ -67,7 +86,7 @@ export function keyBlocked(event: { ctrlKey: boolean; metaKey: boolean; altKey: 
 export function majorSteps<T extends { name: string; level: string | null; children: T[] }>(nodes: T[], top = true): T[] {
   return nodes.flatMap(node => {
     const children = majorSteps(node.children, false);
-    const shell = node.name.includes("Middleware") || node.name === "model" || node.name === "tools" || (!top && node.name === "LangGraph");
+    const shell = node.name?.includes("Middleware") || node.name === "model" || node.name === "tools" || (!top && node.name === "LangGraph");
     return shell && String(node.level).toUpperCase() !== "ERROR" ? children : [{ ...node, children }];
   });
 }
@@ -79,7 +98,7 @@ export function userTag(id: string | null | undefined) {
 }
 
 const ROLES = new Map([["system", "지시문"], ["developer", "지시문"], ["user", "사용자"], ["human", "사용자"], ["assistant", "AI"], ["ai", "AI"], ["tool", "도구"], ["function", "도구"]]);
-type RawMessage = { role?: unknown; type?: unknown; content?: unknown; tool_calls?: { name: string; args?: unknown }[] };
+type RawMessage = { role?: unknown; type?: unknown; content?: unknown; tool_calls?: unknown };
 export type Message = { role: string; text: string; calls: { name: string; args: string }[] };
 
 // 입출력이 메시지 목록(Langfuse의 role, LangChain의 type)이면 역할별 글로. 아니면 null(JSON 상자).
@@ -94,12 +113,16 @@ export function messagesOf(value: unknown): Message[] | null {
     const role = ROLES.get(String(item?.role ?? item?.type));
     if (!role || item?.content === undefined) return null;
     const content = item.content;
+    // Langfuse 콜백은 도구 정의를 {role: "tool", content: {정의}}로 입력 뒤에 붙인다. 실제 도구 결과와 구분한다.
+    const definition = role === "도구" && content !== null && typeof content === "object" && !Array.isArray(content);
+    const calls = (Array.isArray(item.tool_calls) ? item.tool_calls : []).filter(Boolean) as { name: string; args?: unknown }[];
     return {
-      role,
+      role: definition ? "도구 정의" : role,
+      // 글이 아닌 조각(이미지 등)은 종류를 적는다.
       text: Array.isArray(content)
-        ? content.map(block => typeof block === "string" ? block : (block as { text?: string } | null)?.text ?? "").filter(Boolean).join("\n")
+        ? content.map(block => typeof block === "string" ? block : block?.text ?? (block?.type ? `[${block.type}]` : "")).filter(Boolean).join("\n")
         : show(content),
-      calls: (item.tool_calls ?? []).map(call => ({ name: call.name, args: show(call.args) })),
+      calls: calls.map(call => ({ name: call.name, args: show(call.args) })),
     };
   });
   return messages.length && messages.every(Boolean) ? messages as Message[] : null;
