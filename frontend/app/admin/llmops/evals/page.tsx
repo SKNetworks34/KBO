@@ -46,6 +46,16 @@ const claim = (id: string) => post<Item>(`/api/admin/llmops/evals/queue/${encode
 const review = (id: string, body: { verdict: Verdict; memo: string; change?: boolean }) =>
   post<{ next_id: string | null }>(`/api/admin/llmops/evals/queue/${encodeURIComponent(id)}/review/`, body);
 const FEEDBACK = { up: "좋아요", down: "아쉬워요" };
+// 대화를 보러 나갔다 와도 남게 메모를 이 탭에 둔다. 읽지 못하거나 깨진 값은 빈 메모다.
+const MEMO_KEY = "kbo-llmops-eval-memo";
+const NO_MEMO = { id: "", text: "" };
+function storedMemo(): typeof NO_MEMO {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(MEMO_KEY) || "null");
+    if (typeof saved?.id === "string" && typeof saved.text === "string") return saved;
+  } catch { /* 빈 메모 */ }
+  return NO_MEMO;
+}
 
 export default function LlmopsEvalsPage() {
   const [tab, setTab] = useState<Tab>("review");
@@ -57,7 +67,10 @@ export default function LlmopsEvalsPage() {
   const [queue, setQueue] = useState<Queue | null>(null);
   const [item, setItem] = useState<Item | null>(null);
   // 메모는 항목 id와 묶는다. 다른 항목이 열리면 보이지도 저장되지도 않는다.
-  const [memo, setMemo] = useState({ id: "", text: "" });
+  const [memo, setMemo] = useState(NO_MEMO);
+  // sessionStorage 는 서버에 없어 그린 뒤에 읽는다.
+  useEffect(() => { queueMicrotask(() => setMemo(storedMemo())); }, []);
+  const writeMemo = (next: typeof NO_MEMO) => { setMemo(next); sessionStorage.setItem(MEMO_KEY, JSON.stringify(next)); };
   const [expired, setExpired] = useState(""); // 저장할 때 잠금이 만료된 항목
   const [last, setLast] = useState<Last | null>(null);
   const [changing, setChanging] = useState(false);
@@ -152,7 +165,9 @@ export default function LlmopsEvalsPage() {
         throw cause;
       });
       // 저장한 항목은 바로 비운다. 다음 항목을 못 열어도 저장에 실패한 것처럼 남지 않는다.
-      setItem(null); setMemo({ id: "", text: "" }); setChanging(false);
+      // 저장한 항목의 메모만 지운다.
+      if (storedMemo().id === item.id) sessionStorage.removeItem(MEMO_KEY);
+      setItem(null); setMemo(current => current.id === item.id ? NO_MEMO : current); setChanging(false);
       setLast({ id: item.id, title: (item.question || item.trace_id).slice(0, 30), verdict, memo: text });
       setQueue(await load<Queue>("/api/admin/llmops/evals/queue/"));
       // 저장하는 사이 다른 탭으로 갔으면 보지 않는 항목을 잠그지 않는다.
@@ -217,8 +232,7 @@ export default function LlmopsEvalsPage() {
         <section ref={itemRef} tabIndex={-1} aria-label="검수 항목" className={styles.panel}>
           <h2>대화</h2>
           {why && <p><strong>{why}</strong></p>}
-          {/* 메모가 남게 새 탭으로 연다. opener 를 두어야 새 탭이 sessionStorage 의 로그인을 복사받는다(같은 사이트 링크). */}
-          <p className={shared.muted}>대화 번호 <Link href={`/admin/llmops?tab=traces&trace_ids=${encodeURIComponent(item.trace_id)}&open=1`} target="_blank" rel="opener">{item.trace_id}<span className="sr-only"> 새 탭</span></Link></p>
+          <p className={shared.muted}>대화 번호 <Link href={`/admin/llmops?tab=traces&trace_ids=${encodeURIComponent(item.trace_id)}&open=1`}>{item.trace_id}</Link></p>
           <strong>질문</strong><pre className={shared.io}>{item.question || "없음"}</pre>
           <strong>답</strong><pre className={shared.io}>{show(item.answer) || "없음"}</pre>
           <strong>도구 요약</strong><p>{item.tools.map(toolLabel).join(", ") || "없음"}</p>
@@ -232,7 +246,7 @@ export default function LlmopsEvalsPage() {
           </div>
           {expired === item.id && <div className={styles.row}><button type="button" onClick={() => void relock()}>다시 잠그기</button></div>}
           <p className={shared.muted}>단축키 1 맞음 · 2 틀림 · 3 위험</p>
-          <label>메모<textarea value={memo.id === item.id ? memo.text : ""} onChange={event => setMemo({ id: item.id, text: event.target.value })} /></label>
+          <label>메모<textarea value={memo.id === item.id ? memo.text : ""} onChange={event => writeMemo({ id: item.id, text: event.target.value })} /></label>
           <button type="button" ref={datasetButton} aria-expanded={addingFor === item.trace_id} onClick={() => setAddingFor(addingFor === item.trace_id ? "" : item.trace_id)}>데이터셋에 추가</button>
         </section>
       </div> : claimable ? <button type="button" className={shared.primary} disabled={busy} onClick={() => void start()}>검수 시작</button>

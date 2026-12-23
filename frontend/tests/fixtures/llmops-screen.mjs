@@ -22,7 +22,7 @@ export const expand = (node, names) => Array.isArray(node) ? node.map(item => ex
     : { ...node, props: { ...node.props, children: expand(node.props.children, names) } } : node;
 
 // screen("app/admin/llmops/ops/page", { server, url }) — server(method, path, body) 가 가짜 API 다.
-export function screen(file, { server = () => { throw new Error("no server"); }, url = "/admin/llmops", props = {}, component = "default" } = {}) {
+export function screen(file, { server = () => { throw new Error("no server"); }, url = "/admin/llmops", props = {}, component = "default", session = new Map() } = {}) {
   let slots = [], cursor = 0, dirty = false, tree = null;
   const pending = new Map();
   const hooks = {
@@ -72,6 +72,8 @@ export function screen(file, { server = () => { throw new Error("no server"); },
   };
   globalThis.document = { activeElement: null };
   globalThis.localStorage = { getItem: () => null, setItem: () => {} };
+  // 같은 session 을 넘기면 화면을 새로 만들어도 남는다.
+  globalThis.sessionStorage = { getItem: key => session.get(key) ?? null, setItem: (key, value) => session.set(key, String(value)), removeItem: key => session.delete(key) };
   const calls = [];
   const request = async (method, path, body) => { calls.push({ method, path, body }); return server(method, path, body); };
 

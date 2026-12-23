@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { ApiError, deferred, screen, text, within } from "./fixtures/llmops-screen.mjs";
+import { ApiError, deferred, screen, within } from "./fixtures/llmops-screen.mjs";
 
 const page = readFileSync(new URL("../app/admin/llmops/evals/page.tsx", import.meta.url), "utf8");
 
@@ -64,7 +64,7 @@ function api({ rows = () => [row("a"), row("b")], review = () => ({ next_id: nul
     return { results: [] };
   };
 }
-const openEvals = options => screen("app/admin/llmops/evals/page", { server: api(options) }).mount();
+const openEvals = options => screen("app/admin/llmops/evals/page", { server: api(options), session: options?.session }).mount();
 const posts = view => view.calls.filter(call => call.method === "POST");
 const reviews = view => posts(view).filter(call => call.path.endsWith("/review/"));
 const memoBox = view => view.find(node => node.type === "textarea");
@@ -200,11 +200,35 @@ test("the item shows why it came in and links to the conversation", async () => 
   const view = await openEvals();
   await view.click("검수 시작");
   assert.match(view.text(), /아쉬워요 · 27\.1초/);
-  const { props } = within(view.tree, node => node.type === "a");
-  assert.equal(props.href, "/admin/llmops?tab=traces&trace_ids=t-a&open=1");
-  // 새 탭으로 열어 쓰던 메모를 남긴다. opener 여야 새 탭이 로그인을 이어받는다.
-  assert.deepEqual([props.target, props.rel], ["_blank", "opener"]);
-  assert.match(text(within(view.tree, node => node.type === "a")), /^t-a 새 탭$/);
+  assert.equal(within(view.tree, node => node.type === "a").props.href, "/admin/llmops?tab=traces&trace_ids=t-a&open=1");
+});
+
+test("a memo waits in the tab for its own item until that item is saved", async () => {
+  const session = new Map();
+  // 화면을 새로 만들고 검수를 시작한다(대화를 보러 나갔다 돌아온 것과 같다).
+  const start = async rows => { const view = await openEvals({ session, rows }); await view.click("검수 시작"); return view; };
+  const first = await start();
+  await first.change(memoBox(first), "A 메모");
+  assert.equal(memoBox(await start()).props.value, "A 메모");
+  // 다른 항목에는 보이지도 저장되지도 않고, 그 항목을 저장해도 A의 메모는 남는다.
+  const other = await start(() => [row("b")]);
+  assert.equal(memoBox(other).props.value, "");
+  await other.click("1 맞음");
+  assert.deepEqual(reviews(other).at(-1).body, { verdict: "correct", memo: "" });
+  const back = await start();
+  assert.equal(memoBox(back).props.value, "A 메모");
+  await back.click("1 맞음");
+  assert.deepEqual(reviews(back).at(-1).body, { verdict: "correct", memo: "A 메모" });
+  assert.equal(memoBox(await start()).props.value, "");
+  assert.equal(session.size, 0);
+});
+
+test("a broken or unreadable stored memo counts as empty", async () => {
+  for (const stored of ["{", "null", '{"id":"a","text":1}', new Error("denied")]) {
+    const view = await openEvals({ session: { get: () => { if (stored instanceof Error) throw stored; return stored; } } });
+    await view.click("검수 시작");
+    assert.equal(memoBox(view).props.value, "");
+  }
 });
 
 test("experiments cannot run without an answer dataset", async () => {
