@@ -150,6 +150,46 @@ test("leaving the review tab while saving claims no next item", async () => {
   assert.equal(posts(view).filter(call => call.path.endsWith("/queue/b/")).length, 0);
 });
 
+test("검수 시작 does nothing while a verdict is still saving", async () => {
+  const late = deferred();
+  const view = await openEvals({ review: () => late.promise });
+  await view.click("검수 시작");
+  await view.click("1 맞음");
+  await view.click("데이터셋");
+  await view.click("검수");
+  await view.click("검수 시작");
+  assert.deepEqual(posts(view).map(call => call.path), ["/api/admin/llmops/evals/queue/a/", "/api/admin/llmops/evals/queue/a/review/"]);
+});
+
+test("leaving the review tab right after 검수 시작 claims nothing", async () => {
+  const late = deferred(), serve = api();
+  let loads = 0;
+  const view = await screen("app/admin/llmops/evals/page", { server: (method, path, body) => path.endsWith("/evals/queue/") && ++loads === 2 ? late.promise : serve(method, path, body) }).mount();
+  await view.click("검수 시작");
+  await view.click("데이터셋");
+  await view.act(() => late.resolve(queueOf([row("a")])));
+  assert.deepEqual(posts(view), []);
+});
+
+test("다시 잠그기 refused with 409 drops the item, reloads the queue and keeps the memo", async () => {
+  let taken = false;
+  const view = await openEvals({ review: lock, claim: id => taken ? lock() : itemOf(id) });
+  const loads = () => view.calls.filter(call => call.path.endsWith("/evals/queue/")).length;
+  await view.click("검수 시작");
+  await view.change(memoBox(view), "A 메모");
+  await view.click("1 맞음");
+  taken = true;
+  const before = loads();
+  await view.click("다시 잠그기");
+  assert.equal(view.button("1 맞음"), undefined);
+  assert.equal(view.button("다시 잠그기"), undefined);
+  assert.equal(loads(), before + 1);
+  assert.match(view.text(), /만료되었습니다/);
+  taken = false;
+  await view.click("검수 시작");
+  assert.equal(memoBox(view).props.value, "A 메모");
+});
+
 test("items locked by others are not called empty", async () => {
   const view = await openEvals({ rows: () => [row("a", { locked: true })] });
   assert.match(view.text(), /다른 관리자가 검수 중이에요\./);

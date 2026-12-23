@@ -127,12 +127,17 @@ export default function LlmopsEvalsPage() {
   const items = datasetItems?.name === dataset ? datasetItems.rows : null;
   const claimable = queue?.results.find(row => !row.locked || row.locked_by_me);
   // 첫 잠금은 이 클릭에서, 이후는 판정을 저장한 뒤 다음 항목을 자동으로 잠근다. 탭을 열거나 새로고침할 때는 claim을 보내지 않는다.
-  const start = () => act(async () => {
-    const data = await load<Queue>("/api/admin/llmops/evals/queue/");
-    setQueue(data);
-    const free = data.results.find(row => !row.locked || row.locked_by_me);
-    if (free) setItem(await claim(free.id));
-  });
+  const start = async () => {
+    // 저장 중에 다른 항목을 열면 늦게 온 저장 응답이 그 항목과 메모를 지운다.
+    if (saving.current) return;
+    await act(async () => {
+      const data = await load<Queue>("/api/admin/llmops/evals/queue/");
+      setQueue(data);
+      const free = data.results.find(row => !row.locked || row.locked_by_me);
+      // 부르는 사이 다른 탭으로 갔으면 보지 않는 항목을 잠그지 않는다.
+      if (free && tabRef.current === "review") setItem(await claim(free.id));
+    });
+  };
   useEffect(() => { itemRef.current?.focus(); }, [item?.id]);
 
   const save = async (verdict: Verdict) => {
@@ -156,8 +161,15 @@ export default function LlmopsEvalsPage() {
     finally { saving.current = false; setBusy(false); }
   };
   const relock = () => act(async () => {
-    setItem(await claim(expired));
-    setExpired("");
+    const claimed = await claim(expired).catch(async cause => {
+      // 409는 남이 잠갔거나 끝난 항목이다. 비우고 대기열을 다시 읽는다. 메모는 항목 id에 묶여 남는다.
+      if (cause instanceof ApiError && cause.status === 409) {
+        setItem(null); setExpired("");
+        setQueue(await load<Queue>("/api/admin/llmops/evals/queue/"));
+      }
+      throw cause;
+    });
+    setItem(claimed); setExpired("");
     itemRef.current?.focus();
   });
   // 본인이 끝낸 항목은 잠금 없이 다시 판정한다. 다음 항목으로 넘어가지 않는다.
