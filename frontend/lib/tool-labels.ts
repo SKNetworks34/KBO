@@ -42,7 +42,7 @@ export const TOOL_LABELS: Record<string, string> = {
   search_highlight_scenes: "하이라이트 조건 검색",
   select_highlight_scenes: "하이라이트 장면 선택",
   ask_highlight: "하이라이트 확인",
-  present_planning_questions: "코스 조건 질문",
+  present_planning_questions: "확인 질문",
   inspect_highlight_candidate: "하이라이트 후보 확인",
   review_highlight_candidate: "하이라이트 후보 판정",
 };
@@ -70,9 +70,9 @@ export const AGENT_PROMPTS: Record<string, string> = {
   supervisor: "kbo/main", ask_baseball: "kbo/baseball", ask_travel_research: "kbo/travel", ask_web_research: "kbo/web",
   ask_place_data: "kbo/place", ask_highlight: "kbo/highlight", ask_course: "kbo/course",
 };
-const agentName = (name: string): string | undefined => PROMPT_LABELS[AGENT_PROMPTS[name]]?.agent;
+// 서버는 상위 실행을 찾지 못한 모델 호출을 unknown 에이전트로 준다.
+const agentName = (name: string): string | undefined => name === "unknown" ? "알 수 없음" : PROMPT_LABELS[AGENT_PROMPTS[name]]?.agent;
 export const toolLabel = (name: string) => agentName(name) ?? TOOL_LABELS[name] ?? name;
-export const agentLabel = toolLabel;
 export const capabilityLabel = (name: string) => CAPABILITY_LABELS[name] ?? name;
 export const typeLabel = (type: string) => TYPE_LABELS[type.toUpperCase()] ?? type;
 export const levelLabel = (level: string) => LEVEL_LABELS[level] ?? level;

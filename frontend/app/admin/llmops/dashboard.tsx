@@ -9,7 +9,7 @@ import { ProblemClusters } from "./clusters";
 import { failText, fmtCost, fmtMs, fmtTime, keyBlocked, kstRange, load, readRange, send, userTag } from "./api";
 import { PeriodControls, Table } from "./ui";
 import { OverviewPanel, type Overview } from "./overview";
-import { PROMPT_LABELS, agentLabel, capabilityLabel, levelLabel, nodeLabel, promptLabel } from "@/lib/tool-labels";
+import { PROMPT_LABELS, capabilityLabel, levelLabel, nodeLabel, promptLabel, toolLabel } from "@/lib/tool-labels";
 import { TracePanel, type TraceDetail } from "./traces";
 import styles from "./page.module.css";
 
@@ -299,7 +299,7 @@ function LlmopsAdminPage() {
         <details className={styles.more} open={moreOpen || MORE.some(key => search.get(key))} onToggle={event => setMoreOpen(event.currentTarget.open)}><summary>필터 더 보기</summary><div className={styles.moreBody}>
         <label>에이전트 <select value={search.get("agent") || ""} onChange={event => setParams({ agent: event.target.value })}>
           <option value="">전체</option>
-          {(facets.agent || []).map(row => <option key={row.value} value={row.value}>{agentLabel(row.value)} ({row.count}{truncated ? " 상한 내 표본" : ""})</option>)}
+          {(facets.agent || []).map(row => <option key={row.value} value={row.value}>{toolLabel(row.value)} ({row.count}{truncated ? " 상한 내 표본" : ""})</option>)}
         </select></label>
         <label>모델 <select value={search.get("model") || ""} onChange={event => setParams({ model: event.target.value })}>
           <option value="">전체</option>

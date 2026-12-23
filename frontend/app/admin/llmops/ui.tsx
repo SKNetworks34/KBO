@@ -84,7 +84,7 @@ export function BarChart({ points, format, label }: { points: ChartPoint[]; form
   return <>
     <div className={styles.plot} role="img" aria-label={label}>
       {points.map((point, index) => <div key={point.label + index} className={styles.slot} title={describe(point)}>
-        {!!point.value && <span className={point.anomaly ? styles.barAnomaly : point.muted ? styles.barMuted : styles.barFill} style={{ height: `${height(index)}%` }} />}
+        {point.value != null && <span className={point.anomaly ? styles.barAnomaly : point.muted ? styles.barMuted : styles.barFill} style={{ height: `${height(index)}%` }} />}
       </div>)}
       {marks.map(mark => <span key={mark.index} className={mark.anomaly ? `${styles.chartValue} ${styles.warn}` : styles.chartValue} style={{ ...place(mark.index, mark.text), bottom: `calc(${height(mark.index)}% + 2px)` }}>{mark.text}</span>)}
     </div>

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import ts from "typescript";
-import { screen } from "./fixtures/llmops-screen.mjs";
+import { expand, screen, text } from "./fixtures/llmops-screen.mjs";
 
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 const page = read("../app/admin/llmops/ops/page.tsx");
@@ -75,4 +75,14 @@ test("alerts read and write the period in the address", async () => {
   assert.match(anomalyCalls(ops).at(-1).path, new RegExp(`from=${day(13)}T`));
   const bad = await openOps(() => ({ results: [], days: [] }), "/admin/llmops/ops?from=1999-01-01");
   assert.match(anomalyCalls(bad)[0].path, new RegExp(`from=${day(6)}T`));
+});
+
+test("the anomaly chart says when only part of the records were read", async () => {
+  const days = [{ date: "2026-12-23", value: 1, median_7d: null, anomaly: false, traces: 1 }];
+  const chartText = async truncated => {
+    const ops = await openOps((method, path) => path.includes("anomalies") ? { days, truncated } : { results: [] });
+    return text(expand(ops.find(node => node.type?.name === "Chart"), ["Chart"]));
+  };
+  assert.match(await chartText(true), /일부만/);
+  assert.doesNotMatch(await chartText(false), /일부만/);
 });

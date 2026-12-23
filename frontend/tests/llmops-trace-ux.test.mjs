@@ -255,3 +255,36 @@ test("tab links carry the chosen period and nothing else", async () => {
   assert.ok(hrefs.includes("/admin/llmops/ops?from=2026-11-01&to=2026-11-30"));
   assert.doesNotMatch(hrefs.join(), /feedback/);
 });
+
+test("sections counted from a capped sample say so", () => {
+  const render = screen("overview");
+  const stat = { calls: 1, cost: 0.1, p50_latency_ms: 1, p95_latency_ms: 2 };
+  const data = { ...emptyOverview, truncated: true, jev_total: 2, jev_rejected: 1, jev_reject_rate: 0.5, jev_capabilities: [{ name: "standings", calls: 1, rejected: 0 }],
+    agents: [{ name: "supervisor", ...stat }], tools: [{ name: "get_weather", ...stat }] };
+  const view = truncated => render("OverviewPanel", { data: { ...data, truncated }, from: "2026-12-17", to: "2026-12-23" });
+  // 보통 응답 시간·답변 거절 숫자 칸, 에이전트별 비용, 도구별 사용, 질문 종류
+  assert.equal(view(true).match(/최근 기록 기준/g).length, 5);
+  assert.doesNotMatch(view(false), /최근 기록 기준/);
+  // 판정값 없는 질문을 가려낼 수 없어 "허용"이 아니라 "거절 제외"로 적는다.
+  assert.match(view(false), /거절 제외/);
+  assert.doesNotMatch(view(false), /허용/);
+});
+
+test("agent daily chart leaves days without records empty when the sample was cut", () => {
+  const render = screen("agents");
+  const agent = { name: "supervisor", calls: 1, cost: 0.5, p50_latency_ms: 1, error_rate: 0, cache_ratio: null, tools: [], recent: [],
+    days: [{ date: "2026-12-23", calls: 1, cost: 0.5 }] };
+  const view = truncated => render("AgentsPanel", { data: { truncated, agents: [agent] }, from: "2026-12-21", to: "2026-12-23", picked: "", onPick: () => {} });
+  assert.equal(view(true).match(/<td>—<\/td>/g).length, 2);
+  assert.equal(view(false).match(/<td>\$0<\/td>/g).length, 2);
+});
+
+test("the wrong-answer table draws only columns that have a value", () => {
+  const render = screen("classifier");
+  const classifier = { runs: 1, p50_ms: 1, p95_ms: 1, allowed: 1, rejected: 0, capabilities: [], course_requests: [], borderline: [] };
+  const scores = { measured_at: "2026-12-22T16:00:00+00:00", count: 1, errors: 0, total: 1, guard: [1, 1], false_allow: [0, 0], false_deny: [0, 1],
+    precision: [0, 1], recall: [0, 1], exact: [0, 1], course: [1, 1], wrong: [{ id: "q1", question: "날씨 어때?", capabilities: [["weather"], []] }] };
+  const html = render("ClassifierPanel", { data: { truncated: false, classifier, scores, gold_questions: 1 }, from: "2026-12-17", to: "2026-12-23" });
+  assert.match(html, /질문 종류\(정답/);
+  assert.doesNotMatch(html, /허용·거절\(정답|코스 요청\(정답/);
+});

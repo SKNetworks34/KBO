@@ -27,6 +27,12 @@ export type Classifier = {
 
 const GUARD: Record<string, string> = { PASS: "허용", NON_PASS: "거절" };
 const ratio = ([hit, total]: Ratio) => `${fmtNum(hit)}/${fmtNum(total)}`;
+// 오답 표는 값이 하나라도 있는 칸만 그린다(390px에서 빈 칸이 첫 화면을 차지한다).
+const WRONG_COLUMNS = [
+  ["guard", "허용·거절(정답 → 판정)", (row: Wrong) => row.guard?.map(value => GUARD[value] ?? value).join(" → ")],
+  ["capabilities", "질문 종류(정답 → 판정)", (row: Wrong) => row.capabilities?.map(names => names.map(capabilityLabel).join(", ") || "없음").join(" → ")],
+  ["course_request", "코스 요청(정답 → 판정)", (row: Wrong) => row.course_request?.map(value => COURSES[value] ?? value).join(" → ")],
+] as const;
 const judged = (item: { name: string; score: number; chosen: boolean }) => item.name === "guard"
   ? `답변 허용 ${item.score.toFixed(2)} · ${item.chosen ? "허용" : "거절"}`
   : `${capabilityLabel(item.name)} ${item.score.toFixed(2)} · ${item.chosen ? "고름" : "고르지 않음"}`;
@@ -57,6 +63,7 @@ export function ClassifierPanel({ data, from, to }: { data: Classifier; from: st
   const unused = classifier.capabilities.filter(row => !row.calls);
   const courseTotal = classifier.course_requests.reduce((sum, row) => sum + row.calls, 0);
   const measured = scores && kstDay(Date.parse(scores.measured_at)).split("-").map(Number);
+  const columns = WRONG_COLUMNS.filter(([key]) => scores?.wrong.some(row => row[key]));
 
   return <>
     <h2>분류 모델 사용</h2>
@@ -97,12 +104,10 @@ export function ClassifierPanel({ data, from, to }: { data: Classifier; from: st
       <Scores scores={scores} />
       {scores.wrong.length > 0 && <details className={styles.asTable}>
         <summary>오답 {fmtNum(scores.wrong.length)}개</summary>
-        <Table label="오답"><thead><tr><th>질문</th><th>허용·거절(정답 → 판정)</th><th>질문 종류(정답 → 판정)</th><th>코스 요청(정답 → 판정)</th></tr></thead><tbody>
+        <Table label="오답"><thead><tr><th>질문</th>{columns.map(([key, title]) => <th key={key}>{title}</th>)}</tr></thead><tbody>
           {scores.wrong.map(row => <tr key={row.id}>
             <td><div className={styles.question}>{row.question}</div></td>
-            <td>{row.guard ? row.guard.map(value => GUARD[value] ?? value).join(" → ") : "—"}</td>
-            <td>{row.capabilities ? row.capabilities.map(names => names.map(capabilityLabel).join(", ") || "없음").join(" → ") : "—"}</td>
-            <td>{row.course_request ? row.course_request.map(value => COURSES[value] ?? value).join(" → ") : "—"}</td>
+            {columns.map(([key, , value]) => <td key={key}>{value(row) ?? "—"}</td>)}
           </tr>)}
         </tbody></Table>
       </details>}

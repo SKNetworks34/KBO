@@ -27,14 +27,16 @@ const pctText = (value: number | null) => value == null ? "—" : `${Math.round(
 const valueText = (metric: string, value: number | null) => metric === "cost" ? fmtCost(value) : metric === "p95_latency" ? fmtMs(value) : pctText(value);
 const notConfigured = (cause: unknown) => cause instanceof ApiError && cause.status === 503;
 
-function Chart({ days, metric, multiplier }: { days: Day[]; metric: string; multiplier: string }) {
-  if (!days.length) return <p className={styles.muted}>이상 감지 데이터가 없어요.</p>;
+function Chart({ days, metric, multiplier, truncated }: { days: Day[]; metric: string; multiplier: string; truncated?: boolean }) {
+  const cut = truncated && <p className={styles.muted}>페이지 상한에 도달해 일부만 반영했어요.</p>;
+  if (!days.length) return <>{cut}<p className={styles.muted}>이상 감지 데이터가 없어요.</p></>;
   const lacks = (day: Day) => day.value != null && day.median_7d == null;
   const points = days.map(day => ({
     label: dayLabel(day.date), value: day.value, anomaly: day.anomaly, muted: lacks(day),
     note: lacks(day) ? "비교할 기록이 부족해요" : `7일 중앙값 ${valueText(metric, day.median_7d)}${day.anomaly ? " · 이상" : ""}`,
   }));
   return <>
+    {cut}
     <BarChart points={points} format={value => valueText(metric, value)} label="일별 지표와 이상 감지" />
     {days.some(day => day.value && lacks(day)) && <p className={styles.muted}>회색 막대: 비교할 기록이 부족해요</p>}
     {days.some(day => day.anomaly) && <p className={styles.muted}>주황 막대: 직전 7일 중앙값의 {multiplier}배를 넘긴 날</p>}
@@ -68,7 +70,7 @@ function OpsPage() {
   const [unconfigured, setUnconfigured] = useState(false);
   const [rules, setRules] = useState<Rule[] | null>(null);
   const [events, setEvents] = useState<EventRow[] | null>(null);
-  const [chart, setChart] = useState<{ metric: string; multiplier: string; days: Day[] } | null>(null);
+  const [chart, setChart] = useState<{ metric: string; multiplier: string; days: Day[]; truncated?: boolean } | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [editId, setEditId] = useState<number | null>(null);
   // 0이면 입력칸을 접는다. 열 때마다 올려 첫 칸(autoFocus)이 다시 초점을 받게 한다.
@@ -103,11 +105,11 @@ function OpsPage() {
     const controller = new AbortController();
     const { signal } = controller;
     queueMicrotask(() => { if (!signal.aborted) setLoadingDays(true); });
-    load<{ days: Day[] }>(`/api/admin/llmops/ops/anomalies/?${query}`, signal)
+    load<{ days: Day[]; truncated?: boolean }>(`/api/admin/llmops/ops/anomalies/?${query}`, signal)
       .then(data => {
         if (signal.aborted) return;
         // 지표 이름을 값과 함께 둬서 다시 부르는 동안 다른 지표의 모양으로 보이지 않게 한다.
-        setChart({ metric, multiplier, days: data.days });
+        setChart({ metric, multiplier, days: data.days, truncated: data.truncated });
         setLoadErrors(previous => ({ ...previous, days: undefined }));
       })
       .catch(cause => {
@@ -161,7 +163,7 @@ function OpsPage() {
       <label>이상 지표 <select value={metric} onChange={event => setMetric(event.target.value)}>{ANOMALY.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
       <label>평소 대비(배) <input type="number" min={1} step="any" value={multiplier} onChange={event => setMultiplier(event.target.value)} /></label>
     </div>
-    {loadErrors.days ? <LoadError reason={loadErrors.days} /> : chart && <Chart days={chart.days} metric={chart.metric} multiplier={chart.multiplier} />}
+    {loadErrors.days ? <LoadError reason={loadErrors.days} /> : chart && <Chart days={chart.days} metric={chart.metric} multiplier={chart.multiplier} truncated={chart.truncated} />}
 
     <h2>알림 규칙</h2>
     <div className={styles.actions}><button ref={createRef} type="button" aria-expanded={formOpen > 0} onClick={() => openForm()}>알림 만들기</button></div>

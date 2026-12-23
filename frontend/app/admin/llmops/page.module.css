@@ -26,8 +26,8 @@
 .page :where(h2):first-child { margin-top: 0; }
 .page > a, .page :is(p, td) > a { display: inline-flex; align-items: center; min-height: 24px; color: var(--blue-dark); text-decoration: underline; text-underline-offset: 3px; }
 .page input[type="checkbox"] { width: 18px; height: 18px; accent-color: var(--blue); }
-.status { margin: 0 0 12px; }
-.status:empty { margin: 0; }
+/* 불러올 때마다 본문이 밀리지 않게 빈 상태 줄의 자리를 남긴다. */
+.status { min-height: 1.65em; margin: 0 0 12px; }
 .filters { display: flex; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; padding-bottom: 16px; align-items: flex-end; border-bottom: 1px solid var(--border); }
 .filters label { display: grid; gap: 6px; color: #354359; font-size: 13px; font-weight: 600; }
 .filters input, .filters select, .headerActions input, .agentPick select { min-height: 44px; padding: 8px 10px; border: 1px solid #cbdcf5; border-radius: 8px; font: inherit; background: var(--background); }
