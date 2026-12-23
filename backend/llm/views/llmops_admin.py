@@ -1,7 +1,7 @@
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from llm.service import langfuse_admin
+from llm.service import langfuse_admin, llmops_agents
 from llm.views.feedback import SuperuserOnly
 
 
@@ -21,6 +21,11 @@ class LlmopsAdminView(APIView):
 class LlmopsOverviewView(LlmopsAdminView):
     def get(self, request):
         return self.handle(lambda: langfuse_admin.overview(request.query_params))
+
+
+class LlmopsAgentsView(LlmopsAdminView):
+    def get(self, request):
+        return self.handle(lambda: llmops_agents.report(request.query_params))
 
 
 class LlmopsTraceListView(LlmopsAdminView):

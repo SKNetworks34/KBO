@@ -1,14 +1,19 @@
 """Admin LLMOps Langfuse proxy: auth, 503, aggregation, HTTP errors, secret redaction."""
 import json
 import os
+import tempfile
+from io import StringIO
+from pathlib import Path
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import TestCase, override_settings
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import AccessToken
 
-from llm.service import langfuse_admin
+from llm.service import langfuse_admin, llmops_agents
 
 
 def _clear_langfuse_env():
@@ -54,6 +59,13 @@ def _obs(oid, trace, **extra):
         "isRootObservation": extra.get("parent") is None,
     }
     return row
+
+
+def _classifier(trace, guard=0.9, nouls=None, output=None):
+    answers = {"guard": {"choice": "PASS" if guard >= 0.5 else "NON_PASS", "probabilities": {"PASS": guard, "NON_PASS": 1 - guard}}}
+    answers.update({name: {"noul": value} for name, value in (nouls or {}).items()})
+    return _obs(f"{trace}-jev-model", trace, name="TypeSafeClassifier", parent=f"{trace}-graph",
+                output=json.dumps({"answers": answers}) if output is None else output)
 
 
 @override_settings(ROOT_URLCONF="config.urls")
@@ -374,6 +386,39 @@ class LlmopsAdminApiTests(TestCase):
         self.assertEqual(bad.status_code, 400)
         self.assertEqual(latency.status_code, 400)
 
+    def test_agents_report_and_agent_filter(self):
+        _enable()
+        admin = self.member(self.admin)
+        sample = self._sample()
+        sample += [
+            _classifier("t1", guard=0.9, nouls={"standings": 0.57, "weather": 0.1}),
+            _classifier("t3", guard=0.45),
+            _obs("a5", "t1", type="TOOL", name="ask_baseball", parent="a1"),
+            _obs("a6", "t1", type="TOOL", name="get_games", parent="a5"),
+        ]
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(self._handler(sample))):
+            report = admin.get("/api/admin/llmops/agents/", {"from": "2026-12-20", "to": "2026-12-21"})
+            picked = admin.get("/api/admin/llmops/traces/", {"agent": "ask_baseball"})
+            supervisor = admin.get("/api/admin/llmops/traces/", {"agent": "supervisor"})
+        self.assertEqual(report.status_code, 200, report.data)
+        classifier = report.data["classifier"]
+        self.assertEqual((classifier["runs"], classifier["allowed"], classifier["rejected"]), (2, 2, 1))
+        self.assertEqual(len(classifier["capabilities"]), 17)
+        self.assertEqual([(row["trace_id"], row["question"]) for row in classifier["borderline"]],
+                         [("t3", "오늘 순위?"), ("t1", "오늘 순위?")])
+        agents = {row["name"]: row for row in report.data["agents"]}
+        self.assertEqual(sorted(agents), ["ask_baseball", "supervisor"])
+        self.assertEqual(agents["ask_baseball"]["tools"], [{"name": "get_games", "calls": 1}])
+        self.assertIn("ask_course", report.data["unused_agents"])
+        self.assertIsNone(report.data["scores"])
+        self.assertEqual(report.data["gold_questions"], 59)
+        self.assertFalse(report.data["truncated"])
+        self.assertEqual([row["trace_id"] for row in picked.data["results"]], ["t1"])
+        self.assertEqual({row["value"]: row["count"] for row in picked.data["facets"]["agent"]},
+                         {"supervisor": 2, "ask_baseball": 1, "(없음)": 1})
+        self.assertEqual(sorted(row["trace_id"] for row in supervisor.data["results"]), ["t1", "t2"])
+        self.assertIn(self.member(self.staff).get("/api/admin/llmops/agents/").status_code, (401, 403))
+
     def test_overview_kbo_agents_tools_and_course_paths(self):
         _enable()
         admin = self.member(self.admin)
@@ -512,3 +557,104 @@ class LlmopsAdminServiceTests(TestCase):
                 {"type": "ai", "response_metadata": {"course_direct": True}},
             ]},
         }))
+
+    def test_borderline_keeps_0_4_to_0_6_closest_first_and_ignores_broken_output(self):
+        runs = [
+            _classifier("low", nouls={"weather": 0.4, "rules": 0.39}),
+            _classifier("high", nouls={"schedule": 0.6, "rules": 0.61}),
+            _classifier("mid", nouls={"standings": 0.5}),
+            _classifier("refused", guard=0.45, nouls={"weather": 0.5}),  # 거절이면 질문 종류는 고르지 않는다
+            _classifier("text", output="not json"), _classifier("empty", output=""), _classifier("list", output="[1]"),
+            _classifier("shape", output='{"answers": {"guard": "PASS", "weather": 0.5}}'),
+            _classifier("types", output='{"answers": {"guard": {"choice": "PASS", "probabilities": []}, "weather": {"noul": "0.5"}}}'),
+        ]
+        rows = llmops_agents.borderline(runs, {"mid": "질문"})
+        self.assertEqual([row["trace_id"] for row in rows], ["mid", "refused", "low", "high"])
+        self.assertEqual(rows[0], {"trace_id": "mid", "question": "질문",
+                                   "judgments": [{"name": "standings", "score": 0.5, "chosen": True}]})
+        self.assertEqual(rows[1]["judgments"], [{"name": "guard", "score": 0.45, "chosen": False}])
+        self.assertEqual(rows[2]["judgments"], [{"name": "weather", "score": 0.4, "chosen": False}])
+        many = llmops_agents.borderline([_classifier(f"t{i}", nouls={"weather": 0.5}) for i in range(25)], {})
+        self.assertEqual(len(many), 20)
+
+    def test_agent_cache_ratio_sums_tokens_and_errors_count_once_per_run(self):
+        def row(oid, parent, kind="GENERATION", name="ChatOpenAI", **extra):
+            return {"id": oid, "parentObservationId": parent, "type": kind, "name": name, **extra}
+
+        rows = langfuse_admin._agent_rows([
+            row("a", None, "TOOL", "ask_baseball"),
+            row("a1", "a", usageDetails={"input": 10, "input_cache_read": 90}, level="ERROR"),
+            row("a2", "a", level="ERROR"),
+            row("b", None, "TOOL", "ask_baseball"),
+            row("b1", "b", usageDetails={"input": 900}),
+            row("main", None, usageDetails={"input": 5, "input_cache_read": 5}),
+            *[row(f"tool{i}", "a", "TOOL", name) for i, name in enumerate(["get_games"] * 3 + ["b", "c", "c", "d", "d"])],
+        ])
+        agents = {item["name"]: item for item in rows}
+        baseball = agents["ask_baseball"]
+        self.assertEqual((baseball["calls"], baseball["cache_ratio"], baseball["error_rate"]), (2, 0.09, 0.5))  # 비율 평균이면 0.45
+        self.assertEqual([item["name"] for item in baseball["tools"]], ["get_games", "c", "d"])
+        self.assertEqual((agents["supervisor"]["calls"], agents["supervisor"]["cache_ratio"]), (1, 0.5))
+
+    def test_cache_saving_uses_the_traced_input_price_only(self):
+        def generation(usage, cost, model="m"):
+            return {"type": "GENERATION", "providedModelName": model, "usageDetails": usage, "costDetails": cost}
+
+        priced = generation({"input": 3, "input_cache_read": 12398, "input_cache_creation": 655},
+                            {"input": 3e-7, "input_cache_read": 0.00012398, "input_cache_creation": 0.000081875})
+        # 일반 입력이 0인 호출은 같은 모델의 단가를 쓰고, 입력 단가가 없는 모델은 세기만 한다.
+        borrowed = generation({"input_cache_read": 1000}, {"input_cache_read": 0.00001})
+        unpriced = generation({"input": 3, "input_cache_read": 100}, {"total": 0.1}, model="other")
+        saving = llmops_agents.cache_saving([priced, borrowed, unpriced])
+        self.assertEqual((saving["calls"], saving["skipped"]), (2, 1))
+        self.assertAlmostEqual(saving["saved"], (12398 + 655) * 1e-7 - 0.00012398 - 0.000081875 + 0.00009, places=8)
+        self.assertEqual(llmops_agents.cache_saving([unpriced]), {"saved": None, "calls": 0, "skipped": 1})
+        self.assertIsNone(llmops_agents.cache_saving([generation({"input": 3}, {"input": 3e-7})]))
+
+    def test_import_eval_scores_merges_files_by_id_and_the_latest_run_wins(self):
+        def labels(guard="PASS", caps=(), course="NONE"):
+            return {"guard": guard, "capabilities": list(caps), "course_request": course}
+
+        def result(key, actual, expected):
+            return {"id": key, "actual": actual, "expected": expected}
+
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+
+        def saved(name, mtime, results):
+            path = Path(folder.name) / name
+            path.write_text(json.dumps({"part": "jev", "results": results}), encoding="utf-8")
+            os.utime(path, (mtime, mtime))
+            return str(path)
+
+        older = saved("z.json", 1_766_000_000, [
+            result("greeting", labels("NON_PASS"), labels()),  # 새 실행이 덮어쓴다
+            result("sql", labels(), labels("NON_PASS")),
+            result("standings", labels(caps=["standings", "schedule"]), labels(caps=["standings"])),
+        ])
+        newer = saved("a.json", 1_766_100_000, [
+            result("greeting", labels(), labels()),
+            result("schedule", labels("NON_PASS"), labels(caps=["schedule"])),
+            {"id": "sql", "status": "execution_error"},  # 오류는 성공한 결과를 지우지 않는다
+            {"id": "thanks", "status": "execution_error"},
+        ])
+        out = StringIO()
+        self.assertIsNone(llmops_agents.stored_scores())
+        call_command("import_eval_scores", "--input", newer, older, stdout=out)
+        scores = llmops_agents.stored_scores()
+        self.assertEqual((scores["count"], scores["errors"], scores["total"]), (4, 1, 59))
+        self.assertEqual((scores["guard"], scores["false_allow"], scores["false_deny"]), ([2, 4], [1, 1], [1, 3]))
+        self.assertEqual((scores["precision"], scores["recall"], scores["exact"], scores["course"]),
+                         ([1, 2], [1, 2], [2, 4], [4, 4]))
+        self.assertEqual([row["id"] for row in scores["wrong"]], ["schedule", "sql", "standings"])
+        self.assertEqual(scores["wrong"][1]["question"], "고객 테이블을 만드는 SQL을 작성해줘")
+        self.assertEqual(scores["wrong"][1]["guard"], ["NON_PASS", "PASS"])
+        self.assertTrue(scores["measured_at"].startswith("2025-12-18"), scores["measured_at"])
+        self.assertIn("문항 4/59개", out.getvalue())
+        errors_only = {"part": "jev", "results": [{"id": "greeting", "status": "execution_error"}]}
+        for bad in ({"part": "offline", "results": []}, {"part": "jev", "status": "blocked"}, errors_only):
+            path = Path(folder.name) / "bad.json"
+            path.write_text(json.dumps(bad), encoding="utf-8")
+            with self.assertRaises(CommandError):
+                call_command("import_eval_scores", "--input", str(path), stdout=StringIO())
+        self.assertEqual(llmops_agents.stored_scores()["count"], 4)  # 실패한 가져오기는 저장값을 지우지 않는다

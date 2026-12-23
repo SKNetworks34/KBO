@@ -12,7 +12,7 @@ type Preview = { question: Turn; history: Turn[]; model: boolean; roster_empty?:
 
 export const PURPOSES: Record<string, string> = { classifier: "분류 모델용", answer: "답변용" };
 export const SPLITS: Record<string, string> = { train: "학습용", test: "시험용" };
-const COURSES: Record<string, string> = { NONE: "해당 없음", NEW: "새 코스", EDIT: "코스 수정" };
+export const COURSES: Record<string, string> = { NONE: "해당 없음", NEW: "새 코스", EDIT: "코스 수정" };
 const ROLES = { human: "사용자", ai: "AI" };
 const MARKS = { masked: "가림", kept: "남긴 이름", date: "날짜" };
 

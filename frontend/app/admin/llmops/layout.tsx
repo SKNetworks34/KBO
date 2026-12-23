@@ -9,6 +9,7 @@ import styles from "./page.module.css";
 
 const TABS = [
   { href: "/admin/llmops", id: "overview", label: "한눈에" },
+  { href: "/admin/llmops?tab=agents", id: "agents", label: "에이전트" },
   { href: "/admin/llmops?tab=traces", id: "traces", label: "사용자 대화" },
   { href: "/admin/llmops?tab=logs", id: "logs", label: "오류 기록" },
   { href: "/admin/llmops/evals", id: "evals", label: "평가" },
@@ -22,7 +23,7 @@ function LlmopsNav() {
   const current = path.startsWith("/admin/llmops/evals") ? "evals"
     : path.startsWith("/admin/llmops/ops") ? "ops"
     : path.startsWith("/admin/llmops/prompts") ? "prompts"
-    : tab === "traces" || tab === "logs" ? tab : "overview";
+    : tab === "agents" || tab === "traces" || tab === "logs" ? tab : "overview";
   return <nav className={styles.nav} aria-label="LLMOps 탭">
     {TABS.map(item => <Link key={item.id} href={item.href} aria-current={current === item.id ? "page" : undefined}>{item.label}</Link>)}
   </nav>;

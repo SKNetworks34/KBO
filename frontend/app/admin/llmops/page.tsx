@@ -3,14 +3,15 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ApiError } from "@/lib/api/client";
+import { AgentsPanel, type Agents } from "./agents";
 import { daysAgo, fmtCost, fmtMs, fmtTime, keyBlocked, kstRange, load, send, today, userTag } from "./api";
 import { PeriodControls, Table } from "./ui";
 import { OverviewPanel, type Overview } from "./overview";
-import { PROMPT_LABELS, capabilityLabel, levelLabel, nodeLabel, promptLabel } from "@/lib/tool-labels";
+import { PROMPT_LABELS, agentLabel, capabilityLabel, levelLabel, nodeLabel, promptLabel } from "@/lib/tool-labels";
 import { TracePanel, type TraceDetail } from "./traces";
 import styles from "./page.module.css";
 
-type Tab = "overview" | "traces" | "logs";
+type Tab = "overview" | "agents" | "traces" | "logs";
 type Facet = { value: string; count: number };
 type TraceRow = {
   trace_id: string; start_time: string; question: string; latency_ms: number | null; cost: number;
@@ -19,18 +20,18 @@ type TraceRow = {
 type LogRow = { id: string; trace_id: string; name: string; level: string; status_message: string | null; start_time: string; langfuse_url: string };
 type SavedView = { name: string; query: string };
 
-const FILTERS = ["from", "to", "user", "session", "jev_allowed", "capability", "error", "model", "min_latency", "feedback", "prompt", "version", "trace_ids"] as const;
+const FILTERS = ["from", "to", "user", "session", "jev_allowed", "capability", "error", "model", "min_latency", "feedback", "prompt", "version", "trace_ids", "agent"] as const;
 const TEXT_FILTERS = ["user", "session", "min_latency", "prompt", "version", "trace_ids"] as const;
 const VIEWS_KEY = "kbo-llmops-trace-views";
 // 기간·답변·질문 종류·오류·평가 밖의 필터는 "필터 더 보기"에 둔다.
-const MORE = ["model", "min_latency", "user", "session", "prompt", "version", "trace_ids"] as const;
+const MORE = ["agent", "model", "min_latency", "user", "session", "prompt", "version", "trace_ids"] as const;
 const countOf = (rows: Facet[] | undefined, value: string) => rows?.find(row => row.value === value)?.count;
 
 function LlmopsAdminPage() {
   const search = useSearchParams();
   const router = useRouter();
   const pathname = usePathname();
-  const tab = (["overview", "traces", "logs"].includes(search.get("tab") || "") ? search.get("tab") : "overview") as Tab;
+  const tab = (["overview", "agents", "traces", "logs"].includes(search.get("tab") || "") ? search.get("tab") : "overview") as Tab;
   const from = search.get("from") || daysAgo(6);
   const to = search.get("to") || today();
   const [reload, setReload] = useState(0);
@@ -38,6 +39,7 @@ function LlmopsAdminPage() {
   const [kind, setKind] = useState<"idle" | "unconfigured" | "error" | "empty" | "ok">("idle");
   const [error, setError] = useState("");
   const [overview, setOverview] = useState<Overview | null>(null);
+  const [agents, setAgents] = useState<Agents | null>(null);
   const [traces, setTraces] = useState<TraceRow[] | null>(null);
   const [traceCursor, setTraceCursor] = useState<string | null>(null);
   const [facets, setFacets] = useState<Record<string, Facet[]>>({});
@@ -107,11 +109,17 @@ function LlmopsAdminPage() {
           const data = await load<Overview>(`/api/admin/llmops/overview/?${query}`, controller.signal);
           if (controller.signal.aborted) return;
           setOverview(data); setTruncated(Boolean(data.truncated)); setKind(data.traces || data.llm_calls ? "ok" : "empty");
+        } else if (tab === "agents") {
+          const data = await load<Agents>(`/api/admin/llmops/agents/?${query}`, controller.signal);
+          if (controller.signal.aborted) return;
+          // 시험 점수는 기간과 상관없어 기간에 실행이 없어도 화면을 그린다.
+          setAgents(data); setTruncated(Boolean(data.truncated)); setKind("ok");
         } else if (tab === "traces") {
           const data = await load<{ results: TraceRow[]; next_cursor: string | null; truncated: boolean; facets?: Record<string, Facet[]> }>(`/api/admin/llmops/traces/?${apiQuery}`, controller.signal);
           if (controller.signal.aborted) return;
           setTraces(data.results); setTraceCursor(data.next_cursor); setFacets(data.facets || {}); setTruncated(Boolean(data.truncated)); setKind(data.results.length ? "ok" : "empty");
-          setSelected(0); setPanel(false); setDetail(null); setPanelError(null);
+          // "아슬아슬한 판정" 링크(open=1)는 그 대화의 상세를 바로 연다.
+          setSelected(0); setPanel(search.get("open") === "1" && data.results.length === 1); setDetail(null); setPanelError(null);
         } else {
           const params = new URLSearchParams({ ...kstRange(from, to), level: search.get("level") || "" });
           const data = await load<{ results: LogRow[]; next_cursor: string | null; truncated: boolean }>(`/api/admin/llmops/logs/?${params}`, controller.signal);
@@ -263,6 +271,10 @@ function LlmopsAdminPage() {
         </select></label>
         {FILTERS.slice(2).some(key => search.get(key)) && <button type="button" onClick={clearFilters}>필터 지우기</button>}
         <details className={styles.more} open={MORE.some(key => search.get(key)) || undefined}><summary>필터 더 보기</summary><div className={styles.moreBody}>
+        <label>에이전트 <select value={search.get("agent") || ""} onChange={event => setParams({ agent: event.target.value })}>
+          <option value="">전체</option>
+          {(facets.agent || []).map(row => <option key={row.value} value={row.value}>{agentLabel(row.value)} ({row.count}{truncated ? " 상한 내 표본" : ""})</option>)}
+        </select></label>
         <label>모델 <select value={search.get("model") || ""} onChange={event => setParams({ model: event.target.value })}>
           <option value="">전체</option>
           {(facets.model || []).map(row => <option key={row.value} value={row.value}>{row.value} ({row.count}{truncated ? " 상한 내 표본" : ""})</option>)}
@@ -290,6 +302,7 @@ function LlmopsAdminPage() {
     {kind === "empty" && !busy && <div className={styles.empty}><p>이 기간에 표시할 결과가 없어요.</p></div>}
     {truncated && kind !== "unconfigured" && kind !== "error" && <p className={styles.muted}>페이지 상한에 도달해 일부만 표시했어요.</p>}
     {tab === "overview" && overview && kind !== "unconfigured" && kind !== "error" && <OverviewPanel data={overview} from={from} to={to} />}
+    {tab === "agents" && agents && kind !== "unconfigured" && kind !== "error" && <AgentsPanel data={agents} from={from} to={to} />}
     {tab === "traces" && traces && kind !== "error" && kind !== "unconfigured" && <>
       <ul className={styles.list} hidden={opened}>
         {traces.map((row, index) => <li key={row.trace_id}><button type="button" ref={el => { rowRefs.current[index] = el; }} aria-current={selected === index ? "true" : undefined} aria-labelledby={`q-${row.trace_id}`} aria-describedby={`m-${row.trace_id}`} onClick={() => { setSelected(index); setPanel(true); }}>

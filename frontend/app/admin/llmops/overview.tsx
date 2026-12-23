@@ -22,7 +22,7 @@ export type Overview = {
   course_paths?: { direct_key: string; request_key: string; direct: { count: number; p50_ms: number | null; avg_ms: number | null }; general: { count: number; p50_ms: number | null; avg_ms: number | null } };
 };
 
-const pct = (value: number | null) => value == null ? "—" : `${Math.round(value * 1000) / 10}%`;
+export const pct = (value: number | null) => value == null ? "—" : `${Math.round(value * 1000) / 10}%`;
 const TRENDS = {
   cost: { label: "비용", chart: "비용", format: fmtCost, pick: (point: Series) => point.cost },
   traces: { label: "대화", chart: "대화", format: fmtNum, pick: (point: Series) => point.traces },
@@ -30,8 +30,8 @@ const TRENDS = {
   cache: { label: "캐시", chart: "캐시 적중률", format: pct, pick: (point: Series) => point.cache_ratio },
 };
 const TOOL_LIMIT = 6;
-const share = (cost: number, total: number) => !total ? "—" : cost && cost / total < 0.005 ? "<1%" : `${Math.round(cost / total * 100)}%`;
-const width = (value: number, max: number) => ({ width: `${max ? value / max * 100 : 0}%` });
+export const share = (cost: number, total: number) => !total ? "—" : cost && cost / total < 0.005 ? "<1%" : `${Math.round(cost / total * 100)}%`;
+export const width = (value: number, max: number) => ({ width: `${max ? value / max * 100 : 0}%` });
 // Series timestamps carry a +09:00 offset; daily buckets start at 00:00 so only the date is shown.
 const seriesLabel = (t: string, daily: boolean) => daily ? dayLabel(t) : `${+t.slice(8, 10)}일 ${t.slice(11, 13)}시`;
 
@@ -84,7 +84,7 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
         <BarChart points={series.map(point => ({ label: seriesLabel(point.t, daily), value: pick(point) ?? null }))} format={format} label={`${daily ? "날짜별" : "시간대별"} ${chart}`} />
       </section>
       <section aria-label="돈이 쓰인 곳">
-        <div className={styles.sectionHead}><h2>돈이 쓰인 곳</h2></div>
+        <div className={styles.sectionHead}><h2>돈이 쓰인 곳</h2><Link href={`/admin/llmops?tab=agents&${range}`}>에이전트에서 보기</Link></div>
         {!agents.length && <p className={styles.muted}>비용 데이터가 없어요.</p>}
         {agents.map(row => <div key={row.name} className={styles.share}>
           <div><span>{agentLabel(row.name)}</span><span>{share(row.cost, spent)} · {fmtCost(row.cost)}</span></div>
@@ -99,7 +99,7 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
         {tools.length > TOOL_LIMIT && <details><summary>도구 {tools.length - TOOL_LIMIT}개 더 보기</summary><ul className={styles.rows}>{tools.slice(TOOL_LIMIT).map(toolRow)}</ul></details>}
       </section>
       <section aria-label="질문 종류별 허용·거절">
-        <h2>질문 종류별 허용·거절</h2>
+        <div className={styles.sectionHead}><h2>질문 종류별 허용·거절</h2><Link href={`/admin/llmops?tab=agents&${range}`}>에이전트에서 보기</Link></div>
         {!data.jev_capabilities.length && <p className={styles.muted}>판정 데이터가 없어요.</p>}
         <ul className={styles.rows}>{data.jev_capabilities.map(row => <li key={row.name}>
           <span>{capabilityLabel(row.name)}</span>
