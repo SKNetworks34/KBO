@@ -99,7 +99,7 @@ cd backend && python manage.py label_pii --days 1 --limit 50 --dry-run
 cd backend && python manage.py label_pii --days 1 --limit 50
 ```
 
-score id가 `pii-status-<trace_id>`로 고정이라 다시 돌려도 중복되지 않는다. 라벨러에 연결할 수 없으면 아무것도 쓰지 않고 이유를 알린다. 도중에 모델 호출이 실패한 대화는 건너뛴다. 자동 일정은 넣지 않았다.
+score id가 `pii-status-<trace_id>`로 고정이라 다시 돌려도 중복되지 않는다. 라벨러에 연결할 수 없으면 아무것도 쓰지 않고 이유를 알린다. 도중에 모델 호출이 실패하거나, 대화를 읽지 못하거나, 글이 라벨러 상한 20,000자를 넘는 대화는 건너뛰고 이유별 개수를 알린다. 자동 일정은 넣지 않았다.
 
 ### 자동과 사람의 역할
 

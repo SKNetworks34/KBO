@@ -312,6 +312,22 @@ class LabelCommandTests(EnvTestCase):
             call_command("label_pii", stdout=StringIO())
         self.lf.api.scores.create.assert_not_called()
 
+    def test_one_unreadable_or_too_long_conversation_does_not_stop_the_rest(self):
+        self.conversations["t3"] = chat("t3", ("human", "가" * 20_001), start="2026-12-22T00:00:00.000Z")
+        read = langfuse_admin.conversation
+
+        def conversation(trace_id):
+            if trace_id == "t1":
+                raise langfuse_admin.LangfuseAdminError("해당 대화를 찾지 못했습니다.", 404)
+            return read(trace_id)
+
+        self.patch(langfuse_admin, "conversation", side_effect=conversation)
+        out = StringIO()
+        call_command("label_pii", stdout=out)
+        self.assertEqual([s.trace_id for s in self.written()], ["t2"])
+        self.assertIn("대화를 읽지 못해 건너뛴 대화 1개", out.getvalue())
+        self.assertIn("20,000자를 넘어 건너뛴 대화 1개", out.getvalue())
+
     def test_a_conversation_whose_model_call_fails_is_skipped(self):
         answers = iter([True, False])
 
