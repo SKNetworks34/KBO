@@ -398,7 +398,7 @@ def _ensure_dataset(lf, name):
         lf.api.datasets.create(name=name)
 
 
-def add_dataset_item(user, dataset, trace_id, item_id=None, queue=None, pii_confirmed=False, names=None):
+def add_dataset_item(user, dataset, trace_id, queue, pii_confirmed=False, names=None):
     """검수 판정이 있는 대화의 질문을 넣는다(sync_review_dataset). 원문 대신 가린 글만 저장한다.
 
     모델 응답이 없으면 저장하지 않고 added=False: 이름·주소가 남는 글로 이미 가려 저장한 항목을 덮지 않는다."""
@@ -408,7 +408,6 @@ def add_dataset_item(user, dataset, trace_id, item_id=None, queue=None, pii_conf
         raise LlmopsEvalError("trace_id가 올바르지 않습니다.", 400)
     check_dataset_name(dataset)
     lf = _lf()
-    queue = queue or _queue(lf, DEFAULT_QUEUE)
     verdict = _verdict_for(lf, trace_id, queue.id)
     if not verdict:
         raise LlmopsEvalError("검수 판정이 있는 항목만 데이터셋에 넣을 수 있습니다.", 400)
@@ -424,7 +423,7 @@ def add_dataset_item(user, dataset, trace_id, item_id=None, queue=None, pii_conf
         id=f"reviewed-{dataset}-{trace_id}",
         input=shown["masked"],
         metadata={"verdict": verdict, "reason": getattr(row, "reason", "") if row else "",
-                  "trace_id": trace_id, "version": meta.get("version") or "", "item_id": item_id or "",
+                  "trace_id": trace_id, "version": meta.get("version") or "",
                   "pii_status": llmops_pii.STATUS_LABELS[shown["status"]], "pii_counts": llmops_pii.counts([shown])},
         source_trace_id=trace_id,
     )
