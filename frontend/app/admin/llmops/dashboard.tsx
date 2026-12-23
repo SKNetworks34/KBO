@@ -185,7 +185,7 @@ function LlmopsAdminPage() {
     }))));
   }, [search]);
 
-  // blur와 Enter: 값이 그대로면 다시 조회하지 않는다. search는 늦게 바뀔 수 있어 남은 타이머는 그때 두고 온다.
+  // blur와 Enter: 값이 그대로면 다시 조회하지 않는다. 그때 search가 옛 값일 수 있으므로 남은 타이머는 지우지 않는다.
   const commitText = (key: string, value: string) => {
     const next = sentValue(key, value);
     if (next === (search.get(key) || "")) return;
