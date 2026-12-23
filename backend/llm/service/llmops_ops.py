@@ -262,7 +262,8 @@ def _day_start(value):
 
 def _day_metric(traces, metric):
     if metric == "cost":
-        return round(sum(t.get("cost") or 0 for t in traces), 8)
+        # 대화가 없는 날의 비용은 0이 아니라 값 없음: 0을 넣으면 중앙값이 0이 되어 정상인 날이 모두 이상이 된다.
+        return round(sum(t.get("cost") or 0 for t in traces), 8) if traces else None
     if metric == "p95_latency":
         return langfuse_admin._percentile([t["latency_ms"] for t in traces if t.get("latency_ms") is not None], 95)
     if metric == "error_rate":

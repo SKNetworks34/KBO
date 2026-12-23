@@ -144,6 +144,25 @@ class LlmopsOpsApiTests(TestCase):
         dumped = json.dumps(anomaly.data)
         self.assertNotIn("sk-secret-test", dumped)
 
+    def test_days_without_traces_do_not_flag_normal_cost(self):
+        _enable()
+        observations = []
+        for day in (15, 18, 20):
+            stamp = f"2026-12-{day}T03:00:00.000Z"
+            observations += [
+                _obs(f"r{day}", f"t{day}", start=stamp, end=stamp),
+                _obs(f"g{day}", f"t{day}", type="GENERATION", name="ChatOpenAI", parent=f"r{day}",
+                     cost={"total": 1.0}, start=stamp, end=stamp),
+            ]
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(self._handler(observations))):
+            response = self.member(self.admin).get("/api/admin/llmops/ops/anomalies/", {
+                "from": "2026-12-15T00:00:00+09:00", "to": "2026-12-20T23:59:59.999+09:00", "metric": "cost"})
+        days = {row["date"][8:]: (row["value"], row["median_7d"], row["anomaly"]) for row in response.data["days"]}
+        self.assertEqual(days["15"], (1.0, None, False))  # 비교할 날이 없다
+        self.assertEqual(days["19"], (None, 1.0, False))  # 대화가 없는 날은 0원이 아니라 값 없음
+        self.assertEqual(days["20"], (1.0, 1.0, False))  # 비어 있던 날이 중앙값을 0으로 끌어내리지 않는다
+        self.assertEqual(response.data["anomalies"], [])
+
     def test_anomaly_days_follow_kst(self):
         _enable()
         stamp = "2026-12-20T15:30:00.000Z"  # 2026-12-21 00:30 KST

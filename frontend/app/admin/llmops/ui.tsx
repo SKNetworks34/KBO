@@ -4,7 +4,7 @@ import { daysAgo, today } from "./api";
 import { promptLabel } from "@/lib/tool-labels";
 import styles from "./page.module.css";
 
-export type ChartPoint = { label: string; value: number | null; note?: string; anomaly?: boolean };
+export type ChartPoint = { label: string; value: number | null; note?: string; anomaly?: boolean; muted?: boolean };
 
 // 기간·새로고침 같은 화면 조작은 레이아웃의 제목 줄에 그린다(DOM 순서도 화면과 같게).
 export const HeaderSlot = createContext<HTMLElement | null>(null);
@@ -52,7 +52,7 @@ export function BarChart({ points, format, label }: { points: ChartPoint[]; form
   return <>
     <div className={styles.plot} role="img" aria-label={label}>
       {points.map((point, index) => <div key={point.label + index} className={styles.slot} title={describe(point)}>
-        {!!point.value && <span className={point.anomaly ? styles.barAnomaly : styles.barFill} style={{ height: `${height(index)}%` }} />}
+        {!!point.value && <span className={point.anomaly ? styles.barAnomaly : point.muted ? styles.barMuted : styles.barFill} style={{ height: `${height(index)}%` }} />}
       </div>)}
       {marks.map(mark => <span key={mark.index} className={mark.anomaly ? `${styles.chartValue} ${styles.warn}` : styles.chartValue} style={{ ...place(mark.index, mark.text), bottom: `calc(${height(mark.index)}% + 2px)` }}>{mark.text}</span>)}
     </div>

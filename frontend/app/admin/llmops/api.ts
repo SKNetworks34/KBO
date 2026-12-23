@@ -15,7 +15,9 @@ export async function send<T>(path: string, method: "POST" | "PATCH", body?: unk
   return value;
 }
 
-export const failText = (cause: unknown) => cause instanceof Error ? cause.message : "요청에 실패했어요.";
+// 연결이 끊기면 fetch 가 TypeError("Failed to fetch")를 낸다.
+export const failText = (cause: unknown) => cause instanceof TypeError ? "서버에 연결하지 못했어요."
+  : cause instanceof Error ? cause.message : "요청에 실패했어요.";
 
 const KST = "Asia/Seoul";
 const numberFormat = new Intl.NumberFormat("ko-KR");

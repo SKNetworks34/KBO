@@ -22,6 +22,7 @@
 .page main > .seg, .detail > .seg { margin-bottom: 12px; }
 .page button.danger { background: #fbf3f5; color: #853648; border-color: #dec9ce; }
 .page button[aria-disabled="true"] { opacity: .55; cursor: progress; }
+.page button:disabled { opacity: .55; cursor: default; }
 .page :where(h2) { margin: 24px 0 8px; font-size: 16px; font-weight: 700; }
 .page :where(h2):first-child { margin-top: 0; }
 .page > a, .page :is(p, td) > a { display: inline-flex; align-items: center; min-height: 24px; color: var(--blue-dark); text-decoration: underline; text-underline-offset: 3px; }
@@ -74,8 +75,9 @@
 .facts dd { margin: 0; font-size: 16px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .plot { position: relative; display: flex; align-items: flex-end; height: 150px; margin-top: 36px; border-bottom: 1px solid #cbdcf5; }
 .slot { display: flex; flex: 1; align-items: flex-end; justify-content: center; min-width: 0; height: 100%; }
-.barFill, .barAnomaly { width: 60%; max-width: 48px; min-height: 2px; background: var(--blue); border-radius: 3px 3px 0 0; }
+.barFill, .barAnomaly, .barMuted { width: 60%; max-width: 48px; min-height: 2px; background: var(--blue); border-radius: 3px 3px 0 0; }
 .barAnomaly { background: #c2410c; }
+.barMuted { background: #7b8798; }
 .chartValue { position: absolute; color: #354359; font-size: 12px; line-height: 16px; white-space: nowrap; font-variant-numeric: tabular-nums; pointer-events: none; }
 .chartValue.warn { color: #c2410c; font-weight: 700; }
 .axis { position: relative; height: 22px; color: #65758d; font-size: 12px; }
@@ -85,7 +87,7 @@
 .list button { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 16px; width: 100%; padding: 8px; border: 0; border-radius: 0; background: var(--background); color: var(--foreground); text-align: left; white-space: normal; }
 .list button strong { overflow: hidden; font-size: 14px; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
 .list button[aria-current="true"] { background: #edf4ff; box-shadow: inset 3px 0 0 var(--blue); }
-.list button[aria-current="true"] .traceMeta { color: #345783; }
+.list button[aria-current="true"] :is(.traceMeta, .quietChip, .userTag) { color: #345783; }
 .page .list button:focus-visible { outline-offset: -2px; }
 .list a { display: block; padding: 8px; color: var(--blue-dark); overflow-wrap: anywhere; }
 .list a strong { text-decoration: underline; text-underline-offset: 3px; }
@@ -95,6 +97,7 @@
 .quietChip { padding: 1px 6px; border: 1px solid var(--border); border-radius: 4px; color: #65758d; font-size: 12px; white-space: nowrap; }
 .userTag { color: #65758d; font-size: 12px; white-space: nowrap; }
 .pickRow { cursor: pointer; }
+.question { min-width: 180px; }
 .more[open] { flex-basis: 100%; }
 .more summary { min-height: 44px; line-height: 44px; cursor: pointer; color: #345783; font-size: 13px; font-weight: 600; }
 .moreBody { display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-end; padding-top: 8px; }

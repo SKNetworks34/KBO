@@ -4,7 +4,7 @@ import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "rea
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ApiError } from "@/lib/api/client";
 import { AgentsPanel, type Agents } from "./agents";
-import { daysAgo, fmtCost, fmtMs, fmtTime, keyBlocked, kstRange, load, send, today, userTag } from "./api";
+import { daysAgo, failText, fmtCost, fmtMs, fmtTime, keyBlocked, kstRange, load, send, today, userTag } from "./api";
 import { PeriodControls, Table } from "./ui";
 import { OverviewPanel, type Overview } from "./overview";
 import { PROMPT_LABELS, agentLabel, capabilityLabel, levelLabel, nodeLabel, promptLabel } from "@/lib/tool-labels";
@@ -60,6 +60,8 @@ function LlmopsAdminPage() {
   const navKey = useRef(false);
   const restoreFocus = useRef(false);
   const filtersRef = useRef<HTMLDivElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
   const timers = useRef<Record<string, number>>({});
   const query = useMemo(() => new URLSearchParams(kstRange(from, to)).toString(), [from, to]);
   const filterQuery = useMemo(() => {
@@ -88,7 +90,7 @@ function LlmopsAdminPage() {
   const fail = useCallback((cause: unknown) => {
     if (cause instanceof ApiError && cause.status === 503) { setKind("unconfigured"); setError(""); return; }
     setKind("error");
-    setError(cause instanceof Error ? cause.message : "조회에 실패했어요.");
+    setError(failText(cause));
   }, []);
 
   useEffect(() => {
@@ -167,7 +169,7 @@ function LlmopsAdminPage() {
         // data.truncated(긴 입출력 잘림)는 상세 안에서만 알린다. 목록 문구는 목록 응답이 정한다.
         setDetail(data);
       })
-      .catch(cause => { if (!controller.signal.aborted) setPanelError({ text: cause instanceof Error ? cause.message : "상세를 불러오지 못했어요.", retry: true }); })
+      .catch(cause => { if (!controller.signal.aborted) setPanelError({ text: failText(cause), retry: true }); })
       .finally(() => { if (!controller.signal.aborted) setBusy(false); });
     return () => controller.abort();
   }, [tab, panel, selected, traces, detailTry]);
@@ -207,12 +209,15 @@ function LlmopsAdminPage() {
     rowRefs.current[selected]?.focus();
   }, [panel, selected]);
 
+  // 상세를 못 불러오면 목록이 숨어 누른 행이 사라지므로 오류 상자의 첫 버튼으로 옮긴다.
+  useEffect(() => { if (panelError && !detail) errorRef.current?.querySelector("button")?.focus(); }, [panelError, detail]);
+
   const closePanel = () => { restoreFocus.current = true; setPanel(false); setDetail(null); setPanelError(null); };
 
   const addQueue = async (traceId: string) => {
     setPanelError(null); setNotice("");
     try { await send("/api/admin/llmops/evals/queue-items/", "POST", { trace_id: traceId }); setNotice("검수 대기에 추가했어요."); }
-    catch (cause) { setPanelError({ text: cause instanceof Error ? cause.message : "검수 대기에 추가하지 못했어요.", retry: false }); }
+    catch (cause) { setPanelError({ text: failText(cause), retry: false }); }
   };
 
   const more = async (kind: "traces" | "logs") => {
@@ -229,7 +234,7 @@ function LlmopsAdminPage() {
         const data = await load<{ results: LogRow[]; next_cursor: string | null; truncated: boolean }>(`/api/admin/llmops/logs/?${params}`, new AbortController().signal);
         setLogs(rows => [...(rows || []), ...data.results]); setLogCursor(data.next_cursor); setTruncated(flag => flag || data.truncated);
       }
-    } catch (cause) { setMoreError(cause instanceof Error ? cause.message : "더 불러오지 못했어요."); }
+    } catch (cause) { setMoreError(failText(cause)); }
     finally { setBusy(false); }
   };
 
@@ -243,7 +248,7 @@ function LlmopsAdminPage() {
   const promptFilter = drafts.prompt ?? search.get("prompt") ?? "";
   // 상세가 열리면 목록을 숨기고 전체 폭을 쓴다.
   const opened = panel && Boolean(detail || panelError);
-  const errorBox = panelError && <div className={styles.error} role="alert"><p>{panelError.text}</p>
+  const errorBox = panelError && <div ref={errorRef} className={styles.error} role="alert"><p>{panelError.text}</p>
     {panelError.retry && <button type="button" onClick={() => setDetailTry(count => count + 1)}>다시 시도</button>}{" "}
     {!detail && <button type="button" onClick={closePanel}>← 목록</button>}</div>;
 
@@ -270,7 +275,8 @@ function LlmopsAdminPage() {
           <option value="down">아쉬워요 ({countOf(facets.feedback, "down") ?? "—"}{truncated ? " 상한 내 표본" : ""})</option>
         </select></label>
         {FILTERS.slice(2).some(key => search.get(key)) && <button type="button" onClick={clearFilters}>필터 지우기</button>}
-        <details className={styles.more} open={MORE.some(key => search.get(key)) || undefined}><summary>필터 더 보기</summary><div className={styles.moreBody}>
+        {/* 필터 값에만 맡기면 '전체'로 되돌릴 때 접혀 초점이 사라진다. */}
+        <details className={styles.more} open={moreOpen || MORE.some(key => search.get(key))} onToggle={event => setMoreOpen(event.currentTarget.open)}><summary>필터 더 보기</summary><div className={styles.moreBody}>
         <label>에이전트 <select value={search.get("agent") || ""} onChange={event => setParams({ agent: event.target.value })}>
           <option value="">전체</option>
           {(facets.agent || []).map(row => <option key={row.value} value={row.value}>{agentLabel(row.value)} ({row.count}{truncated ? " 상한 내 표본" : ""})</option>)}

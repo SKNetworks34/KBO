@@ -16,11 +16,11 @@
 .versions button { width: 100%; white-space: normal; text-align: left; background: var(--background); color: var(--foreground); border-color: var(--border); }
 .versions button[aria-current="true"] { border-color: var(--blue); background: #eef4ff; }
 .pre { margin: 8px 0; padding: 12px; background: var(--soft); border-radius: 8px; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12px; max-height: 420px; overflow: auto; }
-.diff { width: 100%; border-collapse: collapse; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
-.diff td { padding: 2px 8px; vertical-align: top; white-space: pre-wrap; }
+.diff { width: 100%; table-layout: fixed; border-collapse: collapse; font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+.diff td { padding: 2px 8px; vertical-align: top; white-space: pre-wrap; overflow-wrap: anywhere; }
 .diff .delete { background: #fdecee; }
 .diff .insert { background: #e8f6ec; }
-.dialog { width: min(860px, calc(100% - 32px)); max-height: 90vh; overflow: auto; background: var(--background); color: var(--foreground); border-radius: 12px; padding: 20px; border: 1px solid var(--border); }
+.dialog { width: min(860px, calc(100% - 32px)); max-height: 90vh; margin: auto; overflow: auto; background: var(--background); color: var(--foreground); border-radius: 12px; padding: 20px; border: 1px solid var(--border); }
 .dialog::backdrop { background: #0f172a66; }
 .warn { padding: 12px 14px; border: 1px solid #e2c48a; border-radius: 8px; background: #fff8ea; color: #7a5410; }
 .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { fmtCost, keyBlocked, load, send, show } from "../api";
+import { failText, fmtCost, keyBlocked, load, send, show } from "../api";
 import { Table } from "../ui";
 import { DatasetForm, PURPOSES, SPLITS } from "../dataset-form";
 import { RELEASE_LABELS, VERDICT, releaseLabel, ruleLabel, toolLabel } from "@/lib/tool-labels";
@@ -63,7 +63,7 @@ export default function LlmopsEvalsPage() {
   const [judge, setJudge] = useState<Judge | null>(null);
 
   const fail = useCallback((cause: unknown) => {
-    setError(cause instanceof Error ? cause.message : "요청에 실패했어요.");
+    setError(failText(cause));
   }, []);
 
   const refresh = useCallback(async (signal?: AbortSignal) => {

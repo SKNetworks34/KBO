@@ -98,7 +98,7 @@ export function AgentsPanel({ data, from, to }: { data: Agents; from: string; to
         <summary>틀린 문항 {fmtNum(scores.wrong.length)}개</summary>
         <Table label="틀린 문항"><thead><tr><th>질문</th><th>답변 여부(정답 → 판정)</th><th>질문 종류(정답 → 판정)</th><th>코스 요청(정답 → 판정)</th></tr></thead><tbody>
           {scores.wrong.map(row => <tr key={row.id}>
-            <td>{row.question}</td>
+            <td><div className={styles.question}>{row.question}</div></td>
             <td>{row.guard ? row.guard.map(value => GUARD[value] ?? value).join(" → ") : "—"}</td>
             <td>{row.capabilities ? row.capabilities.map(names => names.map(capabilityLabel).join(", ") || "없음").join(" → ") : "—"}</td>
             <td>{row.course_request ? row.course_request.map(value => COURSES[value] ?? value).join(" → ") : "—"}</td>
