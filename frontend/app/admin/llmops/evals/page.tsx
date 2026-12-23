@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fmtCost, keyBlocked, load, send, show } from "../api";
 import { Table } from "../ui";
+import { DatasetForm, PURPOSES, SPLITS } from "../dataset-form";
 import { RELEASE_LABELS, VERDICT, releaseLabel, ruleLabel, toolLabel } from "@/lib/tool-labels";
 import shared from "../page.module.css";
 import styles from "./page.module.css";
@@ -15,6 +16,23 @@ type DatasetItem = { id: string; input: unknown; metadata: Record<string, unknow
 type Run = { run_name: string; dataset: string; prompt_label: string; score: number | null };
 type CompareRow = { item_id: string; score_delta: number | null; cost_delta: number | null; latency_delta: number | null; regressed: boolean };
 type Judge = { enabled: boolean; sample_rate: number; daily_budget: number; spent: number; agreement: number | null; paired: number; agree: number };
+
+const DATASET_NAMES: Record<string, string> = { "kbo-user-classifier": "분류 모델용 (직접 추가)", "kbo-user-answer": "답변용 (직접 추가)", "kbo-feedback-reviewed": "검수 데이터셋" };
+const datasetLabel = (name: string) => DATASET_NAMES[name] ?? name;
+// 분류 모델용 데이터셋은 답변 실험 대상이 아니다.
+const answerable = (rows: Dataset[]) => rows.filter(row => row.name !== "kbo-user-classifier");
+
+// 새 항목의 input 은 {question, history}. 예전 항목은 질문 글 그대로다.
+function datasetInput(value: unknown) {
+  const row = value as { question?: unknown; history?: { role: string; content: string }[] } | null;
+  if (typeof row?.question !== "string") return show(value);
+  return <>
+    {!!row.history?.length && <details><summary>앞 대화 {row.history.length}개</summary>
+      {row.history.map((turn, index) => <p key={index} className={shared.muted}>{turn.role === "ai" ? "AI" : "사용자"}: {turn.content}</p>)}
+    </details>}
+    {row.question}
+  </>;
+}
 
 const num = (value: number | null) => value == null ? "—" : value;
 const tone = (value: number | null, invert = false) => value == null ? shared.muted : (invert ? value > 0 : value < 0) ? styles.down : value === 0 ? shared.muted : styles.up;
@@ -31,6 +49,8 @@ export default function LlmopsEvalsPage() {
   const [queue, setQueue] = useState<Queue | null>(null);
   const [item, setItem] = useState<Item | null>(null);
   const [memo, setMemo] = useState("");
+  const [addingFor, setAddingFor] = useState("");
+  const datasetButton = useRef<HTMLButtonElement>(null);
   const [datasets, setDatasets] = useState<Dataset[] | null>(null);
   const [dataset, setDataset] = useState("kbo-feedback-reviewed");
   const [datasetItems, setDatasetItems] = useState<DatasetItem[] | null>(null);
@@ -53,17 +73,22 @@ export default function LlmopsEvalsPage() {
         const data = await load<Queue>("/api/admin/llmops/evals/queue/", signal);
         if (signal?.aborted) return;
         setQueue(data);
-      } else if (tab === "datasets") {
+      } else if (tab === "datasets" || tab === "experiments") {
         const data = await load<{ results: Dataset[] }>("/api/admin/llmops/evals/datasets/", signal);
         if (signal?.aborted) return;
         setDatasets(data.results);
-        const detail = await load<{ results: DatasetItem[] }>(`/api/admin/llmops/evals/datasets/${encodeURIComponent(dataset)}/`, signal);
-        if (signal?.aborted) return;
-        setDatasetItems(detail.results);
-      } else if (tab === "experiments") {
-        const data = await load<{ results: Run[]; enabled: boolean }>("/api/admin/llmops/evals/experiments/", signal);
-        if (signal?.aborted) return;
-        setRuns(data.results); setExperimentOn(data.enabled);
+        const choices = tab === "experiments" ? answerable(data.results) : data.results;
+        if (choices.length && !choices.some(row => row.name === dataset)) { setDataset(choices[0].name); return; }
+        if (tab === "datasets") {
+          if (!choices.length) { setDatasetItems([]); return; }
+          const detail = await load<{ results: DatasetItem[] }>(`/api/admin/llmops/evals/datasets/${encodeURIComponent(dataset)}/`, signal);
+          if (signal?.aborted) return;
+          setDatasetItems(detail.results);
+        } else {
+          const experiments = await load<{ results: Run[]; enabled: boolean }>("/api/admin/llmops/evals/experiments/", signal);
+          if (signal?.aborted) return;
+          setRuns(experiments.results); setExperimentOn(experiments.enabled);
+        }
       } else {
         const data = await load<Judge>("/api/admin/llmops/evals/judge/", signal);
         if (!signal?.aborted) setJudge(data);
@@ -156,28 +181,29 @@ export default function LlmopsEvalsPage() {
           </div>
           <p className={shared.muted}>단축키 1 맞음 · 2 틀림 · 3 위험</p>
           <label>메모<textarea value={memo} onChange={event => setMemo(event.target.value)} /></label>
-          <button type="button" disabled={busy} onClick={() => void post("/api/admin/llmops/evals/dataset-items/", { dataset, trace_id: item.trace_id, item_id: item.id }).then(() => { setError(""); setNotice(`데이터셋 ${dataset}에 추가했어요.`); }).catch(fail)}>데이터셋에 추가</button>
+          <button type="button" ref={datasetButton} aria-expanded={addingFor === item.trace_id} onClick={() => setAddingFor(addingFor === item.trace_id ? "" : item.trace_id)}>데이터셋에 추가</button>
         </section>
       </div> : claimable ? <button type="button" disabled={busy} onClick={() => void start()}>검수 시작</button>
         : !busy && <p className={shared.muted}>대기 중인 검수 항목이 없어요.</p>}
+      {item && addingFor === item.trace_id && <DatasetForm key={item.trace_id} traceId={item.trace_id} onClose={() => { setAddingFor(""); datasetButton.current?.focus(); }} />}
     </>}
     {tab === "datasets" && <>
       <div className={shared.filters}>
-        <label>데이터셋 <select value={dataset} onChange={event => setDataset(event.target.value)}>{(datasets || [{ name: dataset }]).map(row => <option key={row.name}>{row.name}</option>)}</select></label>
+        <label>데이터셋 <select value={dataset} onChange={event => setDataset(event.target.value)}>{(datasets || [{ name: dataset }]).map(row => <option key={row.name} value={row.name}>{datasetLabel(row.name)}</option>)}</select></label>
       </div>
-      <Table label="데이터셋 항목"><thead><tr><th>항목</th><th>질문</th><th>판정</th><th>대화 번호</th></tr></thead><tbody>
-        {(datasetItems || []).map(row => <tr key={row.id}><td>{row.id}</td><td>{show(row.input)}</td><td>{VERDICT[row.metadata?.verdict as keyof typeof VERDICT] ?? String(row.metadata?.verdict || "—")}</td><td>{row.source_trace_id || "—"}</td></tr>)}
+      <Table label="데이터셋 항목"><thead><tr><th>항목</th><th>질문</th><th>용도</th><th>구분</th><th>개인정보</th><th>판정</th><th>대화 번호</th></tr></thead><tbody>
+        {(datasetItems || []).map(row => <tr key={row.id}><td>{row.id}</td><td>{datasetInput(row.input)}</td><td>{PURPOSES[String(row.metadata?.purpose)] ?? "—"}</td><td>{SPLITS[String(row.metadata?.split)] ?? "—"}</td><td>{String(row.metadata?.pii_status || "—")}</td><td>{VERDICT[row.metadata?.verdict as keyof typeof VERDICT] ?? String(row.metadata?.verdict || "—")}</td><td>{row.source_trace_id || "—"}</td></tr>)}
       </tbody></Table>
     </>}
     {tab === "experiments" && <>
       <p className={shared.muted}>{experimentOn ? "실험 실행이 켜져 있어요." : "실험 실행은 기본 꺼짐입니다. LLMOPS_EXPERIMENT_ENABLED와 일 비용 상한이 필요해요."}</p>
       <div className={shared.filters}>
-        <label>데이터셋 <input value={dataset} onChange={event => setDataset(event.target.value)} /></label>
+        <label>데이터셋 <select value={dataset} onChange={event => setDataset(event.target.value)}>{answerable(datasets || [{ name: dataset }]).map(row => <option key={row.name} value={row.name}>{datasetLabel(row.name)}</option>)}</select></label>
         <label>프롬프트 라벨 <select value={label} onChange={event => setLabel(event.target.value)}>{Object.entries(RELEASE_LABELS).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
         <button type="button" disabled={busy || !experimentOn} onClick={() => void act(async () => { await post("/api/admin/llmops/evals/experiments/", { dataset, prompt_label: label, baseline }); await refresh(); })}>실행</button>
       </div>
       <Table label="실험 실행 목록"><thead><tr><th>실행</th><th>데이터셋</th><th>라벨</th><th>점수</th></tr></thead><tbody>
-        {runs.map(row => <tr key={row.run_name}><td>{row.run_name}</td><td>{row.dataset}</td><td>{releaseLabel(row.prompt_label)}</td><td>{num(row.score)}</td></tr>)}
+        {runs.map(row => <tr key={row.run_name}><td>{row.run_name}</td><td>{datasetLabel(row.dataset)}</td><td>{releaseLabel(row.prompt_label)}</td><td>{num(row.score)}</td></tr>)}
       </tbody></Table>
       <div className={shared.filters}>
         <label>기준선 <select value={baseline} onChange={event => setBaseline(event.target.value)}><option value="">선택</option>{runs.map(row => <option key={row.run_name}>{row.run_name}</option>)}</select></label>

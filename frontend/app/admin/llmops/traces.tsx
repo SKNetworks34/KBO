@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { fmtCost, fmtMs, fmtNum, fmtTime, majorSteps, messagesOf, show, userTag, type Message } from "./api";
 import { PromptName } from "./ui";
+import { DatasetForm } from "./dataset-form";
 import { VERDICT, capabilityLabel, levelLabel, nodeLabel, toolLabel, typeLabel } from "@/lib/tool-labels";
 import styles from "./page.module.css";
 
@@ -17,7 +18,7 @@ export type Node = {
 export type TraceDetail = {
   trace_id: string; question: string; latency_ms: number | null; tokens: number; cost: number;
   cost_input?: number; cost_cache?: number; cost_output?: number; cost_reasoning?: number;
-  cache_tokens: number; models?: string[]; jev_allowed?: boolean | null; capabilities?: string[]; user_id?: string | null;
+  cache_tokens: number; models?: string[]; jev_allowed?: boolean | null; capabilities?: string[]; user_id?: string | null; pii_status?: string | null;
   langfuse_url: string; tree: Node[]; answer?: string;
   scores: { id: string; name: string; value: unknown; comment?: string }[]; truncated?: boolean;
 };
@@ -206,6 +207,9 @@ export function TracePanel({ detail, onQueue, onClose, onPrev, onNext, children 
   const [all, setAll] = useState(false);
   const [picked, setPicked] = useState("");
   const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
+  const [addingFor, setAddingFor] = useState("");
+  const adding = addingFor === detail.trace_id;
+  const datasetButton = useRef<HTMLButtonElement>(null);
   const section = useRef<HTMLElement>(null);
   const head = useRef<HTMLHeadingElement>(null);
   const pane = useRef<HTMLElement>(null);
@@ -254,6 +258,7 @@ export function TracePanel({ detail, onQueue, onClose, onPrev, onNext, children 
   const origin = starts.length ? Math.min(...starts) : 0;
   const span = Math.max(1, detail.latency_ms || 1);
   const user = userTag(detail.user_id);
+  const graded = detail.scores.filter(score => score.name !== "pii_status"); // 개인정보 라벨은 따로 보인다
   const scope = <div className={styles.seg} role="group" aria-label="단계 범위">
     <button type="button" aria-pressed={!all} onClick={() => setAll(false)}>주요 단계만</button>
     <button type="button" aria-pressed={all} onClick={() => setAll(true)}>전체 ({nodes.length})</button>
@@ -269,17 +274,20 @@ export function TracePanel({ detail, onQueue, onClose, onPrev, onNext, children 
       <h2 ref={head} tabIndex={-1}>{detail.question || detail.trace_id}</h2>
       <div className={styles.actions}>
         <button type="button" onClick={() => onQueue(detail.trace_id)}>검수 대기에 추가</button>
+        <button type="button" ref={datasetButton} aria-expanded={adding} onClick={() => setAddingFor(adding ? "" : detail.trace_id)}>데이터셋에 추가</button>
         <a href={detail.langfuse_url} target="_blank" rel="noopener noreferrer">Langfuse에서 보기</a>
       </div>
     </div>
     {children}
+    {adding && <DatasetForm key={detail.trace_id} traceId={detail.trace_id} onClose={() => { setAddingFor(""); datasetButton.current?.focus(); }} />}
     <p className={styles.meta}>
       <span><span className="sr-only">응답 시간 </span>{fmtMs(detail.latency_ms)}</span>
       <span>비용 {fmtCost(detail.cost)}</span>
       <span>토큰 {fmtNum(detail.tokens)} (캐시 {fmtNum(detail.cache_tokens)})</span>
       <span>{detail.models?.join(", ") || "모델 없음"}</span>
       {user && <span>{user}</span>}
-      {!!detail.scores.length && <span>평가: {detail.scores.map(scoreText).join(", ")}</span>}
+      {!!graded.length && <span>평가: {graded.map(scoreText).join(", ")}</span>}
+      {detail.pii_status && <span>개인정보 {detail.pii_status}</span>}
     </p>
     <p className={styles.muted}>비용 내역: {costBreakdown(detail)} · 대화 번호 {detail.trace_id}{detail.truncated && " · 긴 입출력은 일부만 표시"}</p>
     <div className={styles.seg} role="group" aria-label="상세 보기">

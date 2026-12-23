@@ -10,7 +10,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone as dj_tz
 
 from llm.models import AnswerFeedback, LlmopsEvalConfig, LlmopsReviewLock
-from llm.service import langfuse_admin, langfuse_tracing, llmops_budget, prompts
+from llm.service import langfuse_admin, langfuse_tracing, llmops_budget, llmops_pii, prompts
 from llm.service.llmops_prompts import RATES
 
 log = logging.getLogger(__name__)
@@ -22,6 +22,13 @@ VERDICTS = {label for label, _ in CATEGORIES}
 RULES = ("thumbs_down", "jev_reject", "error", "slow")
 EXPERIMENT_COST_PER_ITEM = 0.05  # USD reserved per dataset item
 JUDGE_COST = 0.01  # USD reserved per judged turn
+# 사람이 고른 대화만 담는 데이터셋. 기존 59문항 파일과 섞지 않는다.
+USER_DATASETS = {"classifier": "kbo-user-classifier", "answer": "kbo-user-answer"}
+SPLITS = ("train", "test")
+COURSE_REQUESTS = ("NONE", "NEW", "EDIT")
+QUESTION_MAX = 4000
+MESSAGE_MAX = 20000  # 라벨러는 이보다 긴 글을 받지 않는다
+REQUIRED_MAX = 20
 DEFAULT_RULES = {name: {"enabled": True, "sample_rate": 1.0} for name in RULES}
 
 
@@ -372,7 +379,17 @@ def _verdict_for(lf, trace_id, queue_id):
     return None
 
 
-def add_dataset_item(user, dataset, trace_id, item_id=None, queue=None):
+def _ensure_dataset(lf, name):
+    try:
+        lf.api.datasets.get(name)
+    except Exception:
+        lf.api.datasets.create(name=name)
+
+
+def add_dataset_item(user, dataset, trace_id, item_id=None, queue=None, pii_confirmed=False, names=None):
+    """검수 판정이 있는 대화의 질문을 넣는다(sync_review_dataset). 원문 대신 가린 글만 저장한다."""
+    if pii_confirmed is not True:
+        raise LlmopsEvalError("개인정보 확인 없이는 데이터셋에 저장할 수 없어요.", 400)
     if not langfuse_admin.TRACE_ID.match(trace_id or ""):
         raise LlmopsEvalError("trace_id가 올바르지 않습니다.", 400)
     check_dataset_name(dataset)
@@ -381,23 +398,116 @@ def add_dataset_item(user, dataset, trace_id, item_id=None, queue=None):
     verdict = _verdict_for(lf, trace_id, queue.id)
     if not verdict:
         raise LlmopsEvalError("검수 판정이 있는 항목만 데이터셋에 넣을 수 있습니다.", 400)
-    try:
-        lf.api.datasets.get(dataset)
-    except Exception:
-        lf.api.datasets.create(name=dataset)
+    _ensure_dataset(lf, dataset)
     row = AnswerFeedback.objects.filter(metadata__trace_id=trace_id).order_by("-id").first()
     question = row.question if row else (langfuse_admin.trace_detail(trace_id).get("question") or "")
     meta = row.metadata if row and isinstance(row.metadata, dict) else {}
+    shown = llmops_pii.label(question, names)
     lf.api.dataset_items.create(
         dataset_name=dataset,
         id=f"reviewed-{dataset}-{trace_id}",
-        input=question,
+        input=shown["masked"],
         metadata={"verdict": verdict, "reason": getattr(row, "reason", "") if row else "",
-                  "trace_id": trace_id, "version": meta.get("version") or "", "item_id": item_id or ""},
+                  "trace_id": trace_id, "version": meta.get("version") or "", "item_id": item_id or "",
+                  "pii_status": llmops_pii.STATUS_LABELS[shown["status"]], "pii_counts": llmops_pii.counts([shown])},
         source_trace_id=trace_id,
     )
     _audit("dataset_item", user, dataset=dataset, trace_id=trace_id)
     return {"added": True, "dataset": dataset, "trace_id": trace_id, "verdict": verdict}
+
+
+def _decision(talk):
+    """trace 에 남은 분류 모델 판정을 데이터셋 정답과 같은 모양으로. 판정이 없으면 None."""
+    from llm.v2.middleware.jev_guidelines import CAPABILITIES
+    allowed, request = talk["jev_allowed"], talk["course_request"]
+    if allowed is None:
+        return None
+    return {
+        "guard": "PASS" if allowed else "NON_PASS",
+        "capabilities": [name for name in CAPABILITIES if allowed and name in talk["capabilities"]],
+        "course_request": request if allowed and request in COURSE_REQUESTS else "NONE",
+    }
+
+
+def preview_dataset_item(trace_id):
+    """저장 전 미리보기: 가린 글·표시 위치·분류 모델 판정. 원문은 돌려주지 않는다."""
+    from llm.v2.middleware.jev_guidelines import CAPABILITIES
+    _lf()
+    talk = langfuse_admin.conversation(trace_id)
+    if not talk["question"]:
+        raise LlmopsEvalError("질문이 없는 대화는 데이터셋에 넣을 수 없어요.", 400)
+    rows = [*talk["history"], {"role": "human", "content": talk["question"]}]
+    results = llmops_pii.label_many([row["content"][:MESSAGE_MAX] for row in rows])
+    shown = [{"role": row["role"], "text": result["masked"], "marks": result["spans"], "status": result["status"]}
+             for row, result in zip(rows, results)]
+    return {
+        "configured": True, "trace_id": trace_id, "question": shown[-1], "history": shown[:-1],
+        "status": llmops_pii.worst(results), "model": all(result["model"] for result in results),
+        "roster_empty": llmops_pii.roster_empty(),
+        "decision": _decision(talk), "capability_options": list(CAPABILITIES),
+    }
+
+
+def _field(value, limit, label):
+    if not isinstance(value, str) or not value.strip() or len(value) > limit:
+        raise LlmopsEvalError(f"{label} 칸을 확인해 주세요(1~{limit}자).", 400)
+    return value.strip()
+
+
+def _expected(purpose, value):
+    """사람이 적은 정답. 분류용은 evaluation/seed.json 의 guard/capabilities/course_request 모양."""
+    value = value if isinstance(value, dict) else {}
+    if purpose == "answer":
+        lines = value.get("required_content")
+        if not isinstance(lines, list) or not 1 <= len(lines) <= REQUIRED_MAX:
+            raise LlmopsEvalError(f"꼭 들어가야 할 내용을 1~{REQUIRED_MAX}개 적어 주세요.", 400)
+        return {"required_content": [_field(line, 500, "꼭 들어가야 할 내용") for line in lines]}
+    from llm.v2.middleware.jev_guidelines import CAPABILITIES
+    guard, picked, request = value.get("guard"), value.get("capabilities"), value.get("course_request")
+    if (guard not in ("PASS", "NON_PASS") or request not in COURSE_REQUESTS or not isinstance(picked, list)
+            or not all(name in CAPABILITIES for name in picked) or (guard == "NON_PASS" and (picked or request != "NONE"))):
+        raise LlmopsEvalError("분류 정답을 확인해 주세요. 거절이면 질문 종류는 비워야 해요.", 400)
+    return {"guard": guard, "capabilities": [name for name in CAPABILITIES if name in picked], "course_request": request}
+
+
+def save_dataset_item(user, data):
+    """사람이 확인한 대화를 저장한다. 받은 글은 label()로 한 번 더 가린다. 같은 대화는 덮어쓴다."""
+    from llm.v2.middleware.jev_guidelines import HISTORY_WINDOW
+    if data.get("pii_confirmed") is not True:
+        raise LlmopsEvalError("개인정보가 남아 있지 않은지 확인해야 저장할 수 있어요.", 400)
+    trace_id, purpose, split = data.get("trace_id"), data.get("purpose"), data.get("split")
+    if purpose not in ("classifier", "answer") or split not in SPLITS:
+        raise LlmopsEvalError("용도와 학습용/시험용을 골라 주세요.", 400)
+    question = _field(data.get("question"), QUESTION_MAX, "질문")
+    history = data.get("history", [])
+    if not isinstance(history, list) or len(history) > HISTORY_WINDOW or not all(
+            isinstance(row, dict) and row.get("role") in ("human", "ai") for row in history):
+        raise LlmopsEvalError(f"앞 대화는 {HISTORY_WINDOW}개까지예요.", 400)
+    contents = [_field(row.get("content"), MESSAGE_MAX, "앞 대화") for row in history]
+    expected = _expected(purpose, data.get("expected"))
+    lf = _lf()
+    talk = langfuse_admin.conversation(trace_id)  # 있는 대화인지 확인하고 모델 판정과 비교한다
+    results = llmops_pii.label_many([question, *contents, *expected.get("required_content", [])])
+    masked = [result["masked"] for result in results]
+    question, history = masked[0], [{"role": row["role"], "content": text} for row, text in zip(history, masked[1:])]
+    if purpose == "answer":
+        expected = {"required_content": masked[1 + len(history):]}
+    metadata = {
+        "source": "user-review", "purpose": purpose, "split": split, "trace_id": trace_id,
+        "pii_status": llmops_pii.STATUS_LABELS[llmops_pii.worst(results)], "pii_counts": llmops_pii.counts(results),
+        "reviewer": reviewer_hash(user),
+    }
+    if purpose == "classifier":
+        model = _decision(talk)
+        metadata["decision_changed"] = None if model is None else model != expected
+    dataset = USER_DATASETS[purpose]
+    _ensure_dataset(lf, dataset)
+    lf.api.dataset_items.create(
+        dataset_name=dataset, id=f"user-{purpose}-{trace_id}", input={"question": question, "history": history},
+        expected_output=expected, metadata=metadata, source_trace_id=trace_id,
+    )
+    _audit("dataset_item", user, dataset=dataset, trace_id=trace_id, split=split, pii_status=metadata["pii_status"])
+    return {"added": True, "dataset": dataset, "trace_id": trace_id, "pii_status": metadata["pii_status"]}
 
 
 def _prompt_for_label(lf, label):
@@ -424,19 +534,29 @@ def _usage_cost(usage):
     return round(total, 8) if usage else None
 
 
-def _run_turn(question, label, charge):
+def _experiment_input(value):
+    """데이터셋 input 은 질문 글이거나 {"question", "history": [{"role", "content"}]} 이다."""
+    if not isinstance(value, dict):
+        return value, []
+    history = value.get("history")
+    rows = [row for row in history if isinstance(row, dict)] if isinstance(history, list) else []
+    return value.get("question") or value.get("input") or value, rows
+
+
+def _run_turn(question, label, charge, history=()):
     from langchain_core.callbacks import get_usage_metadata_callback
-    from langchain_core.messages import HumanMessage
+    from langchain_core.messages import AIMessage, HumanMessage
     from llm.v2.agent.chain import get_graph
     from llm.v2.agent.common import final_text
     from llm.v2.course import evidence_memory
     # Experiments read the shared evidence cache but never write it (external tools still run: cost/quota).
     tokens = (prompts.prompt_label.set(label or "production"), evidence_memory.read_only.set(True))
     started = datetime.now(timezone.utc)
+    earlier = [(AIMessage if row.get("role") == "ai" else HumanMessage)(str(row.get("content") or "")) for row in history]
     try:
         with get_usage_metadata_callback() as usage:
             try:
-                result = get_graph().invoke({"messages": [HumanMessage(str(question or ""))]})
+                result = get_graph().invoke({"messages": [*earlier, HumanMessage(str(question or ""))]})
             finally:
                 charge(_usage_cost(usage.usage_metadata))  # spend counts even when the turn raises
     finally:
@@ -504,6 +624,8 @@ def _judged_turn(question, answer):
 def run_experiment_job(dataset, prompt_label, user=None, baseline=None, base=None):
     if not langfuse_admin.env_flag("LLMOPS_EXPERIMENT_ENABLED"):
         raise LlmopsEvalError("실험 실행이 꺼져 있습니다.", 409)
+    if dataset == USER_DATASETS["classifier"]:
+        raise LlmopsEvalError("분류 모델용 데이터셋은 답변 실험에 쓸 수 없어요.", 400)
     if baseline and base is None:
         base = _run_summary(baseline)  # before any spend: a missing baseline must fail for free
     budget = langfuse_admin.env_float("LLMOPS_EXPERIMENT_DAILY_BUDGET", 0.0)
@@ -521,11 +643,10 @@ def run_experiment_job(dataset, prompt_label, user=None, baseline=None, base=Non
         run_name = f"{dataset}:{prompt_label or 'default'}:{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
 
         def task(*, item, **kwargs):
-            question = getattr(item, "input", None)
-            if isinstance(question, dict):
-                question = question.get("question") or question.get("input") or question
+            question, history = _experiment_input(getattr(item, "input", None))
             # unpriced turns are charged at the reserved per-item amount, but reported as None
-            turn = _run_turn(question, prompt_label, lambda cost: charged.__setitem__(0, charged[0] + (per if cost is None else cost)))
+            turn = _run_turn(question, prompt_label,
+                             lambda cost: charged.__setitem__(0, charged[0] + (per if cost is None else cost)), history)
             judged = _judged_turn(str(question or ""), turn["output"])
             turn["score"] = None if judged is None else 1.0 if judged["verdict"] == "correct" else 0.0
             return turn

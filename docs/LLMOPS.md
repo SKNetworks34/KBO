@@ -70,6 +70,65 @@ docker compose -f docker-compose.langfuse.yml --env-file .env.langfuse down
 
 질문·답변 원문이 로컬 Langfuse에 저장될 수 있다. 공용/클라우드로 보내지 말고, 로컬 인스턴스와 접근 권한을 제한한다. 피드백 레코드에는 기존처럼 private 프롬프트·도구 인자를 넣지 않으며 `trace_id`만 메타데이터에 추가한다.
 
+## 개인정보 자동 라벨링
+
+대화의 질문·답변에 개인정보가 있는지 규칙과 로컬 모델로 판정해 Langfuse score `pii_status`(없음/가림/확인 필요)로 남긴다. 찾은 값은 저장하지 않고 comment에는 종류별 개수만 넣는다. LLMOps "사용자 대화" 목록과 상세에 라벨이 작게 보이고, 라벨이 없으면 아무것도 표시하지 않는다.
+
+### 라벨러 실행
+
+```bash
+python3 -m venv tools/pii-labeler/.venv
+tools/pii-labeler/.venv/bin/pip install -r tools/pii-labeler/requirements.txt
+tools/pii-labeler/.venv/bin/python tools/pii-labeler/server.py
+```
+
+torch/transformers는 `backend/requirements.txt`에 넣지 않는다. 첫 실행 때 공개 모델 `Prakani-Harness/privacy-filter-korean`(Apache-2.0)을 revision `e3706081aa61d8e49db75cd3f733bfa1ea074eb3`로 고정해 내려받는다. 앱 `.env`에 `LLMOPS_PII_URL=http://127.0.0.1:8765`를 넣는다. 원문을 보내므로 https나 사설·로컬 주소만 받는다.
+
+backend가 Docker면 컨테이너의 `127.0.0.1`은 호스트가 아니다. 라벨러를 `PII_HOST=0.0.0.0`로 띄우고 `LLMOPS_PII_URL=http://host.docker.internal:8765`를 쓸 수 있지만, 라벨러에는 인증이 없으므로 외부에 열지 않는다.
+
+| 환경변수 | 읽는 곳 | 뜻 |
+|---|---|---|
+| `LLMOPS_PII_URL` | backend | 라벨러 주소. 비우면 규칙만 쓰고 상태는 "확인 필요" |
+| `PII_MODEL`, `PII_REVISION` | 라벨러 | 다른 모델·revision |
+| `PII_HOST`, `PII_PORT` | 라벨러 | 기본 `127.0.0.1`, `8765` |
+
+### 라벨 붙이기
+
+```bash
+cd backend && python manage.py label_pii --days 1 --limit 50 --dry-run
+cd backend && python manage.py label_pii --days 1 --limit 50
+```
+
+score id가 `pii-status-<trace_id>`로 고정이라 다시 돌려도 중복되지 않는다. 라벨러에 연결할 수 없으면 아무것도 쓰지 않고 이유를 알린다. 도중에 모델 호출이 실패한 대화는 건너뛴다. 자동 일정은 넣지 않았다.
+
+### 자동과 사람의 역할
+
+- 자동: 이메일·전화·주민등록번호·카드(Luhn 확인)·차량번호·자주 붙여 넣는 비밀키는 규칙으로, 이름·주소·계좌번호·링크는 모델로 가린다. 모델이 조각낸 구간은 같은 종류가 붙어 있거나 사이가 공백·쉼표뿐이면 하나로 잇는다.
+- 야구 예외: DB의 선수·구장 이름, 구장 주소("서울 송파구 …"처럼 줄인 형태 포함), "문학구장" 같은 앱의 구장 별칭 안에 든 부분은 모델이 어떤 종류로 보든 가리지 않고 `kept`로 표시한다. 그보다 긴 부분은 가린다. 날짜는 경기 날짜와 구분할 수 없어 가리지 않고 표시만 한다.
+- 사람: "확인 필요"인 대화는 직접 본다. 모델 꺼짐·실패, 공개 이름이 있음, 점수가 낮음, 사람을 가리키는 말(이름은, 성함, 저는 …이고, 친구, 받는 사람, 예금주 등)이 있는데 가린 이름이 없음, 건강 관련 말(당뇨, 임신, 장애, 수술, 복용 등)이 있을 때다.
+
+### 대화를 데이터셋에 추가
+
+"사용자 대화" 상세나 "평가 > 검수"의 "데이터셋에 추가"를 누르면 질문과 앞 대화(최근 4개)를 가린 글과 표시 위치, 분류 모델 판정을 미리 보여 준다. 원문은 보내지 않는다. 사람이 글을 고치고 정답을 확인한 뒤 "개인정보가 남아 있지 않은지 확인했어요"를 체크해야 저장된다(서버도 검사). 저장할 때 받은 글을 다시 한 번 가린다.
+
+- 용도: 분류 모델용(`kbo-user-classifier`, 정답은 `evaluation/seed.json`과 같은 `guard`·`capabilities`·`course_request`), 답변용(`kbo-user-answer`, 정답은 꼭 들어가야 할 내용). 기존 평가 문항 파일과 섞지 않는다.
+- 구분: 학습용/시험용. metadata에 구분·개인정보 라벨·종류별 개수·검토자 해시·대화 번호·분류 판정을 고쳤는지를 남긴다. 같은 대화를 다시 저장하면 덮어쓴다.
+- 분류 모델용 데이터셋은 답변 실험 대상이 아니다.
+- API: `POST /api/admin/llmops/evals/dataset-items/preview/` `{trace_id}`, `POST /api/admin/llmops/evals/dataset-items/` `{trace_id, purpose, split, question, history, expected, pii_confirmed}`.
+
+### 한계
+
+- 규칙과 모델 모두 이름·주소 등을 놓칠 수 있다. 익명화를 보장하지 않는다.
+- 선수·구장 이름과 같은 일반인 이름은 `kept`로 남고 "확인 필요"가 된다. 선수 이름이 더 긴 일반인 이름의 일부면 그 부분은 남는다.
+- 선수 명단(`Player`)이 비어 있으면 야구 예외에서 선수 이름이 빠져 선수 이름도 가려진다. `label_pii` 출력과 데이터셋 미리보기가 "선수 명단이 비어 있어 선수 이름도 가려져요"라고 알린다.
+- 모델이 이름을 통째로 놓칠 수 있다. 단서가 있으면 "확인 필요"로만 알린다(이름을 추측해 가리지 않는다).
+- 건강 정보는 가리지 않는다. 모델에 그 종류가 없어 관련 말이 있으면 "확인 필요"로만 알린다.
+- 한국어 모델에는 비밀값 라벨이 없어, 비밀값은 규칙에 있는 키 모양만 가린다.
+- 구장 대표전화처럼 공개된 번호도 전화번호로 가린다.
+- Langfuse 원본 추적은 이메일·전화·주민등록번호만 가린다. 라벨러는 원본 추적을 바꾸지 않는다.
+
+추후: 쌓인 데이터로 해당 모델을 파인튜닝해 고도화할 예정.
+
 ## 평가 후보 내보내기
 
 👎만 JSONL로 쓴다. 각 줄 `"status": "needs-review"`. 골든/평가 정답 파일에 자동으로 넣지 않는다.
@@ -92,10 +151,10 @@ cd backend && python manage.py queue_feedback_reviews
 
 2. 검수는 Langfuse UI의 어노테이션 큐에서 사람이 한다. 앱이나 명령이 답을 채점하거나 정답을 만들지 않는다.
 
-3. 사람이 `review_verdict`를 매긴 trace만 데이터셋에 넣는다. input은 질문 스냅샷, metadata는 verdict·reason·trace_id·version이다. `expected_output`은 넣지 않는다. item id는 trace_id 기반이라 재실행해도 같은 항목을 upsert한다. 검수 안 된 항목은 넣지 않는다.
+3. 사람이 `review_verdict`를 매긴 trace만 데이터셋에 넣는다. input은 개인정보를 가린 질문, metadata는 verdict·reason·trace_id·version과 개인정보 라벨·종류별 개수다. `expected_output`은 넣지 않는다. item id는 trace_id 기반이라 재실행해도 같은 항목을 upsert한다. 검수 안 된 항목은 넣지 않는다. 질문에 개인정보가 남아 있지 않은지 확인한 뒤 `--pii-confirmed`를 붙여야 저장한다(없으면 아무것도 쓰지 않는다). 라벨러가 꺼져 있으면 이름·주소는 가려지지 않는다고 알린다.
 
 ```bash
-cd backend && python manage.py sync_review_dataset
+cd backend && python manage.py sync_review_dataset --pii-confirmed
 # 이름 변경: --queue feedback-review --dataset kbo-feedback-reviewed
 ```
 

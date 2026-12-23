@@ -35,6 +35,10 @@ test("trace explorer keeps list, url filters, saved views, keyboard, and detail 
   assert.match(traces, /obsId=\{node\.id\}/);
   assert.match(traces, /detail\.answer/);
   assert.match(traces, /rel="noopener noreferrer"/);
+  // 개인정보 라벨은 있을 때만 목록과 상세에 보이고, 평가 점수 줄에는 섞지 않는다.
+  assert.match(page, /\{row\.pii_status && <span[^\n]*>개인정보 \{row\.pii_status\}<\/span>\}/);
+  assert.match(traces, /\{detail\.pii_status && <span>개인정보 \{detail\.pii_status\}<\/span>\}/);
+  assert.match(traces, /score\.name !== "pii_status"/);
 });
 
 function apiHelpers() {

@@ -89,9 +89,10 @@
 .page .list button:focus-visible { outline-offset: -2px; }
 .list a { display: block; padding: 8px; color: var(--blue-dark); }
 .list a strong { text-decoration: underline; text-underline-offset: 3px; }
-.traceMeta { display: grid; grid-template-columns: minmax(0, 190px) 56px 72px 160px; align-items: center; justify-items: end; gap: 0 8px; color: #65758d; font-size: 13px; font-variant-numeric: tabular-nums; }
+.traceMeta { display: grid; grid-template-columns: max-content 56px 72px 160px; align-items: center; justify-items: end; gap: 0 8px; color: #65758d; font-size: 13px; font-variant-numeric: tabular-nums; }
 .chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .chip { padding: 1px 6px; border: 1px solid #dec9ce; border-radius: 4px; background: #fbf3f5; color: #853648; font-size: 12px; white-space: nowrap; }
+.quietChip { padding: 1px 6px; border: 1px solid var(--border); border-radius: 4px; color: #65758d; font-size: 12px; white-space: nowrap; }
 .userTag { color: #65758d; font-size: 12px; white-space: nowrap; }
 .more[open] { flex-basis: 100%; }
 .more summary { min-height: 44px; line-height: 44px; cursor: pointer; color: #345783; font-size: 13px; font-weight: 600; }
@@ -111,6 +112,22 @@
 .tlabel { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .actions { display: inline-flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
 .muted { color: #65758d; font-size: 13px; }
+.dataset { margin: 16px 0; padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--background); }
+.dataset form { display: grid; gap: 12px; }
+.dataset fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.dataset legend, .dataset form > label, .dataset form > div > label { color: #354359; font-size: 13px; font-weight: 600; }
+.dataset form > label, .dataset form > div > label { display: grid; gap: 6px; }
+.dataset textarea, .dataset select { width: 100%; min-height: 44px; padding: 8px 10px; border: 1px solid #cbdcf5; border-radius: 8px; font: inherit; font-weight: 400; background: var(--background); }
+.dataset select { max-width: 240px; }
+.choices { display: flex; flex-wrap: wrap; gap: 0 16px; }
+.choices label, .dataset form > label.confirm { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; }
+.dataset input[type="radio"] { width: 18px; height: 18px; accent-color: var(--blue); }
+.dataset fieldset:disabled label { color: #65758d; }
+.marked { margin: 4px 0 0; color: #52647b; font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 160px; overflow: auto; }
+.marked mark { padding: 0 2px; border: 1px solid; border-radius: 3px; }
+.marked mark[data-mark="masked"] { border-color: #dec9ce; background: #fbf3f5; color: #853648; }
+.marked mark[data-mark="kept"] { border-style: dashed; border-color: #245aca; background: #edf4ff; color: #1e4a9e; }
+.marked mark[data-mark="date"] { border-style: dotted; border-color: #65758d; background: #eef3fa; color: #354359; }
 .code { margin-left: 4px; color: #65758d; font-size: 11px; font-weight: 400; overflow-wrap: anywhere; }
 .error { padding: 14px 18px; border: 1px solid #dec9ce; border-radius: 8px; background: #fbf3f5; color: #853648; }
 .empty { padding: 32px 16px; text-align: center; border-block: 1px solid var(--border); color: #65758d; }

@@ -45,12 +45,16 @@ class LlmopsEvalDatasetDetailView(LlmopsAdminView):
         return self.handle(lambda: llmops_eval.dataset_detail(name))
 
 
+class LlmopsEvalDatasetPreviewView(LlmopsAdminView):
+    def post(self, request):
+        data = request.data if isinstance(request.data, dict) else {}
+        return self.handle(lambda: llmops_eval.preview_dataset_item(data.get("trace_id")))
+
+
 class LlmopsEvalDatasetAddView(LlmopsAdminView):
     def post(self, request):
         data = request.data if isinstance(request.data, dict) else {}
-        return self.handle(lambda: llmops_eval.add_dataset_item(
-            request.user, data.get("dataset") or "kbo-feedback-reviewed", data.get("trace_id"), data.get("item_id"),
-        ), status=201)
+        return self.handle(lambda: llmops_eval.save_dataset_item(request.user, data), status=201)
 
 
 class LlmopsEvalExperimentsView(LlmopsAdminView):
