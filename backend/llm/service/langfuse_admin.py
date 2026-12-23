@@ -800,7 +800,8 @@ def overview(params):
     generations = _metrics("observations", [{"measure": "count", "aggregation": "count"}], start, end, filters=[
         {"column": "type", "operator": "=", "value": "GENERATION", "type": "string"},
     ])
-    errors = _metrics("observations", [{"measure": "count", "aggregation": "count"}], start, end, filters=[
+    # 오류 링크의 목록(error=true)처럼 오류 단계가 있는 대화를 센다.
+    errors = _metrics("observations", [{"measure": "traceId", "aggregation": "uniq"}], start, end, filters=[
         {"column": "level", "operator": "=", "value": "ERROR", "type": "string"},
     ])
     usage_types = _metrics("observations", [{"measure": "usageByType", "aggregation": "sum"}], start, end, dimensions=[{"field": "usageType"}])
@@ -858,7 +859,7 @@ def overview(params):
         "cost": round(_num(row.get("sum_totalCost")), 8),
         "latency_p50_ms": _percentile(latencies, 50),
         "latency_p95_ms": _percentile(latencies, 95),
-        "errors": int(_num((errors[0] if errors else {}).get("count_count"))),
+        "errors": int(_num((errors[0] if errors else {}).get("uniq_traceId"))),
         "models": [
             {"model": item.get("providedModelName") or "(없음)", "cost": round(_num(item.get("sum_totalCost")), 8),
              "tokens": int(_num(item.get("sum_totalTokens"))), "calls": int(_num(item.get("count_count")))}

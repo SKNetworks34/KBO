@@ -238,6 +238,20 @@ class LlmopsAdminApiTests(TestCase):
         self.assertNotIn("pk-test", dumped)
         self.assertTrue(data["langfuse_url"].startswith("http://localhost:3100"))
 
+    def test_overview_errors_count_conversations_like_the_error_list(self):
+        _enable()
+        admin = self.member(self.admin)
+        level = (("level", "ERROR"),)  # 표본의 t3 은 오류 단계가 2개인 대화 1건
+        metrics = {("observations", (("count", "count"),), (), level): [{"count_count": 2}],
+                   ("observations", (("traceId", "uniq"),), (), level): [{"uniq_traceId": 1}]}
+        period = {"from": "2026-12-20", "to": "2026-12-21"}
+        with patch("llm.service.langfuse_admin.httpx.request",
+                   side_effect=_via_request(self._handler(self._sample(), metrics=metrics))):
+            errors = admin.get(self.path, period).data["errors"]
+            listed = admin.get("/api/admin/llmops/traces/", {**period, "error": "true"}).data["results"]
+        self.assertEqual([row["trace_id"] for row in listed], ["t3"])
+        self.assertEqual(errors, len(listed))
+
     def test_overview_series_hourly_and_daily_kst(self):
         _enable()
         admin = self.member(self.admin)
