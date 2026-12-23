@@ -1019,11 +1019,7 @@ def _tool_rows(obs):
                 cost += _usage(child)["cost"]
             stack.extend(children.get(cid, []))
         _add_span(buckets[name], row, cost=cost)
-    rows = []
-    for name in sorted(buckets, key=lambda n: (-buckets[n]["calls"], n)):
-        lat = buckets[name]["latency"]
-        rows.append({**_stat_row(name, buckets[name]), "avg_latency_ms": int(sum(lat) / len(lat)) if lat else None})
-    return rows
+    return [_stat_row(name, buckets[name]) for name in sorted(buckets, key=lambda n: (-buckets[n]["calls"], n))]
 
 
 def _course_paths(traces, obs):

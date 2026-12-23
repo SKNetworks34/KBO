@@ -504,7 +504,7 @@ class LlmopsAdminApiTests(TestCase):
         # 이름 글은 화면이 정한다. 에이전트의 평균 시간은 안 쓰고, 많이 쓴 도구는 에이전트 탭에서만 준다.
         self.assertEqual(set(agents["ask_course"]),
                          {"name", "calls", "cost", "p50_latency_ms", "p95_latency_ms", "error_rate", "cache_ratio"})
-        self.assertNotIn("label", tools["get_standings"])
+        self.assertFalse({"label", "avg_latency_ms"} & set(tools["get_standings"]))
         detail = None
         with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(self._handler(sample))):
             detail = admin.get("/api/admin/llmops/traces/t1/")
