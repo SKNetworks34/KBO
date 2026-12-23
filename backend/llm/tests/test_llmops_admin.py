@@ -121,12 +121,16 @@ class LlmopsAdminApiTests(TestCase):
                 filters = query.get("filters") or []
                 if query.get("timeDimension"):
                     self.assertEqual(query["timeDimension"], {"granularity": "hour"})
+                    if "usageByType" in measures:
+                        return _Resp(200, {"data": [
+                            {"time_dimension": "2026-12-20T15:00:00Z", "usageType": "input_cache_read", "sum_usageByType": 40},
+                        ]})
                     if filters:
                         return _Resp(200, {"data": [{"time_dimension": "2026-12-20T15:00:00Z", "count_count": 1}]})
                     return _Resp(200, {"data": [
                         {"time_dimension": "2026-12-20T14:00:00Z", "uniq_traceId": 0, "sum_totalTokens": 0, "sum_totalCost": None},
-                        {"time_dimension": "2026-12-20T15:00:00Z", "uniq_traceId": 2, "sum_totalTokens": 90, "sum_totalCost": 0.4},
-                        {"time_dimension": "2026-12-20T16:00:00Z", "uniq_traceId": 1, "sum_totalTokens": 30, "sum_totalCost": 0.1},
+                        {"time_dimension": "2026-12-20T15:00:00Z", "uniq_traceId": 2, "sum_totalTokens": 90, "sum_totalCost": 0.4, "sum_inputTokens": 80},
+                        {"time_dimension": "2026-12-20T16:00:00Z", "uniq_traceId": 1, "sum_totalTokens": 30, "sum_totalCost": 0.1, "sum_inputTokens": 20},
                     ]})
                 if view == "observations" and "usageByType" in measures:
                     return _Resp(200, {"data": [
@@ -233,6 +237,37 @@ class LlmopsAdminApiTests(TestCase):
         self.assertNotIn("p95_latency_ms", hourly[0])
         self.assertEqual([p["t"] for p in daily], ["2026-12-20T00:00:00+09:00", "2026-12-21T00:00:00+09:00"])
         self.assertEqual((daily[1]["traces"], daily[1]["cost"]), (3, 0.5))
+        self.assertEqual([p["cache_ratio"] for p in hourly], [None, 0.5, 0.0])
+        self.assertEqual([p["cache_ratio"] for p in daily], [None, 0.4])
+
+    def test_series_cache_ratio_sums_tokens_instead_of_averaging_ratios(self):
+        def metrics(view, wanted, start, end, dimensions=None, filters=None, granularity=None):
+            if filters:
+                return []
+            if dimensions:  # 15:00Z 는 90/100, 16:00Z 는 0/900. 비율 평균이면 0.45 가 된다.
+                return [{"time_dimension": "2026-12-20T15:00:00Z", "usageType": "input_cached_tokens", "sum_usageByType": 90},
+                        {"time_dimension": "2026-12-20T16:00:00Z", "usageType": "input", "sum_usageByType": 900}]
+            return [{"time_dimension": f"2026-12-20T{hour}:00:00Z", "sum_inputTokens": tokens}
+                    for hour, tokens in (("14", 0), ("15", 100), ("16", 900))]
+
+        start, end = langfuse_admin.period({"from": "2026-12-19", "to": "2026-12-22"})
+        with patch.object(langfuse_admin, "_metrics", side_effect=metrics):
+            points = langfuse_admin._series(start, end, [])
+        self.assertEqual([(p["t"][:10], p["cache_ratio"]) for p in points], [("2026-12-20", None), ("2026-12-21", 0.09)])
+
+    def test_hourly_dimension_queries_stay_within_the_row_limit(self):
+        queries = []
+
+        def fake_get(path, params):
+            queries.append(json.loads(params["query"]))
+            return {"data": []}
+
+        start, end = langfuse_admin.period({"from": "2026-11-01T00:00:00+09:00", "to": "2026-11-30T23:59:59.999+09:00"})
+        with patch("llm.service.langfuse_admin._get", side_effect=fake_get):
+            langfuse_admin._metrics("observations", [{"measure": "usageByType", "aggregation": "sum"}], start, end,
+                                    dimensions=[{"field": "usageType"}], granularity="hour")
+        self.assertEqual(len(queries), 6)  # 30일을 5일씩
+        self.assertTrue(all(query["config"]["row_limit"] <= 1000 for query in queries))
 
     def test_http_error_is_not_zeroed(self):
         _enable()

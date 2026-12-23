@@ -78,9 +78,13 @@ test("show pretty-prints JSON strings with Hangul intact and leaves plain text",
 
 test("overview keeps todo, metrics, trend, spend, tool, question type, cache and course path data", () => {
   const overview = read("../app/admin/llmops/overview.tsx");
-  for (const token of ["할 일", "추이", "돈이 쓰인 곳", "도구별 사용", "질문 종류별 허용·거절", "캐시 재사용률", "캐시 생성", "코스 직접 반환 vs 일반 경로", "모델별 호출·비용"]) {
+  for (const token of ["할 일", "추이", "돈이 쓰인 곳", "도구별 사용", "질문 종류별 허용·거절", "캐시 적중률", "캐시 생성", "코스 직접 반환 vs 일반 경로", "모델별 호출·비용"]) {
     assert.match(overview, new RegExp(token));
   }
+  // 캐시 적중률은 첫 화면 핵심 숫자 한 곳에만 있고, 추이에도 고를 수 있다.
+  assert.match(overview, /<dt>캐시 적중률<\/dt>/);
+  assert.doesNotMatch(overview, /캐시 재사용률/);
+  assert.match(overview, /label: "캐시", chart: "캐시 적중률", format: pct, pick: \(point: Series\) => point\.cache_ratio/);
   assert.match(overview, /tools \|\| \[\]\)\.filter\(row => !agentNames\.has\(row\.name\)\)/);
   assert.match(overview, /tab=traces&feedback=down&\$\{range\}/);
   assert.match(overview, /tab=traces&error=true&\$\{range\}/);
