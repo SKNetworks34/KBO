@@ -346,7 +346,7 @@ function LlmopsAdminPage() {
           <option value="">전체</option>
           <option value="down">아쉬워요 ({countOf(facets.feedback, "down") ?? "—"}{truncated ? " 상한 내 표본" : ""})</option>
         </select></label>
-        {search.get("user") && <button type="button" className={styles.clearFilters} onClick={() => { setFilter({ user: "" }); focusFilters(); }}>{userTag(search.get("user")) || "사용자"} ×</button>}
+        {search.get("user") && <button type="button" className={styles.clearFilters} aria-label={`${userTag(search.get("user")) || "사용자"} 필터 지우기`} onClick={() => { setFilter({ user: "" }); focusFilters(); }}>{userTag(search.get("user")) || "사용자"} ×</button>}
         {activeFilters > 0 && <button type="button" className={styles.clearFilters} onClick={clearFilters}>필터 지우기</button>}
         {/* 필터 값에만 맡기면 '전체'로 되돌릴 때 접혀 초점이 사라진다. */}
         <details className={styles.more} open={moreOpen || MORE.some(key => search.get(key))} onToggle={event => setMoreOpen(event.currentTarget.open)}><summary>필터 더 보기</summary><div className={styles.moreBody}>

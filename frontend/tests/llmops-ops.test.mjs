@@ -86,6 +86,12 @@ test("the anomaly chart says when only part of the records were read", async () 
   assert.doesNotMatch(await chartText(false), /일부만/);
 });
 
+test("a zero bar that lacks a median keeps the gray-bar legend", async () => {
+  const days = [{ date: "2026-12-23", value: 0, median_7d: null, anomaly: false, traces: 1 }];
+  const ops = await openOps((method, path) => path.includes("anomalies") ? { days } : { results: [] });
+  assert.match(text(expand(ops.find(node => node.type?.name === "Chart"), ["Chart"])), /회색 막대/);
+});
+
 const rule = (id, extra) => ({ id, name: `규칙 ${id}`, metric: "error_rate", period_hours: 1, threshold: 0.05, webhook_url: "https://example.com/…", cooldown_minutes: 60, enabled: true, ...extra });
 const opsServer = ({ rules = [], post = () => ({}), anomalies = () => ({ days: [] }) } = {}) => (method, path, body) =>
   method === "POST" ? post(path, body) : path.includes("/ops/rules/") ? (typeof rules === "function" ? rules() : { results: rules })

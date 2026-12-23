@@ -40,7 +40,7 @@ function Chart({ days, metric, multiplier, truncated }: { days: Day[]; metric: s
   return <>
     {cut}
     <BarChart points={points} format={value => valueText(metric, value)} label="평소 대비 추이" />
-    {days.some(day => day.value && lacks(day)) && <p className={styles.muted}>회색 막대: 비교할 기록이 부족해요</p>}
+    {days.some(lacks) && <p className={styles.muted}>회색 막대: 비교할 기록이 부족해요</p>}
     {days.some(day => day.anomaly) && <p className={styles.muted}>주황 막대: 직전 7일 중앙값의 {multiplier}배를 넘긴 날</p>}
   </>;
 }
