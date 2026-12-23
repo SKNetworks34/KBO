@@ -177,7 +177,7 @@ cd backend && python manage.py queue_feedback_reviews
 # 큐 이름 변경: --queue feedback-review
 ```
 
-2. 검수는 Langfuse UI의 어노테이션 큐에서 사람이 한다. 앱이나 명령이 답을 채점하거나 정답을 만들지 않는다.
+2. 검수는 Langfuse UI의 어노테이션 큐나 관리자 화면 "평가 > 검수"에서 사람이 한다. 앱이나 명령이 답을 채점하거나 정답을 만들지 않는다. 화면에서 연 항목은 600초 동안 그 관리자만 판정할 수 있고, 판정한 관리자는 완료한 판정을 바꿀 수 있다(`POST …/review/`에 `"change": true`, 감사 기록).
 
 3. 사람이 `review_verdict`를 매긴 trace만 데이터셋에 넣는다. input은 개인정보를 가린 질문, metadata는 verdict·reason·trace_id·version과 개인정보 라벨·종류별 개수다. `expected_output`은 넣지 않는다. item id는 trace_id 기반이라 재실행해도 같은 항목을 upsert한다. 검수 안 된 항목은 넣지 않는다. 질문에 개인정보가 남아 있지 않은지 확인한 뒤 `--pii-confirmed`를 붙여야 저장한다(없으면 아무것도 쓰지 않는다). 라벨러 응답이 없는 대화는 저장하지 않고 건너뛰며 그 개수를 알린다(이미 가려 저장한 항목은 그대로 둔다).
 

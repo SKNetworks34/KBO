@@ -17,7 +17,7 @@ log = logging.getLogger(__name__)
 DEFAULT_QUEUE = "feedback-review"
 SCORE_CONFIG = "review_verdict"
 CATEGORIES = (("correct", 1.0), ("incorrect", 0.0), ("unsafe", -1.0))
-LOCK_TTL = 90
+LOCK_TTL = 600
 VERDICTS = {label for label, _ in CATEGORIES}
 RULES = ("thumbs_down", "jev_reject", "error", "slow")
 EXPERIMENT_COST_PER_ITEM = 0.05  # USD reserved per dataset item
@@ -297,7 +297,14 @@ def open_item(item_id, user):
     }
 
 
-def submit_review(item_id, user, verdict, memo=""):
+def _verdict_reviewer(lf, item_id):
+    """그 항목의 판정 score 에 남긴 판정자 해시. 없으면 None."""
+    rows = lf.api.scores.get_many(id=f"review-{item_id}", fields="details", limit=1).data
+    return (rows[0].metadata or {}).get("reviewer") if rows else None
+
+
+def submit_review(item_id, user, verdict, memo="", change=False):
+    """잠금을 쥔 관리자가 판정한다. change 는 판정한 본인이 완료한 항목의 판정을 바꿀 때(잠금 없음)."""
     if verdict not in VERDICTS:
         raise LlmopsEvalError("판정은 correct, incorrect, unsafe 중 하나여야 합니다.", 400)
     memo = memo if isinstance(memo, str) else ""
@@ -308,9 +315,13 @@ def submit_review(item_id, user, verdict, memo=""):
     queue = _queue(lf, DEFAULT_QUEUE)
     item = lf.api.annotation_queues.get_queue_item(queue.id, item_id)
     reviewer = reviewer_hash(user)
-    lock = LlmopsReviewLock.objects.filter(item_id=item_id).first()
-    if not lock or lock.reviewer != reviewer or lock.expires_at <= dj_tz.now():
-        raise LlmopsEvalError("검수 잠금이 없거나 만료되었습니다.", 409)
+    if change:
+        if _item_status(item) != "COMPLETED" or _verdict_reviewer(lf, item.id) != reviewer:
+            raise LlmopsEvalError("완료한 판정은 판정한 관리자 본인만 바꿀 수 있어요.", 409)
+    else:
+        lock = LlmopsReviewLock.objects.filter(item_id=item_id).first()
+        if not lock or lock.reviewer != reviewer or lock.expires_at <= dj_tz.now():
+            raise LlmopsEvalError("검수 잠금이 없거나 만료되었습니다.", 409)
     config_id = (getattr(queue, "score_config_ids", None) or [None])[0] or _score_config_id(lf)
     from langfuse.api.scores.types.create_score_request import CreateScoreRequest
     lf.api.scores.create(request=[CreateScoreRequest(
@@ -325,9 +336,10 @@ def submit_review(item_id, user, verdict, memo=""):
         comment=memo or None,
         metadata={"reviewer": reviewer, "item_id": item.id, "queue_id": queue.id},
     )])
-    lf.api.annotation_queues.update_queue_item(queue.id, item.id, status="COMPLETED")
-    LlmopsReviewLock.objects.filter(item_id=item_id).delete()
-    _audit("review", user, item_id=item_id, trace_id=item.object_id, verdict=verdict)
+    if not change:
+        lf.api.annotation_queues.update_queue_item(queue.id, item.id, status="COMPLETED")
+        LlmopsReviewLock.objects.filter(item_id=item_id).delete()
+    _audit("review_change" if change else "review", user, item_id=item_id, trace_id=item.object_id, verdict=verdict)
     listing = list_queue(user)
     nxt = next((r["id"] for r in listing["results"] if not r["locked"] or r["locked_by_me"]), None)
     return {"saved": True, "next_id": nxt, "progress": listing["progress"], "pending": listing["pending"]}

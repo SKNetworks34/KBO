@@ -119,6 +119,62 @@ class LlmopsEvalApiTests(TestCase):
         self.assertEqual(created.value, "incorrect")
         client.api.annotation_queues.update_queue_item.assert_called()
 
+    def _review(self, user, status, previous_reviewer=None, **body):
+        queue = SimpleNamespace(id="q1", name="feedback-review", score_config_ids=["cfg-1"])
+        client = MagicMock()
+        client.api.annotation_queues.get_queue_item.return_value = SimpleNamespace(id="item-1", object_id="t1", status=status)
+        client.api.annotation_queues.list_queue_items.return_value = _page([])
+        client.api.scores.get_many.return_value = SimpleNamespace(data=[SimpleNamespace(
+            value="incorrect", metadata={"reviewer": previous_reviewer})] if previous_reviewer else [])
+        with patch.object(llmops_eval, "_lf", return_value=client), patch.object(llmops_eval, "_queue", return_value=queue):
+            response = self.member(user).post("/api/admin/llmops/evals/queue/item-1/review/",
+                                              {"verdict": "correct", **body}, format="json")
+        return response, client
+
+    def test_the_same_admin_changes_a_completed_verdict_without_a_lock(self):
+        _enable()
+        mine = llmops_eval.reviewer_hash(self.admin)
+        with self.assertLogs("llm.service.llmops_eval", "INFO") as logs:
+            response, client = self._review(self.admin, "COMPLETED", mine, change=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(sorted(response.data), ["next_id", "pending", "progress", "saved"])
+        created = client.api.scores.create.call_args.kwargs["request"][0]
+        self.assertEqual((created.id, created.value, created.metadata["reviewer"]), ("review-item-1", "correct", mine))
+        self.assertEqual(client.api.scores.get_many.call_args.kwargs["id"], "review-item-1")
+        client.api.annotation_queues.update_queue_item.assert_not_called()
+        self.assertIn("review_change", "\n".join(logs.output))
+
+    def test_only_the_reviewer_of_a_completed_item_can_change_it(self):
+        _enable()
+        mine = llmops_eval.reviewer_hash(self.admin)
+        for user, status, previous in ((self.other, "COMPLETED", mine), (self.admin, "PENDING", mine),
+                                       (self.admin, "COMPLETED", None)):
+            response, client = self._review(user, status, previous, change=True)
+            self.assertEqual(response.status_code, 409, (status, previous))
+            client.api.scores.create.assert_not_called()
+        response, client = self._review(self.admin, "COMPLETED", mine)  # change 없이는 지금처럼 잠금이 필요하다
+        self.assertEqual(response.status_code, 409)
+
+    def test_saving_with_an_expired_lock_is_refused(self):
+        _enable()
+        LlmopsReviewLock.objects.create(item_id="item-1", queue_id="q1", reviewer=llmops_eval.reviewer_hash(self.admin),
+                                        expires_at=timezone.now() - timedelta(seconds=1))
+        response, client = self._review(self.admin, "PENDING")
+        self.assertEqual(response.status_code, 409)
+        client.api.scores.create.assert_not_called()
+
+    def test_an_opened_item_stays_locked_for_ten_minutes(self):
+        _enable()
+        client = MagicMock()
+        client.api.annotation_queues.get_queue_item.return_value = SimpleNamespace(id="item-1", object_id="t1", status="PENDING")
+        with patch.object(llmops_eval, "_lf", return_value=client), \
+             patch.object(llmops_eval, "_queue", return_value=SimpleNamespace(id="q1", name="feedback-review")), \
+             patch.object(langfuse_admin, "trace_detail", return_value={"question": "q", "tree": []}):
+            response = self.member(self.admin).post("/api/admin/llmops/evals/queue/item-1/")
+        self.assertEqual(response.status_code, 200)
+        left = LlmopsReviewLock.objects.get(item_id="item-1").expires_at - timezone.now()
+        self.assertAlmostEqual(left.total_seconds(), 600, delta=30)
+
     def test_rules_roundtrip(self):
         _enable()
         admin = self.member(self.admin)
