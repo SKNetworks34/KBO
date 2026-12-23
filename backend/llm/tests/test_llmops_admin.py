@@ -297,6 +297,18 @@ class LlmopsAdminApiTests(TestCase):
         self.assertEqual(len(queries), 6)  # 30일을 5일씩
         self.assertTrue(all(query["config"]["row_limit"] <= 1000 for query in queries))
 
+    def test_period_starts_in_2020_or_later_and_spans_at_most_366_days(self):
+        _enable()
+        admin = self.member(self.admin)
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(self._handler([]))):
+            for bad in ({"from": "2019-12-31", "to": "2020-01-31"}, {"from": "2025-01-01", "to": "2026-01-02"}):
+                response = admin.get(self.path, bad)
+                self.assertEqual(response.status_code, 400, bad)
+                self.assertIn("366일", response.data["detail"])
+            for good in ({"from": "2020-01-01T00:00:00+09:00", "to": "2020-01-31"},
+                         {"from": "2025-01-01", "to": "2026-01-01"}):
+                self.assertEqual(admin.get(self.path, good).status_code, 200, good)
+
     def test_http_error_is_not_zeroed(self):
         _enable()
         admin = self.member(self.admin)

@@ -30,6 +30,8 @@ MAX_PAGES = 20  # ponytail: 2000 observations; raise when traces regularly excee
 IO_LIMIT = 20000
 CACHE_HIT_KEYS = ("input_cache_read", "input_cached_tokens", "cache_read_input_tokens", "cache_read")
 KST = timezone(timedelta(hours=9))
+MIN_DATE = datetime(2020, 1, 1, tzinfo=KST)
+MAX_PERIOD = timedelta(days=366)
 RECENT_LIMIT = 5  # 에이전트 탭의 최근 대화
 TIMEOUT = 10.0
 TRACE_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
@@ -134,6 +136,8 @@ def period(params):
         start = start.replace(hour=0, minute=0, second=0, microsecond=0)
     if params.get("to") and len(str(params.get("to"))) <= 10:
         end = end.replace(hour=23, minute=59, second=59, microsecond=999000)
+    if min(start, end) < MIN_DATE or end - start > MAX_PERIOD:
+        raise LangfuseAdminError("조회 기간은 2020-01-01 이후, 366일 이내여야 합니다.", 400)
     return start, end
 
 
