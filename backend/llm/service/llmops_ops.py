@@ -121,7 +121,9 @@ def parse_rule(data, current=None):
         raise OpsError("기간, 기준값, 재알림 간격이 올바르지 않습니다.") from exc
     if period_hours < 1 or period_hours > 168 or cooldown < 1 or cooldown > 10080 or not math.isfinite(threshold):
         raise OpsError("기간, 기준값, 재알림 간격이 올바르지 않습니다.")
-    if metric in RATIO_METRICS and not 0 <= threshold < 1:  # 1 이상이면 절대 울리지 않는다
+    # 예전에 저장한 1 이상 값은 지표·기준값이 그대로면 이름 바꾸기와 끄기를 막지 않는다.
+    kept = current is not None and metric == current.metric and math.isclose(threshold, current.threshold)
+    if metric in RATIO_METRICS and not kept and not 0 <= threshold < 1:  # 1 이상이면 절대 울리지 않는다
         raise OpsError("비율 기준값은 0% 이상 100% 미만이어야 합니다.")
     webhook = data.get("webhook_url") or ""
     if current and webhook in ("", _mask_url(current.webhook_url)):  # UI echoes the masked value back
@@ -145,6 +147,8 @@ def save_rule(data, rule_id=None):
     if rule_id and current is None:
         raise OpsError("규칙을 찾지 못했습니다.", 404)
     fields = parse_rule(data, current)
+    if current and fields["metric"] != current.metric and current.events.exists():  # 이력의 값은 옛 지표의 단위다
+        raise OpsError("발송 이력이 있는 규칙은 지표를 바꿀 수 없습니다. 새 규칙을 만들어 주세요.")
     if current is None:
         current = LlmopsAlertRule.objects.create(**fields)
     else:

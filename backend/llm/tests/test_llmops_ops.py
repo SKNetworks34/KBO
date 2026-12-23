@@ -99,6 +99,28 @@ class LlmopsOpsApiTests(TestCase):
         self.assertEqual(listed.status_code, 200, listed.data)
         self.assertEqual(next(row["threshold"] for row in listed.data["results"] if row["id"] == old.id), 1)
 
+    def test_old_ratio_rule_can_be_renamed_or_disabled_but_not_changed_to_a_bad_value(self):
+        old = LlmopsAlertRule.objects.create(name="옛", metric="error_rate", threshold=10, webhook_url="https://hooks.example.com/x")
+        path = f"/api/admin/llmops/ops/rules/{old.id}/"
+        admin = self.member(self.admin)
+        saved = admin.post(path, {"name": "새 이름", "metric": "error_rate", "threshold": 10, "enabled": False}, format="json")
+        self.assertEqual(saved.status_code, 200, saved.data)
+        self.assertEqual((saved.data["name"], saved.data["enabled"], saved.data["threshold"]), ("새 이름", False, 10))
+        for change in ({"threshold": 11}, {"metric": "jev_reject_rate"}):
+            self.assertEqual(admin.post(path, change, format="json").status_code, 400, change)
+
+    def test_a_rule_with_history_keeps_its_metric(self):
+        rule = LlmopsAlertRule.objects.create(name="느림", metric="p95_latency", threshold=4000, webhook_url="https://hooks.example.com/x")
+        LlmopsAlertEvent.objects.create(rule=rule, metric_value=4200, ok=False, detail="webhook HTTP 500")
+        path = f"/api/admin/llmops/ops/rules/{rule.id}/"
+        admin = self.member(self.admin)
+        refused = admin.post(path, {"metric": "error_rate", "threshold": 0.2}, format="json")
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("이력", refused.data["detail"])
+        self.assertEqual(admin.post(path, {"metric": "p95_latency", "threshold": 5000}, format="json").status_code, 200)
+        rule.events.all().delete()
+        self.assertEqual(admin.post(path, {"metric": "error_rate", "threshold": 0.2}, format="json").status_code, 200)
+
     def _handler(self, observations, scores=None, fail=None):
         scores = scores or []
 
