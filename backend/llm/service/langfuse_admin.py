@@ -610,6 +610,12 @@ def _tree(nodes):
     return roots
 
 
+def _graphs(rows):
+    """LangGraph 단계를 최상위 먼저, 그다음 이른 순으로. 하위 에이전트의 입력은 지시문이라 질문은 앞의 것에서 읽는다."""
+    return sorted((r for r in rows if r.get("name") == "LangGraph"),
+                  key=lambda r: (bool(r.get("parentObservationId")), r.get("startTime") or ""))
+
+
 def conversation(trace_id):
     """개인정보 판정·데이터셋용: 질문 전문, 앞 대화(HISTORY_WINDOW 개), 답변, 분류 모델 판정."""
     if not isinstance(trace_id, str) or not TRACE_ID.match(trace_id):
@@ -618,8 +624,7 @@ def conversation(trace_id):
     if not rows:
         raise LangfuseAdminError("해당 대화를 찾지 못했습니다.", 404)
     from llm.v2.middleware.jev_guidelines import HISTORY_WINDOW
-    graphs = sorted((r for r in rows if r.get("name") == "LangGraph"),
-                    key=lambda r: (bool(r.get("parentObservationId")), r.get("startTime") or ""))
+    graphs = _graphs(rows)
     messages = _messages(graphs[0].get("input")) if graphs else []
     asked = next((i for i in range(len(messages) - 1, -1, -1) if messages[i]["role"] == "human"), None)
     summary = group_traces(rows)[0]
@@ -673,9 +678,7 @@ def group_traces(rows, feedback=None):
                 prompts.append({"name": name, "version": version})
             if _row_course_direct(row):
                 course_direct = True
-        # 하위 에이전트의 LangGraph 입력은 지시문이다. 최상위를 먼저, 없으면 가장 이른 것을 쓴다.
-        graphs = sorted((r for r in items if r.get("name") == "LangGraph"),
-                        key=lambda r: (bool(r.get("parentObservationId")), r.get("startTime") or ""))
+        graphs = _graphs(items)
         question = _preview(graphs[0].get("input")) if graphs else ""
         if not question:
             roots = [r for r in items if not r.get("parentObservationId")]
