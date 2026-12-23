@@ -52,10 +52,13 @@ GUARD_INSTRUCTIONS = (
 )
 GUARD_CRITERIA = {
     "PASS": (
-        "KBO·야구 직관 서비스 주제(경기/순위/선수, 하이라이트·유튜브 장면 영상 검색, 구장 정보/티켓/좌석/반입/주차, "
-        "구장 주변 맛집·숙박·코스, 커뮤니티 게시글·예측 등)이거나, 인사·감사·안부처럼 "
+        "KBO·야구 직관 서비스 주제(경기/순위/선수, 하이라이트·유튜브 경기 장면 영상 검색, "
+        "구장 정보/티켓/좌석/반입/주차, 구장까지 가는 길·지하철, 구장 날씨, "
+        "구장 주변 맛집·숙박·영화관 등 들를 곳·코스, 커뮤니티 게시글·예측 등)이거나, 인사·감사·안부처럼 "
         "특정 전문 주제가 없는 가벼운 대화. 구장 편의시설(화장실·수유실·유모차 보관소·물품보관함·"
         "흡연구역·의무실 등)의 위치·이용 질문은 야구·구장이라는 말이 없어도 직관 준비로 보고 PASS. "
+        "야구 용어·약어의 뜻을 짧게 묻는 말과, 앞 대화나 화면 코스 없이 직관 일정을 빼거나 바꿔 달라는 말도 PASS. "
+        "구장은 별칭·줄임말로 불러도 같은 구장이다. "
         "링크(URL)를 주며 요약·정리·내용 확인을 부탁하는 메시지는 본문을 보기 전이라 주제를 단정할 수 없으므로 PASS"
         "(본문이 서비스와 무관하면 메인이 범위를 안내한다). 단 링크와 함께 코드 작성·투자 추천처럼 무관한 작업을 "
         "직접 요구하면 NON_PASS. 판단이 애매한 메시지도 PASS."
@@ -73,7 +76,7 @@ COURSE_REQUEST_INSTRUCTIONS = (
     "이번 질문 자체의 동작을 우선하며 최근 대화는 지시 대상이 생략된 수정/조건 답변을 이해할 때만 참고한다."
 )
 COURSE_REQUEST_CRITERIA = {
-    "NEW": "새 코스 전체 생성. '코스 짜줘/만들어줘/추천해줘', '새로/처음부터/다시 짜줘', "
+    "NEW": "직관 일정 전체를 새로 짜 달라는 요청만. '코스 짜줘/만들어줘/추천해줘', '새로/처음부터/다시 짜줘', "
            "'초밥 먹고 산책하다 구장 갈 코스 짜줘'처럼 방문 구성을 제시한 독립 요청. 기존 코스가 화면에 있어도 NEW. "
            "팀·구장을 새로 지정해 코스를 만드는 요청도 NEW. 단 기존 장소 일부만 바꾸거나 유지하라는 요청은 EDIT.",
     "EDIT": "현재 코스/조건을 이어서 수정·확인. 카페만 교체, 순서 변경, 추가/삭제, 출발지/날짜/시간/이동수단 변경, "
@@ -82,7 +85,8 @@ COURSE_REQUEST_CRITERIA = {
             "지도에서 클릭한 장소를 기준으로 '가기 전에/다녀온 뒤/먹고 난 다음 코스 짜줘'도 EDIT다. "
             "앞뒤를 동시에 요청할 수 있고 코스에 아직 담지 않은 선택 장소도 기준으로 포함한다. "
             "수동 선택한 장소가 있고 아직 구장 방문이 없는 상태에서 날짜/경기를 지정해 코스를 짜는 요청도 EDIT다. 선택 장소를 보존하며 경기 관람을 연결한다.",
-    "NONE": "코스 생성·수정과 관계없는 질문, 일반 정보 조회 또는 잡담.",
+    "NONE": "코스 생성·수정과 관계없는 질문, 일반 정보 조회 또는 잡담. 일정을 짜거나 바꿔 달라는 말 없이 "
+            "공개·공유된 코스를 찾거나, 구장까지 경로나 주변 식당·카페·산책로 한두 곳을 묻는 것도 NONE.",
 }
 
 
@@ -173,6 +177,9 @@ def classify(question: str, history=None, context=None) -> dict:
     course_request = result.choices["course_request"].choice
     if course_request not in COURSE_REQUEST_CRITERIA:
         raise ValueError(f"unexpected course request label: {course_request!r}")
+    # NEW 는 앞 대화·course_memory·화면 코스를 지운다. day_plan 이 선택 기준에 못 미치면 NEW 로 보지 않는다(EDIT 는 그대로).
+    if course_request == "NEW" and result.nouls["day_plan"].noul < 0.5:
+        course_request = "NONE"
     capabilities = [name for name in CAPABILITIES if result.nouls[name].noul >= 0.5] if guard == "PASS" else []
     return {"allowed": guard == "PASS", "capabilities": capabilities, "course_request": course_request}
 
