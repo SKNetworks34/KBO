@@ -14,7 +14,7 @@ const TABS = [
   { href: "/admin/llmops?tab=traces", id: "traces", label: "사용자 대화" },
   { href: "/admin/llmops?tab=logs", id: "logs", label: "오류 기록" },
   { href: "/admin/llmops/evals", id: "evals", label: "평가" },
-  { href: "/admin/llmops/ops", id: "ops", label: "운영" },
+  { href: "/admin/llmops/ops", id: "ops", label: "알림" },
   { href: "/admin/llmops/prompts", id: "prompts", label: "프롬프트" },
 ] as const;
 

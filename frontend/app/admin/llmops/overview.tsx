@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { dayLabel, fmtCost, fmtMs, fmtNum } from "./api";
-import { BarChart, Table, width } from "./ui";
+import { dayLabel, fmtCost, fmtMs, fmtNum, fmtUsage } from "./api";
+import { BarChart, Counts, Table, width } from "./ui";
 import { agentLabel, capabilityLabel, toolLabel } from "@/lib/tool-labels";
 import styles from "./page.module.css";
 
@@ -50,15 +50,13 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
   const agentNames = new Set(agents.map(row => row.name));
   const tools = (data.tools || []).filter(row => !agentNames.has(row.name));
   const mostCalls = Math.max(0, ...tools.map(row => row.calls));
-  // 거절한 대화는 질문 종류를 고르지 않아 "(없음)"에 모이므로 그 몫은 "답변 거절"로 부른다.
-  const kinds = data.jev_capabilities.flatMap(row => row.name !== "(없음)" ? [row]
-    : [{ name: "답변 거절", calls: row.rejected, rejected: row.rejected }, { ...row, calls: row.calls - row.rejected, rejected: 0 }].filter(item => item.calls > 0));
-  const mostAsked = Math.max(0, ...kinds.map(row => row.calls));
+  // 거절한 대화는 질문 종류를 고르지 않아, 종류는 허용한 대화만 세고 거절은 아래 한 줄로 적는다.
+  const kinds = data.jev_capabilities.map(row => ({ name: row.name, calls: row.calls - row.rejected })).filter(row => row.calls > 0);
   // 건수는 겹칠 수 있어 합치지 않는다.
   const todos = [
-    ["오류", data.errors, `/admin/llmops?tab=traces&error=true&${range}`],
     ["검수 대기", data.review_queue_pending, "/admin/llmops/evals"],
     ["아쉬워요", data.thumbs_down, `/admin/llmops?tab=traces&feedback=down&${range}`],
+    ["오류", data.errors, `/admin/llmops?tab=traces&error=true&${range}`],
   ] as const;
   const toolRow = (row: SpanStat) => <li key={row.name}>
     <span>{toolLabel(row.name)}</span>
@@ -70,9 +68,8 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
   return <>
     <section className={styles.todo} aria-label="할 일">
       {!data.traces && <p className={styles.muted}>이 기간에는 대화가 없어요.</p>}
-      <p className={styles.meta}>{todos.map(([name, count, href]) => <span key={name}>
-        {count > 0 ? <Link href={href}>{name} {fmtNum(count)}</Link> : `${name} ${fmtNum(count)}`}
-      </span>)}</p>
+      {todos.filter(([, count]) => count > 0).map(([name, count, href]) => <Link key={name} href={href} className={styles.btn}>{name} {fmtNum(count)}</Link>)}
+      {todos.filter(([, count]) => !count).map(([name]) => <span key={name} className={styles.muted}>{name} 0</span>)}
     </section>
     <dl className={styles.stats}>
       <div><dt>대화</dt><dd>{fmtNum(data.traces)}</dd></div>
@@ -98,7 +95,7 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
         {agents.map(row => <div key={row.name} className={styles.share}>
           <div><span>{agentLabel(row.name)}</span><span>{share(row.cost, spent)} · {fmtCost(row.cost)}</span></div>
           <div className={styles.bar}><span style={width(row.cost, spent)} /></div>
-          <p className={styles.muted}>호출 {fmtNum(row.calls)} · 보통 {fmtMs(row.p50_latency_ms)} · 느린 응답 {fmtMs(row.p95_latency_ms)}</p>
+          <p className={styles.muted}>{fmtUsage(row.name, row.calls)} · 보통 {fmtMs(row.p50_latency_ms)} · 느린 응답 {fmtMs(row.p95_latency_ms)}</p>
         </div>)}
       </section>
       <section aria-label="도구별 사용">
@@ -107,14 +104,10 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
         <ul className={styles.rows}>{tools.slice(0, TOOL_LIMIT).map(toolRow)}</ul>
         {tools.length > TOOL_LIMIT && <details><summary>도구 {tools.length - TOOL_LIMIT}개 더 보기</summary><ul className={styles.rows}>{tools.slice(TOOL_LIMIT).map(toolRow)}</ul></details>}
       </section>
-      <section aria-label="질문 종류별 허용·거절">
-        <div className={styles.sectionHead}><h2>질문 종류별 허용·거절</h2><Link href={`/admin/llmops?tab=classifier&${range}`}>질문 분류에서 보기</Link></div>
-        {!kinds.length && <p className={styles.muted}>판정 데이터가 없어요.</p>}
-        <ul className={styles.rows}>{kinds.map(row => <li key={row.name}>
-          <span>{capabilityLabel(row.name)}</span>
-          <div className={styles.bar}><span style={width(row.calls - row.rejected, mostAsked)} /><span className={styles.barReject} style={width(row.rejected, mostAsked)} /></div>
-          <span>허용 {fmtNum(row.calls - row.rejected)} · 거절 {fmtNum(row.rejected)}</span>
-        </li>)}</ul>
+      <section aria-label="질문 종류">
+        <div className={styles.sectionHead}><h2>질문 종류</h2><Link href={`/admin/llmops?tab=classifier&${range}`}>질문 분류에서 보기</Link></div>
+        {kinds.length ? <Counts rows={kinds} label={capabilityLabel} /> : !data.jev_total && <p className={styles.muted}>판정 데이터가 없어요.</p>}
+        {data.jev_total > 0 && <p className={styles.muted}>답변 거절 {fmtNum(data.jev_rejected)}/{fmtNum(data.jev_total)}</p>}
       </section>
     </div>
     <div className={styles.extras}>
@@ -127,9 +120,9 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
           {data.models.map(row => <tr key={row.model}><td>{row.model}</td><td>{fmtNum(row.calls)}</td><td>{fmtNum(row.tokens)}</td><td>{fmtCost(row.cost)}</td></tr>)}
         </tbody></Table>}
       </details>
-      {data.course_paths && <details><summary>코스 답변 경로</summary>
-        {!data.course_paths.direct.count && !data.course_paths.general.count ? <p className={styles.muted}>이 기간에 코스 답변이 없어요.</p> : <Table label="코스 직접 반환 vs 일반 경로"><thead><tr><th>경로</th><th>건수</th><th>보통 응답 시간</th></tr></thead><tbody>
-          <tr><td>직접 반환</td><td>{fmtNum(data.course_paths.direct.count)}</td><td>{fmtMs(data.course_paths.direct.p50_ms)}</td></tr>
+      {data.course_paths && <details><summary>코스 답변 방식</summary>
+        {!data.course_paths.direct.count && !data.course_paths.general.count ? <p className={styles.muted}>이 기간에 코스 답변이 없어요.</p> : <Table label="코스 바로 답변과 일반 답변"><thead><tr><th>방식</th><th>건수</th><th>보통 응답 시간</th></tr></thead><tbody>
+          <tr><td>바로 답변</td><td>{fmtNum(data.course_paths.direct.count)}</td><td>{fmtMs(data.course_paths.direct.p50_ms)}</td></tr>
           <tr><td>일반</td><td>{fmtNum(data.course_paths.general.count)}</td><td>{fmtMs(data.course_paths.general.p50_ms)}</td></tr>
         </tbody></Table>}
       </details>}

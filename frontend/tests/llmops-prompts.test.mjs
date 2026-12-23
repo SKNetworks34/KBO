@@ -26,6 +26,21 @@ test("prompt admin sources keep promote warning, traces link, and label-only pat
   assert.match(play, /prompts\/item\/\?name=/);
 });
 
+test("prompt screens drop controls that cannot do anything", () => {
+  const detail = read("../app/admin/llmops/prompts/detail/page.tsx");
+  const list = read("../app/admin/llmops/prompts/page.tsx");
+  const play = read("../app/admin/llmops/prompts/playground.tsx");
+  // 사용 중 버전의 '사용 중으로 적용', 버전 1개의 비교, 꺼진 시험의 실행 양식은 그리지 않는다.
+  assert.match(detail, /!current\.labels\.includes\("production"\) && <button[\s\S]{0,80}openPromote\("production"\)[^\n]*사용 중으로 적용/);
+  assert.match(detail, /data\.versions\.length > 1 && <div[\s\S]*?이전 버전[\s\S]*?새 버전/);
+  assert.match(play, /config\?\.enabled && <>\s*<div className=\{styles\.filters\}>[\s\S]*1회 실행/);
+  assert.match(play, /list\.length > 1 && <label>비교 버전/);
+  // 목록은 에이전트 소제목으로 묶고, 호출이 없으면 0 네 칸 대신 "사용 없음", 통계 기간을 적는다.
+  assert.match(list, /<th colSpan=\{8\} scope="rowgroup">/);
+  assert.match(list, /version\.calls \? [\s\S]*<td colSpan=\{4\}[^>]*>사용 없음<\/td>/);
+  assert.match(list, /통계 기간 최근/);
+});
+
 test("lineDiff marks inserted and deleted prompt lines", () => {
   const source = read("../app/admin/llmops/prompts/diff.ts");
   const compiled = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 } }).outputText;

@@ -162,14 +162,6 @@ export default function LlmopsEvalsPage() {
         <p>검수 진행 {queue.completed}/{queue.total} · 대기 {queue.pending}</p>
         <div className={styles.progress} aria-hidden="true"><span style={{ width: `${Math.round(queue.progress * 100)}%` }} /></div>
       </>}
-      <div className={styles.row} role="group" aria-labelledby="auto-queue">
-        <strong id="auto-queue" className={shared.muted}>자동 추가</strong>
-        {Object.entries(queue.rules).map(([name, rule]) =>
-          <label key={name}><input type="checkbox" checked={rule.enabled} onChange={event => {
-            const rules = { ...queue.rules, [name]: { ...rule, enabled: event.target.checked } };
-            void post("/api/admin/llmops/evals/rules/", { rules }).then(() => { setQueue({ ...queue, rules }); setNotice("규칙을 저장했어요."); }).catch(fail);
-          }} /> {ruleLabel(name)} {(rule.sample_rate * 100).toFixed(0)}%</label>)}
-      </div>
       {item ? <div className={styles.split}>
         <section ref={itemRef} tabIndex={-1} aria-label="검수 항목" className={styles.panel}>
           <h2>대화</h2>
@@ -189,9 +181,17 @@ export default function LlmopsEvalsPage() {
           <label>메모<textarea value={memo} onChange={event => setMemo(event.target.value)} /></label>
           <button type="button" ref={datasetButton} aria-expanded={addingFor === item.trace_id} onClick={() => setAddingFor(addingFor === item.trace_id ? "" : item.trace_id)}>데이터셋에 추가</button>
         </section>
-      </div> : claimable ? <button type="button" disabled={busy} onClick={() => void start()}>검수 시작</button>
+      </div> : claimable ? <button type="button" className={shared.primary} disabled={busy} onClick={() => void start()}>검수 시작</button>
         : !busy && <p className={shared.muted}>대기 중인 검수 항목이 없어요.</p>}
       {item && addingFor === item.trace_id && <DatasetForm key={item.trace_id} traceId={item.trace_id} onClose={() => { setAddingFor(""); datasetButton.current?.focus(); }} />}
+      <div className={styles.row} role="group" aria-labelledby="auto-queue">
+        <strong id="auto-queue" className={shared.muted}>자동 추가</strong>
+        {Object.entries(queue.rules).map(([name, rule]) =>
+          <label key={name}><input type="checkbox" checked={rule.enabled} onChange={event => {
+            const rules = { ...queue.rules, [name]: { ...rule, enabled: event.target.checked } };
+            void post("/api/admin/llmops/evals/rules/", { rules }).then(() => { setQueue({ ...queue, rules }); setNotice("규칙을 저장했어요."); }).catch(fail);
+          }} /> {ruleLabel(name)} {(rule.sample_rate * 100).toFixed(0)}%</label>)}
+      </div>
     </>}
     {tab === "datasets" && <>
       <div className={shared.filters}>

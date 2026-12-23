@@ -84,7 +84,7 @@ export function ClassifierPanel({ data, from, to }: { data: Classifier; from: st
       <section aria-label="질문 종류별 횟수">
         <h2>질문 종류별 횟수</h2>
         {used.length ? <Counts rows={used} label={capabilityLabel} /> : <p className={styles.muted}>고른 질문 종류가 없어요.</p>}
-        {unused.length > 0 && <details className={styles.asTable}><summary>0회 {fmtNum(unused.length)}개</summary>
+        {unused.length > 0 && <details className={styles.asTable}><summary>안 나온 종류 {fmtNum(unused.length)}개</summary>
           <p className={styles.muted}>{unused.map(row => capabilityLabel(row.name)).join(", ")}</p>
         </details>}
         <h2>코스 요청</h2>

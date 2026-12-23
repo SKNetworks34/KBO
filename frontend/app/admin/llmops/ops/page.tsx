@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/lib/api/client";
 import { alertShown, alertStored, alertUnit, dayLabel, daysAgo, failText, fmtAlert, fmtCost, fmtMs, fmtTime, kstRange, load, send, today } from "../api";
@@ -13,16 +12,13 @@ type Rule = {
 };
 type EventRow = { id: number; rule_name: string; metric: string; fired_at: string; metric_value: number | null; ok: boolean; status_code: number | null; detail: string };
 type Day = { date: string; value: number | null; median_7d: number | null; anomaly: boolean; traces: number };
-type Cluster = { label: string; size: number; trace_ids: string[]; questions: string[]; href: string };
-type Topics = { clusters: Cluster[]; method: string; count: number; cached?: boolean };
-type LoadErrors = Partial<Record<"rules" | "events" | "days" | "clusters", string>>;
+type LoadErrors = Partial<Record<"rules" | "events" | "days", string>>;
 
 const METRICS = [
   ["hourly_cost", "시간당 비용"], ["p95_latency", "느린 응답"], ["error_rate", "오류율"],
   ["thumbs_down_rate", "아쉬워요 비율"], ["jev_reject_rate", "답변 거절률"],
 ] as const;
 const ANOMALY = [["cost", "비용"], ["p95_latency", "느린 응답"], ["error_rate", "오류율"], ["thumbs_down_rate", "아쉬워요 비율"]] as const;
-const METHODS: Record<string, string> = { keyword: "단어 기준", embed: "의미 기준" };
 const metricText = (id: string) => METRICS.find(([key]) => key === id)?.[1] ?? id;
 const emptyForm = { name: "", metric: "hourly_cost", period_hours: "1", threshold: "", webhook_url: "https://", cooldown_minutes: "60", enabled: true };
 
@@ -30,7 +26,7 @@ const pctText = (value: number | null) => value == null ? "—" : `${Math.round(
 const valueText = (metric: string, value: number | null) => metric === "cost" ? fmtCost(value) : metric === "p95_latency" ? fmtMs(value) : pctText(value);
 const notConfigured = (cause: unknown) => cause instanceof ApiError && cause.status === 503;
 
-function Chart({ days, metric }: { days: Day[]; metric: string }) {
+function Chart({ days, metric, multiplier }: { days: Day[]; metric: string; multiplier: string }) {
   if (!days.length) return <p className={styles.muted}>이상 감지 데이터가 없어요.</p>;
   const lacks = (day: Day) => day.value != null && day.median_7d == null;
   const points = days.map(day => ({
@@ -40,7 +36,7 @@ function Chart({ days, metric }: { days: Day[]; metric: string }) {
   return <>
     <BarChart points={points} format={value => valueText(metric, value)} label="일별 지표와 이상 감지" />
     {days.some(day => day.value && lacks(day)) && <p className={styles.muted}>회색 막대: 비교할 기록이 부족해요</p>}
-    {days.some(day => day.anomaly) && <p className={styles.muted}>주황 막대: 직전 7일 중앙값의 배수를 넘긴 날</p>}
+    {days.some(day => day.anomaly) && <p className={styles.muted}>주황 막대: 직전 7일 중앙값의 {multiplier}배를 넘긴 날</p>}
   </>;
 }
 
@@ -64,9 +60,7 @@ export default function LlmopsOpsPage() {
   const [unconfigured, setUnconfigured] = useState(false);
   const [rules, setRules] = useState<Rule[] | null>(null);
   const [events, setEvents] = useState<EventRow[] | null>(null);
-  const [chart, setChart] = useState<{ metric: string; days: Day[] } | null>(null);
-  const [clusters, setClusters] = useState<Cluster[] | null>(null);
-  const [topicMeta, setTopicMeta] = useState("");
+  const [chart, setChart] = useState<{ metric: string; multiplier: string; days: Day[] } | null>(null);
   const [form, setForm] = useState(emptyForm);
   const [editId, setEditId] = useState<number | null>(null);
   // 0이면 입력칸을 접는다. 열 때마다 올려 첫 칸(autoFocus)이 다시 초점을 받게 한다.
@@ -78,10 +72,6 @@ export default function LlmopsOpsPage() {
     if (notConfigured(cause)) { setUnconfigured(true); return; }
     setError(failText(cause));
   }, []);
-  const showTopics = useCallback((data: Topics) => {
-    setClusters(data.clusters);
-    setTopicMeta(`${METHODS[data.method] ?? data.method} · ${data.count}건${data.cached ? " · 저장된 결과" : ""}`);
-  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -90,19 +80,16 @@ export default function LlmopsOpsPage() {
     void Promise.allSettled([
       load<{ results: Rule[] }>("/api/admin/llmops/ops/rules/", signal),
       load<{ results: EventRow[] }>("/api/admin/llmops/ops/alerts/", signal),
-      load<Topics>(`/api/admin/llmops/ops/topics/?${new URLSearchParams(kstRange(from, to))}`, signal),
-    ]).then(([ruleData, eventData, topics]) => {
+    ]).then(([ruleData, eventData]) => {
       if (signal.aborted) return;
       const reason = (result: PromiseSettledResult<unknown>) => result.status === "rejected" && !notConfigured(result.reason) ? failText(result.reason) : undefined;
       setRules(ruleData.status === "fulfilled" ? ruleData.value.results : null);
       setEvents(eventData.status === "fulfilled" ? eventData.value.results : null);
-      if (topics.status === "fulfilled") showTopics(topics.value);
-      else { setClusters(null); setTopicMeta(""); if (notConfigured(topics.reason)) setUnconfigured(true); }
-      setLoadErrors(previous => ({ ...previous, rules: reason(ruleData), events: reason(eventData), clusters: reason(topics) }));
+      setLoadErrors(previous => ({ ...previous, rules: reason(ruleData), events: reason(eventData) }));
       setLoadingLists(false);
     });
     return () => controller.abort();
-  }, [from, to, reload, showTopics]);
+  }, [reload]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -112,7 +99,7 @@ export default function LlmopsOpsPage() {
       .then(data => {
         if (signal.aborted) return;
         // 지표 이름을 값과 함께 둬서 다시 부르는 동안 다른 지표의 모양으로 보이지 않게 한다.
-        setChart({ metric, days: data.days });
+        setChart({ metric, multiplier, days: data.days });
         setLoadErrors(previous => ({ ...previous, days: undefined }));
       })
       .catch(cause => {
@@ -123,7 +110,7 @@ export default function LlmopsOpsPage() {
       })
       .finally(() => { if (!signal.aborted) setLoadingDays(false); });
     return () => controller.abort();
-  }, [query, metric, reload]);
+  }, [query, metric, multiplier, reload]);
 
   const openForm = (rule?: Rule) => {
     setEditId(rule?.id ?? null);
@@ -155,16 +142,6 @@ export default function LlmopsOpsPage() {
     finally { setSaving(false); }
   };
 
-  const refreshTopics = async () => {
-    setSaving(true); setError(""); setNotice("");
-    try {
-      const range = kstRange(from, to);
-      showTopics(await send<Topics>(`/api/admin/llmops/ops/topics/?${new URLSearchParams(range)}`, "POST", range));
-      setLoadErrors(previous => ({ ...previous, clusters: undefined })); setNotice("질문을 다시 묶었어요.");
-    } catch (cause) { fail(cause); }
-    finally { setSaving(false); }
-  };
-
   return <main>
     <PeriodControls from={from} to={to} busy={busy} onRefresh={() => setReload(value => value + 1)}
       onChange={range => { if ("from" in range) setFrom(range.from); if ("to" in range) setTo(range.to); }} />
@@ -175,19 +152,9 @@ export default function LlmopsOpsPage() {
     <h2>이상 감지</h2>
     <div className={styles.filters}>
       <label>이상 지표 <select value={metric} onChange={event => setMetric(event.target.value)}>{ANOMALY.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
-      <label>배수 <input type="number" min={1} step="any" value={multiplier} onChange={event => setMultiplier(event.target.value)} /></label>
+      <label>평소 대비(배) <input type="number" min={1} step="any" value={multiplier} onChange={event => setMultiplier(event.target.value)} /></label>
     </div>
-    {loadErrors.days ? <LoadError reason={loadErrors.days} /> : chart && <Chart days={chart.days} metric={chart.metric} />}
-
-    <h2>질문 묶음</h2>
-    <p className={styles.muted}>{topicMeta || "아쉬워요·답변 거절·오류 질문"}</p>
-    <div className={styles.actions}><button type="button" aria-disabled={busy} onClick={() => { if (!busy) void refreshTopics(); }}>다시 묶기</button></div>
-    {loadErrors.clusters ? <LoadError reason={loadErrors.clusters} /> : clusters && (!clusters.length ? <p className={styles.muted}>묶을 질문이 없어요.</p> : <ul className={styles.list}>
-      {clusters.map(cluster => <li key={cluster.label + cluster.trace_ids.join(",")}><Link href={`${cluster.href || `/admin/llmops?tab=traces&trace_ids=${cluster.trace_ids.join(",")}`}&from=${from}&to=${to}`}>
-        <strong>{cluster.label} · {cluster.size}건</strong>
-        <div className={styles.muted}>{cluster.questions.join(" / ")}</div>
-      </Link></li>)}
-    </ul>)}
+    {loadErrors.days ? <LoadError reason={loadErrors.days} /> : chart && <Chart days={chart.days} metric={chart.metric} multiplier={chart.multiplier} />}
 
     <h2>알림 규칙</h2>
     <div className={styles.actions}><button ref={createRef} type="button" aria-expanded={formOpen > 0} onClick={() => openForm()}>알림 만들기</button></div>

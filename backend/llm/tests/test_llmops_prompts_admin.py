@@ -131,6 +131,7 @@ class LlmopsPromptsAdminTests(TestCase):
         self.assertEqual(listing.status_code, 200, listing.data)
         names = [row["name"] for row in listing.data["results"]]
         self.assertEqual(names, ["kbo/main"])
+        self.assertEqual((listing.data["from"], listing.data["to"]), ("2026-12-20T00:00:00.000Z", "2026-12-21T23:59:59.999Z"))
         version = next(row for row in listing.data["results"][0]["versions"] if row["version"] == 1)
         self.assertEqual(version["calls"], 1)
         self.assertEqual(version["thumbs_down"], 1)

@@ -88,7 +88,7 @@ test("show pretty-prints JSON strings with Hangul intact and leaves plain text",
 
 test("overview keeps todo, metrics, trend, spend, tool, question type, cache and course path data", () => {
   const overview = read("../app/admin/llmops/overview.tsx");
-  for (const token of ["할 일", "추이", "에이전트별 비용", "도구별 사용", "질문 종류별 허용·거절", "캐시 적중률", "캐시 생성", "코스 직접 반환 vs 일반 경로", "모델별 호출·비용"]) {
+  for (const token of ["할 일", "추이", "에이전트별 비용", "도구별 사용", "질문 종류", "캐시 적중률", "캐시 생성", "코스 바로 답변과 일반 답변", "모델별 호출·비용"]) {
     assert.match(overview, new RegExp(token));
   }
   // 캐시 적중률은 첫 화면 핵심 숫자 한 곳에만 있고, 추이에도 고를 수 있다.
@@ -160,9 +160,9 @@ test("agents tab lists every agent, opens the costliest one and keeps prompts fo
   const words = html => html.replace(/<[^>]+>/g, " ");
   // 주소에 없거나 모르는 이름이면 비용이 가장 큰 에이전트.
   for (const picked of ["", "nobody"]) assert.match(view(picked), /aria-current="true"[^>]*><span>총괄 에이전트</);
-  assert.ok(words(view("")).includes("모델 호출 기준"));
+  assert.ok(words(view("")).includes("모델 호출 29"));
   const travel = view("ask_travel_research");
-  for (const token of ["실행 기준", "호출 2", "보통 응답 13.0초", "비용 $0.0067(18%)", "오류율 0%", "캐시 적중률 21.6%", "장소 검색", "4회", "구장 정보 조회", "잠실 맛집 알려줘", "기본 역할"]) {
+  for (const token of ["실행 2", "이 에이전트 13.0초", "보통 응답 13.0초", "비용 $0.0067(18%)", "오류율 0%", "캐시 적중률 21.6%", "장소 검색", "4회", "구장 정보 조회", "잠실 맛집 알려줘", "기본 역할"]) {
     assert.ok(words(travel).includes(token), token);
   }
   assert.match(travel, /href="\/admin\/llmops\?tab=traces&amp;trace_ids=t1&amp;open=1&amp;from=2026-12-17&amp;to=2026-12-23"/);
@@ -184,10 +184,14 @@ test("overview links only the counts above zero and keeps the cache saving next 
   const render = screen("overview");
   const view = cache_saving => render("OverviewPanel", { data: { ...data, cache_saving }, from: "2026-12-17", to: "2026-12-23" });
   const html = view(null);
-  assert.match(html, /<span>오류 0<\/span>/);
+  // 할 일은 숫자 줄보다 위의 버튼 줄이고, 0건은 링크 없는 흐린 글자로 뒤에 온다.
+  assert.match(html, /<a[^>]*href="\/admin\/llmops\/evals"[^>]*class="btn"[^>]*>검수 대기 3<\/a><a[^>]*feedback=down[^>]*>아쉬워요 2<\/a><span class="muted">오류 0<\/span>/);
   assert.doesNotMatch(html, /error=true/);
-  assert.match(html, /<a[^>]*href="\/admin\/llmops\/evals"[^>]*>검수 대기 3<\/a>/);
-  assert.match(html, /<a[^>]*feedback=down[^>]*>아쉬워요 2<\/a>/);
+  assert.ok(html.indexOf("검수 대기 3") < html.indexOf("<dt>대화</dt>"));
+  const judged = render("OverviewPanel", { data: { ...data, jev_total: 16, jev_rejected: 4, jev_capabilities: [{ name: "(없음)", calls: 6, rejected: 4 }, { name: "standings", calls: 10, rejected: 0 }] }, from: "2026-12-17", to: "2026-12-23" });
+  assert.ok(judged.includes("답변 거절 4/16"));
+  assert.match(judged, /분류 없음<\/span>.*?>2회</);
+  assert.doesNotMatch(judged, /허용 \d|거절 0/);
   assert.ok(view({ saved: -0.002, calls: 3, skipped: 1 }).includes("절감액(추정) -$0.002 · 1건 제외"));
   assert.ok(view({ saved: null, calls: 0, skipped: 2 }).includes("계산 안 함"));
   assert.doesNotMatch(html, /절감액/);
@@ -207,7 +211,7 @@ test("classifier tab shows denominators, unmeasured scores and Korean names only
   };
   const html = render("ClassifierPanel", { data, from: "2026-12-17", to: "2026-12-23" });
   const text = html.replace(/<[^>]+>/g, " ");
-  for (const token of ["아직 측정 안 함 · 정답 문항 59개", "기록 안 됨", "12/16", "4/16", "16/16", "주차·교통 0.57 · 고름", "답변 허용 0.45 · 거절", "0회 1개"]) {
+  for (const token of ["아직 측정 안 함 · 정답 문항 59개", "기록 안 됨", "12/16", "4/16", "16/16", "주차·교통 0.57 · 고름", "답변 허용 0.45 · 거절", "안 나온 종류 1개"]) {
     assert.ok(text.includes(token), token);
   }
   assert.doesNotMatch(text, /[a-z]+_[a-z]+|supervisor|NON_PASS/);

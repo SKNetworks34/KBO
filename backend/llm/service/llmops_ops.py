@@ -300,9 +300,9 @@ def anomalies(params):
     try:
         multiplier = float(params.get("multiplier") or 2)
     except (TypeError, ValueError) as exc:
-        raise OpsError("배수가 올바르지 않습니다.") from exc
+        raise OpsError("평소 대비 값이 올바르지 않습니다.") from exc
     if not math.isfinite(multiplier) or multiplier <= 1:
-        raise OpsError("배수는 1보다 커야 합니다.")
+        raise OpsError("평소 대비 값은 1보다 커야 합니다.")
     lookback = _day_start(start) - timedelta(days=7)
     traces, truncated = _window_traces(lookback, end)
     buckets = defaultdict(list)

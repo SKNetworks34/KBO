@@ -13,17 +13,23 @@ const compile = path => {
   return exports;
 };
 
-test("ops page covers alert CRUD, history, anomaly chart, and topic links", () => {
+test("alerts page keeps alert CRUD, history and anomaly chart; question clusters fold into the traces tab", () => {
   assert.match(page, /\/api\/admin\/llmops\/ops\/rules\//);
   assert.match(page, /action: "delete"/);
   assert.match(page, /\/api\/admin\/llmops\/ops\/alerts\//);
   assert.match(page, /\/api\/admin\/llmops\/ops\/anomalies\//);
-  assert.match(page, /\/api\/admin\/llmops\/ops\/topics\//);
-  assert.match(page, /cluster\.href/);
-  assert.match(page, /\/admin\/llmops\?tab=traces&trace_ids=/);
+  assert.doesNotMatch(page, /topics|질문 묶음/);
   assert.match(page, /<BarChart /);
   assert.match(read("../app/admin/llmops/ui.tsx"), /role="img"/);
   assert.equal(page.includes("LANGFUSE_SECRET"), false);
+  const clusters = read("../app/admin/llmops/clusters.tsx");
+  assert.match(clusters, /\/api\/admin\/llmops\/ops\/topics\//);
+  assert.match(clusters, /cluster\.href/);
+  assert.match(clusters, /\/admin\/llmops\?tab=traces&trace_ids=/);
+  // 묶음 제목은 첫 질문 + 나머지 건수, 처음에는 접혀 있고 펼칠 때만 부른다.
+  assert.match(clusters, /\{cluster\.questions\[0\]\}\{cluster\.size > 1 && ` 외 \$\{cluster\.size - 1\}건`\}/);
+  assert.match(clusters, /useState\(false\);[\s\S]*if \(!open\) return;/);
+  assert.match(read("../app/admin/llmops/dashboard.tsx"), /<ProblemClusters /);
 });
 
 test("alert thresholds are typed as %, seconds and dollars and stored as ratios, ms and USD", () => {

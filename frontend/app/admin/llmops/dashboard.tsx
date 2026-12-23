@@ -5,6 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ApiError } from "@/lib/api/client";
 import { AgentsPanel, type Agents } from "./agents";
 import { ClassifierPanel, type Classifier } from "./classifier";
+import { ProblemClusters } from "./clusters";
 import { daysAgo, failText, fmtCost, fmtMs, fmtTime, keyBlocked, kstRange, load, send, today, userTag } from "./api";
 import { PeriodControls, Table } from "./ui";
 import { OverviewPanel, type Overview } from "./overview";
@@ -320,7 +321,7 @@ function LlmopsAdminPage() {
         <button type="button" onClick={saveView}>보기 저장</button>
         </div></details>
       </>}
-      {tab === "logs" && <label>레벨 <select value={search.get("level") || ""} onChange={event => setParams({ level: event.target.value })}><option value="">경고·오류</option><option value="WARNING">경고</option><option value="ERROR">오류</option></select></label>}
+      {tab === "logs" && <label>구분 <select value={search.get("level") || ""} onChange={event => setParams({ level: event.target.value })}><option value="">경고·오류</option><option value="WARNING">경고</option><option value="ERROR">오류</option></select></label>}
     </div>}
     {kind === "unconfigured" && <p className={styles.error} role="alert">Langfuse가 설정되지 않았어요. 서버의 Langfuse 연결 설정을 확인해 주세요.</p>}
     {kind === "error" && <p className={styles.error} role="alert">{error}</p>}
@@ -334,6 +335,7 @@ function LlmopsAdminPage() {
       picked={search.get("agent") || ""} onPick={name => setParams({ agent: name }, { scroll: false })} />}
     {tab === "classifier" && classifier && kind !== "unconfigured" && kind !== "error" && <ClassifierPanel data={classifier} from={from} to={to} />}
     {tab === "traces" && traces && kind !== "error" && kind !== "unconfigured" && <>
+      <ProblemClusters from={from} to={to} reload={reload} hidden={opened} />
       <ul className={styles.list} hidden={opened || !traces.length}>
         {traces.map((row, index) => <li key={row.trace_id}><button type="button" ref={el => { rowRefs.current[index] = el; }} aria-current={selected === index ? "true" : undefined} aria-labelledby={`q-${row.trace_id}`} aria-describedby={`m-${row.trace_id}`} onClick={() => { setSelected(index); setPanel(true); }}>
           <strong id={`q-${row.trace_id}`}>{row.question || row.trace_id}</strong>
@@ -358,7 +360,7 @@ function LlmopsAdminPage() {
     </>}
     {moreError && <p className={styles.error} role="alert">{moreError}</p>}
     {tab === "traces" && traces && traceCursor && !opened && <button type="button" disabled={busy} onClick={() => void more("traces")}>더 보기</button>}
-    {tab === "logs" && logs && logs.length > 0 && kind !== "error" && kind !== "unconfigured" && <Table label="오류 기록"><thead><tr><th>시각</th><th>레벨</th><th>이름</th><th>메시지</th><th>대화 번호</th></tr></thead><tbody>
+    {tab === "logs" && logs && logs.length > 0 && kind !== "error" && kind !== "unconfigured" && <Table label="오류 기록"><thead><tr><th>시각</th><th>구분</th><th>이름</th><th>메시지</th><th>대화 번호</th></tr></thead><tbody>
       {logs.map(row => <tr key={row.id}><td>{fmtTime(row.start_time)}</td><td>{levelLabel(row.level)}</td><td title={row.name}>{nodeLabel(row.name)}{nodeLabel(row.name) === "내부 단계" && <small className={styles.code}>{row.name}</small>}</td><td>{row.status_message || "—"}</td><td><a href={row.langfuse_url} target="_blank" rel="noopener noreferrer">{row.trace_id}</a></td></tr>)}
     </tbody></Table>}
     {tab === "logs" && logs && logCursor && <button type="button" disabled={busy} onClick={() => void more("logs")}>더 보기</button>}

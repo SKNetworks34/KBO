@@ -26,6 +26,9 @@ const timeFormat = new Intl.DateTimeFormat("ko-KR", { timeZone: KST, dateStyle: 
 const dayFormat = new Intl.DateTimeFormat("sv-SE", { timeZone: KST });
 
 export const fmtNum = (value: number | null | undefined) => value == null ? "—" : numberFormat.format(value);
+// 총괄의 1은 모델 호출 1번, 하위 에이전트의 1은 실행 1번이라 숫자에 단위를 붙여 적는다.
+export const usageUnit = (agent: string) => agent === "supervisor" ? "모델 호출" : "실행";
+export const fmtUsage = (agent: string, count: number) => `${usageUnit(agent)} ${fmtNum(count)}`;
 export const fmtCost = (value: number | null | undefined) => value == null ? "—" : `$${costFormat.format(value)}`;
 export const fmtMs = (value: number | null | undefined) => value == null ? "—" : value >= 1000 ? `${(value / 1000).toFixed(1)}초` : `${Math.round(value)}ms`;
 export function fmtTime(value: string | null | undefined): string {

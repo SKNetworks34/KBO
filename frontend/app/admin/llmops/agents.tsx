@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { dayLabel, fmtCost, fmtMs, fmtNum, fmtTime } from "./api";
+import { dayLabel, fmtCost, fmtMs, fmtNum, fmtTime, fmtUsage, usageUnit } from "./api";
 import { pct, share } from "./overview";
 import { BarChart, Counts } from "./ui";
 import { AGENT_PROMPTS, PROMPT_LABELS, agentLabel, toolLabel } from "@/lib/tool-labels";
@@ -16,7 +16,7 @@ type Agent = {
 };
 export type Agents = { truncated: boolean; agents: Agent[] };
 
-const TRENDS = { calls: { label: "호출", format: fmtNum }, cost: { label: "비용", format: fmtCost } };
+const TRENDS = { calls: fmtNum, cost: fmtCost };
 
 // from~to(KST 날짜)를 하루씩. 기록이 없는 날은 0.
 function daily(days: Agent["days"], from: string, to: string, key: keyof typeof TRENDS) {
@@ -39,18 +39,19 @@ export function AgentsPanel({ data, from, to, picked, onPick }: { data: Agents; 
   // 주소에 없으면 비용이 가장 큰 에이전트.
   const row = data.agents.find(item => item.name === picked) ?? data.agents.reduce((best, item) => item.cost > best.cost ? item : best);
   const name = agentLabel(row.name);
+  const trendName = (key: keyof typeof TRENDS) => key === "cost" ? "비용" : usageUnit(row.name);
 
   return <div className={styles.agents}>
     <label className={styles.agentPick}>에이전트 <select value={row.name} onChange={event => onPick(event.target.value)}>
-      {data.agents.map(item => <option key={item.name} value={item.name}>{agentLabel(item.name)} · {fmtNum(item.calls)}회{item.calls ? ` · ${fmtCost(item.cost)}` : ""}</option>)}
+      {data.agents.map(item => <option key={item.name} value={item.name}>{agentLabel(item.name)} · {fmtUsage(item.name, item.calls)}{item.calls ? ` · ${fmtCost(item.cost)}` : ""}</option>)}
     </select></label>
     <div className={styles.agentList}>
-      <p className={styles.agentHead} aria-hidden="true"><span>에이전트</span><span>호출</span><span>비용</span></p>
+      <p className={styles.agentHead} aria-hidden="true"><span>에이전트</span><span>사용</span><span>비용</span></p>
       <ul className={styles.list} aria-label="에이전트">
         {data.agents.map(item => <li key={item.name}>
           <button type="button" aria-current={item.name === row.name ? "true" : undefined} className={item.calls ? undefined : styles.unused} onClick={() => onPick(item.name)}>
             <span>{agentLabel(item.name)}</span>
-            <span><span className="sr-only">호출 </span>{fmtNum(item.calls)}</span>
+            <span>{fmtUsage(item.name, item.calls)}</span>
             <span>{item.calls > 0 && <><span className="sr-only">비용 </span>{fmtCost(item.cost)}</>}</span>
           </button>
         </li>)}
@@ -58,9 +59,9 @@ export function AgentsPanel({ data, from, to, picked, onPick }: { data: Agents; 
     </div>
     <section className={styles.agentDetail} aria-label={`${name} 상세`}>
       {/* 총괄의 호출·응답 시간은 모델 호출 1번, 하위 에이전트는 실행 1번 단위라 서로 비교하지 않는다. */}
-      <h2>{name} <small className={styles.muted}>{row.name === "supervisor" ? "모델 호출 기준" : "실행 기준"}</small></h2>
+      <h2>{name}</h2>
       <p className={styles.meta}>
-        <span>호출 {fmtNum(row.calls)}</span>
+        <span>{fmtUsage(row.name, row.calls)}</span>
         {row.calls > 0 && <>
           <span>보통 응답 {fmtMs(row.p50_latency_ms)}</span>
           <span>비용 {fmtCost(row.cost)}({share(row.cost, spent)})</span>
@@ -70,19 +71,19 @@ export function AgentsPanel({ data, from, to, picked, onPick }: { data: Agents; 
       </p>
       {!row.calls ? <p className={styles.muted}>이 기간에 호출이 없어요.</p> : <>
         <div className={styles.sectionHead}>
-          <h3>날짜별 {TRENDS[trend].label}</h3>
+          <h3>날짜별 {trendName(trend)}</h3>
           <div className={styles.seg} role="group" aria-label="날짜별 지표">
-            {(Object.keys(TRENDS) as (keyof typeof TRENDS)[]).map(key => <button key={key} type="button" aria-pressed={trend === key} onClick={() => setTrend(key)}>{TRENDS[key].label}</button>)}
+            {(Object.keys(TRENDS) as (keyof typeof TRENDS)[]).map(key => <button key={key} type="button" aria-pressed={trend === key} onClick={() => setTrend(key)}>{trendName(key)}</button>)}
           </div>
         </div>
-        <BarChart points={daily(row.days, from, to, trend)} format={TRENDS[trend].format} label={`${name} 날짜별 ${TRENDS[trend].label}`} />
+        <BarChart points={daily(row.days, from, to, trend)} format={TRENDS[trend]} label={`${name} 날짜별 ${trendName(trend)}`} />
         <h3>사용한 도구</h3>
         {row.tools.length ? <Counts rows={row.tools} label={toolLabel} /> : <p className={styles.muted}>도구 호출이 없어요.</p>}
         <div className={styles.sectionHead}><h3>최근 대화</h3><Link href={`/admin/llmops?tab=traces&agent=${row.name}&${range}`}>대화 전체 보기</Link></div>
         <ul className={styles.list}>{row.recent.map(item => <li key={item.trace_id}>
           <Link href={`/admin/llmops?tab=traces&trace_ids=${encodeURIComponent(item.trace_id)}&open=1&${range}`}>
             <strong>{item.question || item.trace_id}</strong>
-            <div className={styles.muted}>{fmtTime(item.start_time)} · {fmtMs(item.latency_ms)}{item.error && <> <span className={styles.chip}>오류</span></>}</div>
+            <div className={styles.muted}>{fmtTime(item.start_time)} · 이 에이전트 {fmtMs(item.latency_ms)}{item.error && <> <span className={styles.chip}>오류</span></>}</div>
           </Link>
         </li>)}</ul>
       </>}

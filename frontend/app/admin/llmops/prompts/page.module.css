@@ -1,5 +1,5 @@
 .back { composes: back from "../page.module.css"; }
-.header { composes: header from "../page.module.css"; }
+.detailHead { composes: detailHead from "../page.module.css"; margin: 12px 0 16px; }
 .muted { composes: muted from "../page.module.css"; }
 .filters { composes: filters from "../page.module.css"; }
 .btn { composes: btn from "../page.module.css"; }
