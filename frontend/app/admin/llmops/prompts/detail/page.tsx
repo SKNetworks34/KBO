@@ -100,7 +100,7 @@ function DetailPage() {
 
   return <main>
     <Link href="/admin/llmops/prompts" className={styles.back}>← 프롬프트 목록</Link>
-    <header className={styles.header}><h2>{name || "프롬프트"}</h2><p>버전 내용, 줄 단위 diff, 라벨 승격과 롤백.</p></header>
+    <header className={styles.header}><h2>{name || "프롬프트"}</h2></header>
     {error && <p className={styles.error} role="alert">{error}</p>}
     <p role="status" aria-live="polite" className={styles.status}>{notice}</p>
     {data && current && <div className={styles.split}>
@@ -108,9 +108,9 @@ function DetailPage() {
         v{row.version} {row.labels.join(", ")} · {fmtNum(row.calls)}회
       </button></li>)}</ul>
       <section>
-        <p className={styles.muted}>{fmtTime(current.updated_at)} · {current.commit_message || "커밋 메시지 없음"} · 지연 {fmtMs(current.avg_latency_ms)} · 비용 {fmtCost(current.cost)} · 아쉬워요 {fmtNum(current.thumbs_down)}</p>
+        <p className={styles.muted}>{fmtTime(current.updated_at)} · {current.commit_message || "커밋 메시지 없음"} · 응답 시간 {fmtMs(current.avg_latency_ms)} · 비용 {fmtCost(current.cost)} · 아쉬워요 {fmtNum(current.thumbs_down)}</p>
         <div className={styles.row}>
-          <Link className={styles.btn} href={`/admin/llmops?prompt=${encodeURIComponent(name)}&version=${current.version}`}>이 버전을 쓴 추적 보기</Link>
+          <Link className={styles.btn} href={`/admin/llmops?tab=traces&prompt=${encodeURIComponent(name)}&version=${current.version}`}>이 버전을 쓴 대화 보기</Link>
           <button type="button" disabled={busy} onClick={() => void openPromote("production")}>production 승격</button>
           <button type="button" disabled={busy} onClick={() => void openPromote("staging")}>staging 승격</button>
           {data.production_version && data.production_version !== current.version && <button type="button" disabled={busy} onClick={() => void openPromote("production")}>이 버전으로 롤백</button>}

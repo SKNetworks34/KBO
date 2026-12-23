@@ -93,7 +93,7 @@ export function Playground({ name, versions, initialVersion, trace, obs }: {
       {!replay && <label>입력 <input value={input} onChange={event => setInput(event.target.value)} /></label>}
       <button type="button" disabled={busy || !config?.enabled || !canRun} onClick={() => void run()}>1회 실행</button>
     </div>
-    {!canRun && <p className={styles.warn}>프롬프트 이름이나 추적·observation이 없어 실행할 수 없습니다. 목록에서 버전을 고르거나 추적에서 여세요.</p>}
+    {!canRun && <p className={styles.warn}>프롬프트 이름이나 대화 단계가 없어 실행할 수 없어요. 목록에서 버전을 고르거나 대화 기록에서 여세요.</p>}
     {!replay && <label className={styles.stack}>변수 (한 줄에 name=value)<textarea value={varText} onChange={event => { setVarText(event.target.value); setVars({}); }} /></label>}
     {error && <p className={styles.error} role="alert">{error}</p>}
     {results && <div className={results.length > 1 ? styles.compare : undefined}>{results.map(row => <article key={String(row.version)}>

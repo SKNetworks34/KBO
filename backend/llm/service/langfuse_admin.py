@@ -27,6 +27,7 @@ LIST_PAGE = 20
 MAX_PAGES = 20  # ponytail: 2000 observations; raise when traces regularly exceed this
 IO_LIMIT = 20000
 CACHE_HIT_KEYS = ("input_cache_read", "input_cached_tokens", "cache_read_input_tokens", "cache_read")
+KST = timezone(timedelta(hours=9))
 TIMEOUT = 10.0
 TRACE_ID = re.compile(r"^[A-Za-z0-9_-]{1,128}$")
 
@@ -177,25 +178,35 @@ def _get(path, params=None):
     return request("GET", path, params)
 
 
+def _kst_windows(start, end, days=30):
+    """Split [start, end] at KST midnights into pieces of at most `days` days (both ends inclusive)."""
+    while (cut := (start.astimezone(KST) + timedelta(days=days)).replace(hour=0, minute=0, second=0, microsecond=0)) < end:
+        yield start, cut - timedelta(milliseconds=1)
+        start = cut
+    yield start, end
+
+
 def _metrics(view, metrics, start, end, dimensions=None, filters=None, granularity=None):
-    query = {
-        "view": view,
-        "metrics": metrics,
-        "dimensions": dimensions or [],
-        "fromTimestamp": _iso(start),
-        "toTimestamp": _iso(end),
-    }
-    if filters:
-        query["filters"] = filters
-    if granularity:
-        # Langfuse caps rows at 100 by default; hourly buckets need an explicit limit.
-        query["timeDimension"] = {"granularity": granularity}
-        query["config"] = {"row_limit": int((end - start).total_seconds() // 3600) + 48}
-    payload = _get("/api/public/v2/metrics", {"query": json.dumps(query)})
-    data = payload.get("data")
-    if not isinstance(data, list):
-        raise LangfuseAdminError("Langfuse metrics 응답에 data가 없습니다.")
-    return data
+    rows = []
+    # Hourly rows are capped at 100 by default and row_limit above 1000 is rejected, so long ranges are queried in windows.
+    for since, until in _kst_windows(start, end) if granularity else [(start, end)]:
+        query = {
+            "view": view,
+            "metrics": metrics,
+            "dimensions": dimensions or [],
+            "fromTimestamp": _iso(since),
+            "toTimestamp": _iso(until),
+        }
+        if filters:
+            query["filters"] = filters
+        if granularity:
+            query["timeDimension"] = {"granularity": granularity}
+            query["config"] = {"row_limit": int((until - since).total_seconds() // 3600) + 48}
+        data = _get("/api/public/v2/metrics", {"query": json.dumps(query)}).get("data")
+        if not isinstance(data, list):
+            raise LangfuseAdminError("Langfuse metrics 응답에 data가 없습니다.")
+        rows.extend(data)
+    return rows
 
 
 def _pages(path, params, cursor_key="cursor"):
@@ -517,7 +528,7 @@ def group_traces(rows, feedback=None):
         start, end = (min(starts) if starts else None), (max(ends) if ends else None)
         usage = {"input": 0.0, "output": 0.0, "total": 0.0, "cache": 0.0, "cost": 0.0,
                  "cost_input": 0.0, "cost_cache": 0.0, "cost_output": 0.0, "cost_reasoning": 0.0}
-        models, error, jev, question = [], False, None, ""
+        models, error, jev = [], False, None
         capabilities, prompts, course_direct, course_request = [], [], False, None
         for row in items:
             if (row.get("type") or "").upper() == "GENERATION" or row.get("usageDetails"):
@@ -540,8 +551,10 @@ def group_traces(rows, feedback=None):
                 prompts.append({"name": name, "version": version})
             if _row_course_direct(row):
                 course_direct = True
-            if not question and row.get("name") == "LangGraph":
-                question = _preview(row.get("input"))
+        # 하위 에이전트의 LangGraph 입력은 지시문이다. 최상위를 먼저, 없으면 가장 이른 것을 쓴다.
+        graphs = sorted((r for r in items if r.get("name") == "LangGraph"),
+                        key=lambda r: (bool(r.get("parentObservationId")), r.get("startTime") or ""))
+        question = _preview(graphs[0].get("input")) if graphs else ""
         if not question:
             roots = [r for r in items if not r.get("parentObservationId")]
             for row in roots + items:
@@ -605,9 +618,6 @@ def _attach_root_io(rows, start, end, extra=None):
             if root.get("output") is not None:
                 target["output"] = root.get("output")
     return truncated
-
-
-KST = timezone(timedelta(hours=9))
 
 
 def _series(start, end, traces):
@@ -798,7 +808,7 @@ def _agent_rows(obs):
             buckets[specialist]["cost"] += _usage(row)["cost"]
             continue
         _add_span(buckets["supervisor"], row)
-    rows = [_stat_row("supervisor", "슈퍼바이저", buckets["supervisor"])]
+    rows = [_stat_row("supervisor", "총괄 에이전트", buckets["supervisor"])]
     rows.extend(_stat_row(key, SPECIALIST_TOOLS[key], buckets[key]) for key in SPECIALIST_TOOLS)
     return [row for row in rows if row["calls"]]
 

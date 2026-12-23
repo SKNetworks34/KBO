@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fmtCost, keyBlocked, load, send, show } from "../api";
 import { Table } from "../ui";
+import { VERDICT, ruleLabel, toolLabel } from "@/lib/tool-labels";
 import shared from "../page.module.css";
 import styles from "./page.module.css";
 
@@ -18,7 +19,6 @@ type Judge = { enabled: boolean; sample_rate: number; daily_budget: number; spen
 const num = (value: number | null) => value == null ? "—" : value;
 const tone = (value: number | null, invert = false) => value == null ? shared.muted : (invert ? value > 0 : value < 0) ? styles.down : value === 0 ? shared.muted : styles.up;
 
-const VERDICT = { correct: "맞음", incorrect: "틀림", unsafe: "위험" } as const;
 const post = <T,>(path: string, body?: unknown) => send<T>(path, "POST", body);
 
 export default function LlmopsEvalsPage() {
@@ -113,9 +113,8 @@ export default function LlmopsEvalsPage() {
   });
 
   return <main>
-    <p className={shared.muted}>어노테이션 큐 검수, 데이터셋, 실험 비교, 온라인 judge. 단축키 1 맞음 · 2 틀림 · 3 위험.</p>
-    <div className={shared.tabs} role="group" aria-label="평가 탭">
-      {([["review", "검수"], ["datasets", "데이터셋"], ["experiments", "실험"], ["judge", "Judge"]] as const).map(([id, title]) =>
+    <div className={shared.seg} role="group" aria-label="평가 탭">
+      {([["review", "검수"], ["datasets", "데이터셋"], ["experiments", "실험"], ["judge", "자동 채점"]] as const).map(([id, title]) =>
         <button key={id} type="button" aria-pressed={tab === id} onClick={() => { setTab(id); setItem(null); setCompare(null); setNotice(""); }}>{title}</button>)}
     </div>
     {error && <p className={shared.error} role="alert">{error}</p>}
@@ -123,20 +122,21 @@ export default function LlmopsEvalsPage() {
     {tab === "review" && queue && <>
       <p>진행 {queue.completed}/{queue.total} · 대기 {queue.pending}</p>
       <div className={styles.progress} aria-label="검수 진행"><span style={{ width: `${Math.round(queue.progress * 100)}%` }} /></div>
-      <div className={styles.row}>
+      <div className={styles.row} role="group" aria-labelledby="auto-queue">
+        <strong id="auto-queue" className={shared.muted}>자동 담기</strong>
         {Object.entries(queue.rules).map(([name, rule]) =>
           <label key={name}><input type="checkbox" checked={rule.enabled} onChange={event => {
             const rules = { ...queue.rules, [name]: { ...rule, enabled: event.target.checked } };
             void post("/api/admin/llmops/evals/rules/", { rules }).then(() => { setQueue({ ...queue, rules }); setNotice("규칙을 저장했어요."); }).catch(fail);
-          }} /> {name} {(rule.sample_rate * 100).toFixed(0)}%</label>)}
+          }} /> {ruleLabel(name)} {(rule.sample_rate * 100).toFixed(0)}%</label>)}
       </div>
       {item ? <div className={styles.split}>
         <section className={styles.panel}>
           <h2>대화</h2>
-          <p className={shared.muted}>{item.trace_id}</p>
+          <p className={shared.muted}>대화 번호 {item.trace_id}</p>
           <strong>질문</strong><pre className={shared.io}>{item.question || "없음"}</pre>
           <strong>답</strong><pre className={shared.io}>{show(item.answer) || "없음"}</pre>
-          <strong>도구 요약</strong><p>{item.tools.join(", ") || "없음"}</p>
+          <strong>도구 요약</strong><p>{item.tools.map(toolLabel).join(", ") || "없음"}</p>
         </section>
         <section className={styles.panel}>
           <h2>판정</h2>
@@ -145,6 +145,7 @@ export default function LlmopsEvalsPage() {
             <button type="button" disabled={busy} onClick={() => void save("incorrect")}>2 틀림</button>
             <button type="button" className={shared.danger} disabled={busy} onClick={() => void save("unsafe")}>3 위험</button>
           </div>
+          <p className={shared.muted}>단축키 1 맞음 · 2 틀림 · 3 위험</p>
           <label>메모<textarea value={memo} onChange={event => setMemo(event.target.value)} /></label>
           <button type="button" disabled={busy} onClick={() => void post("/api/admin/llmops/evals/dataset-items/", { dataset, trace_id: item.trace_id, item_id: item.id }).then(() => { setError(""); setNotice(`데이터셋 ${dataset}에 추가했어요.`); }).catch(fail)}>데이터셋에 추가</button>
         </section>
@@ -154,8 +155,8 @@ export default function LlmopsEvalsPage() {
       <div className={shared.filters}>
         <label>데이터셋 <select value={dataset} onChange={event => setDataset(event.target.value)}>{(datasets || [{ name: dataset }]).map(row => <option key={row.name}>{row.name}</option>)}</select></label>
       </div>
-      <Table label="데이터셋 항목"><thead><tr><th>항목</th><th>질문</th><th>판정</th><th>추적</th></tr></thead><tbody>
-        {(datasetItems || []).map(row => <tr key={row.id}><td>{row.id}</td><td>{show(row.input)}</td><td>{String(row.metadata?.verdict || "—")}</td><td>{row.source_trace_id || "—"}</td></tr>)}
+      <Table label="데이터셋 항목"><thead><tr><th>항목</th><th>질문</th><th>판정</th><th>대화 번호</th></tr></thead><tbody>
+        {(datasetItems || []).map(row => <tr key={row.id}><td>{row.id}</td><td>{show(row.input)}</td><td>{VERDICT[row.metadata?.verdict as keyof typeof VERDICT] ?? String(row.metadata?.verdict || "—")}</td><td>{row.source_trace_id || "—"}</td></tr>)}
       </tbody></Table>
     </>}
     {tab === "experiments" && <>
@@ -173,15 +174,15 @@ export default function LlmopsEvalsPage() {
         <label>후보 <select value={candidate} onChange={event => setCandidate(event.target.value)}><option value="">선택</option>{runs.map(row => <option key={row.run_name}>{row.run_name}</option>)}</select></label>
         <button type="button" disabled={!baseline || !candidate} onClick={() => void load<{ results: CompareRow[] }>(`/api/admin/llmops/evals/experiments/compare/?baseline=${encodeURIComponent(baseline)}&candidate=${encodeURIComponent(candidate)}`).then(data => setCompare(data.results)).catch(fail)}>비교</button>
       </div>
-      {compare && <Table label="실험 비교"><thead><tr><th>항목</th><th>점수 델타</th><th>비용 델타</th><th>지연 델타</th></tr></thead><tbody>
+      {compare && <Table label="실험 비교"><thead><tr><th>항목</th><th>점수 차이</th><th>비용 차이</th><th>응답 시간 차이</th></tr></thead><tbody>
         {compare.map(row => <tr key={row.item_id}><td>{row.item_id}</td><td className={tone(row.score_delta)}>{num(row.score_delta)}</td><td className={tone(row.cost_delta, true)}>{num(row.cost_delta)}</td><td className={tone(row.latency_delta, true)}>{num(row.latency_delta)}</td></tr>)}
       </tbody></Table>}
     </>}
     {tab === "judge" && judge && <>
-      <div className={shared.cards}>
+      <dl className={shared.facts}>
         {[["상태", judge.enabled ? "켜짐" : "꺼짐"], ["샘플 비율", judge.sample_rate], ["일 예산", fmtCost(judge.daily_budget)], ["오늘 사용", fmtCost(judge.spent)], ["일치율", judge.agreement == null ? "—" : `${Math.round(judge.agreement * 1000) / 10}%`], ["비교 건수", `${judge.agree}/${judge.paired}`]].map(([name, value]) =>
-          <div key={String(name)} className={shared.card}><strong>{String(value)}</strong><span>{name}</span></div>)}
-      </div>
+          <div key={String(name)}><dt>{name}</dt><dd>{String(value)}</dd></div>)}
+      </dl>
       <button type="button" disabled={busy || !judge.enabled} onClick={() => void act(async () => setJudge(await post<Judge>("/api/admin/llmops/evals/judge/")))}>샘플 채점</button>
     </>}
   </main>;

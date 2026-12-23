@@ -129,8 +129,13 @@ class LlmopsOpsApiTests(TestCase):
         self.assertEqual(topics.status_code, 200, topics.data)
         self.assertEqual(topics.data["method"], "keyword")
         self.assertTrue(topics.data["clusters"])
-        self.assertTrue(topics.data["clusters"][0]["href"].startswith("/admin/llmops?trace_ids="))
-        self.assertTrue(LlmopsTopicCache.objects.exists())
+        self.assertTrue(topics.data["clusters"][0]["href"].startswith("/admin/llmops?tab=traces&trace_ids="))
+        cached = LlmopsTopicCache.objects.get()
+        cached.payload["clusters"][0]["href"] = "/admin/llmops?trace_ids=old"
+        cached.save()
+        again = admin.get("/api/admin/llmops/ops/topics/", {"from": "2026-12-18", "to": "2026-12-18", "limit": "10"})
+        self.assertTrue(again.data["cached"])
+        self.assertEqual(again.data["clusters"][0]["href"], topics.data["clusters"][0]["href"])
         with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(self._handler([], fail=500))):
             failed = admin.get("/api/admin/llmops/ops/anomalies/", {"from": "2026-12-17", "to": "2026-12-18"})
         self.assertEqual(failed.status_code, 502)
@@ -138,6 +143,14 @@ class LlmopsOpsApiTests(TestCase):
         self.assertIn("Langfuse HTTP 500", failed.data.get("detail", ""))
         dumped = json.dumps(anomaly.data)
         self.assertNotIn("sk-secret-test", dumped)
+
+    def test_anomaly_days_follow_kst(self):
+        _enable()
+        stamp = "2026-12-20T15:30:00.000Z"  # 2026-12-21 00:30 KST
+        observations = [_obs("a", "t", start=stamp, end=stamp)]
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(self._handler(observations, []))):
+            response = self.member(self.admin).get("/api/admin/llmops/ops/anomalies/", {"from": "2026-12-20T00:00:00+09:00", "to": "2026-12-21T23:59:59.999+09:00"})
+        self.assertEqual([(row["date"], row["traces"]) for row in response.data["days"]], [("2026-12-20", 0), ("2026-12-21", 1)])
 
     def test_unconfigured_anomalies_are_503(self):
         admin = self.member(self.admin)

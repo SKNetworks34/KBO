@@ -71,6 +71,25 @@ class LlmopsAdminApiTests(TestCase):
         client.credentials(HTTP_AUTHORIZATION=f"Bearer {AccessToken.for_user(user)}")
         return client
 
+    def test_long_range_hourly_metrics_stay_within_the_row_limit(self):
+        queries = []
+
+        def fake_get(path, params):
+            queries.append(json.loads(params["query"]))
+            return {"data": [{"time_dimension": queries[-1]["fromTimestamp"]}]}
+
+        start, end = langfuse_admin.period({"from": "2026-09-01T00:00:00+09:00", "to": "2026-11-29T23:59:59.999+09:00"})
+        with patch("llm.service.langfuse_admin._get", side_effect=fake_get):
+            rows = langfuse_admin._metrics("observations", [{"measure": "count", "aggregation": "count"}], start, end, granularity="hour")
+        self.assertEqual(len(rows), 3)
+        self.assertTrue(all(query["config"]["row_limit"] <= 1000 for query in queries))
+        self.assertEqual(
+            [(query["fromTimestamp"], query["toTimestamp"]) for query in queries],
+            [("2026-08-31T15:00:00.000Z", "2026-09-30T14:59:59.999Z"),
+             ("2026-09-30T15:00:00.000Z", "2026-10-30T14:59:59.999Z"),
+             ("2026-10-30T15:00:00.000Z", "2026-11-29T14:59:59.999Z")],
+        )
+
     def test_auth_and_unconfigured(self):
         for client in (APIClient(), self.member(self.staff)):
             self.assertIn(client.get(self.path).status_code, (401, 403))
@@ -358,6 +377,16 @@ class LlmopsAdminServiceTests(TestCase):
         jev = {"type": "GENERATION", "name": "jev_decision", "output": "allow", "children": [{"type": "GENERATION", "name": "inner", "output": "nested"}]}
         self.assertEqual(langfuse_admin.final_answer([{"type": "CHAIN", "output": None, "children": [real, jev]}]), "진짜 답")
         self.assertEqual(langfuse_admin.final_answer([{"type": "CHAIN", "output": None, "children": [jev]}]), "")
+
+    def test_question_comes_from_the_top_graph_not_a_sub_agent(self):
+        def row(oid, parent, second, text):
+            return _obs(oid, "t1", parent=parent, start=f"2026-12-20T15:00:0{second}.000Z",
+                        input=json.dumps({"messages": [{"type": "human", "content": text}]}))
+
+        sub_first = [row("sub", "tool", 1, "하위 지시문"), row("root", None, 0, "사용자 질문")]
+        self.assertEqual(langfuse_admin.group_traces(sub_first)[0]["question"], "사용자 질문")
+        no_root = [row("late", "x", 2, "나중"), row("early", "x", 1, "먼저")]
+        self.assertEqual(langfuse_admin.group_traces(no_root)[0]["question"], "먼저")
 
     def test_empty_body_success_is_empty_payload(self):
         _enable()

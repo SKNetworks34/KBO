@@ -10,7 +10,7 @@ test("prompt admin sources keep promote warning, traces link, and label-only pat
   const list = read("../app/admin/llmops/prompts/page.tsx");
   const play = read("../app/admin/llmops/prompts/playground.tsx");
   assert.match(detail, /EVALUATION_CRITERIA\.md/);
-  assert.match(detail, /\/admin\/llmops\?prompt=/);
+  assert.match(detail, /\/admin\/llmops\?tab=traces&prompt=/);
   assert.match(detail, /labels: \[preview\.label\]/);
   assert.match(detail, /version: preview\.target_version/);
   assert.match(detail, /previewSeq/);

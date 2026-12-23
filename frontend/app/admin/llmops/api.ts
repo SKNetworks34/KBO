@@ -35,6 +35,7 @@ export function fmtTime(value: string | null | undefined): string {
 // Date inputs hold KST calendar days; the backend reads date-only values as UTC days, so send explicit +09:00 bounds.
 export const kstDay = (ms: number) => dayFormat.format(ms);
 export const today = () => kstDay(Date.now());
+export const dayLabel = (date: string) => `${+date.slice(5, 7)}/${+date.slice(8, 10)}`;
 export const daysAgo = (n: number) => kstDay(Date.now() - n * 86400000);
 export const kstRange = (from: string, to: string) => ({ from: `${from}T00:00:00+09:00`, to: `${to}T23:59:59.999+09:00` });
 
