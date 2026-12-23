@@ -131,10 +131,10 @@ export function screen(file, { server = () => { throw new Error("no server"); },
   const all = () => nodes(tree).filter(item => typeof item === "object");
   const find = predicate => all().find(predicate);
   const button = label => find(node => node.type === "button" && (text(node) === label || node.props["aria-label"] === label));
-  const act = async fn => { const result = fn(); render(); await settle(); return result; };
+  const act = async fn => { fn(); render(); await settle(); };
 
   return {
-    calls, listeners, find, all, button, settle, act,
+    calls, find, all, button, act,
     get tree() { return tree; },
     get url() { return here.pathname + here.search; },
     text: () => text(tree),
@@ -147,7 +147,6 @@ export function screen(file, { server = () => { throw new Error("no server"); },
       return this.mount();
     },
     async setProps(next) { current = { ...current, ...next }; return act(() => {}); },
-    go: href => act(() => go(href)),
     click: label => act(() => {
       const found = typeof label === "string" ? button(label) : label;
       if (!found) throw new Error(`no button ${label}`);
@@ -166,7 +165,7 @@ export function screen(file, { server = () => { throw new Error("no server"); },
 
 // 응답을 나중에 풀어 주는 약속.
 export function deferred() {
-  let resolve, reject;
-  const promise = new Promise((ok, fail) => { resolve = ok; reject = fail; });
-  return { promise, resolve, reject };
+  let resolve;
+  const promise = new Promise(ok => { resolve = ok; });
+  return { promise, resolve };
 }

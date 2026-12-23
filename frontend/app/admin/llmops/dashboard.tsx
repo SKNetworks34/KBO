@@ -285,21 +285,20 @@ function LlmopsAdminPage() {
     const started = generation.current, shown = (kind === "traces" ? traces : logs)?.length ?? 0;
     setBusy(true); setMoreError("");
     try {
-      let next: string | null;
+      // 마지막 쪽이면 "더 보기"가 사라지므로 새로 받은 첫 줄로 초점을 옮긴다.
       if (kind === "traces") {
         const params = new URLSearchParams(apiQuery); params.set("cursor", cursor);
         const data = await load<{ results: TraceRow[]; next_cursor: string | null; truncated: boolean }>(`/api/admin/llmops/traces/?${params}`, new AbortController().signal);
         if (started !== generation.current) return; // 그 사이 필터나 기간이 바뀌었다
         setTraces(rows => [...(rows || []), ...data.results]); setTraceCursor(data.next_cursor); setTruncated(flag => flag || data.truncated);
-        next = data.next_cursor;
+        if (!data.next_cursor) focusRow.current = shown;
       } else {
         const params = new URLSearchParams({ ...kstRange(from, to), level, cursor });
         const data = await load<{ results: LogRow[]; next_cursor: string | null; truncated: boolean }>(`/api/admin/llmops/logs/?${params}`, new AbortController().signal);
         if (started !== generation.current) return;
         setLogs(rows => [...(rows || []), ...data.results]); setLogCursor(data.next_cursor); setTruncated(flag => flag || data.truncated);
-        next = data.next_cursor;
+        if (!data.next_cursor) focusRow.current = shown;
       }
-      if (!next) focusRow.current = shown; // "더 보기"가 사라지므로 새로 받은 첫 줄로 옮긴다
     } catch (cause) { if (started === generation.current) setMoreError(failText(cause)); }
     finally { if (started === generation.current) setBusy(false); }
   };
