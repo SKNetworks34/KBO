@@ -56,6 +56,9 @@ PERSON_CUE = re.compile(
 )
 # 모델에는 건강 정보 라벨이 없다. 가리지 않고 사람이 보게만 한다.
 HEALTH_CUE = re.compile("당뇨|고혈압|임신|장애|수술|복용|진단|알레르기|우울증|공황|천식|투병")
+# 날짜는 가리지 않지만, 생일을 말하는 글에 날짜가 있으면 사람이 본다. 모델이 날짜를 놓쳐도 흔한 모양은 잡는다.
+BIRTH_CUE = re.compile("생일|생년월일|태어")
+DATE = re.compile(r"\d{1,2}\s*월\s*\d{1,2}|\d{2}\s*년|\d{2,4}[./-]\d{1,2}[./-]\d{1,2}|(?<!\d)(?:\d{6}|\d{8})(?!\d)")
 RULES = (
     ("이메일", langfuse_tracing._EMAIL),
     ("주민등록번호", langfuse_tracing._RRN),
@@ -161,6 +164,15 @@ def _join(text, spans):
     return joined
 
 
+def _digits_around(text, start, end):
+    """구간을 양옆에 이어진 숫자·하이픈·공백까지 넓혀 센 숫자 개수. 모델이 번호를 조각내도 함께 센다."""
+    while start and text[start - 1] in "0123456789- ":
+        start -= 1
+    while end < len(text) and text[end] in "0123456789- ":
+        end += 1
+    return sum(char.isdigit() for char in text[start:end])
+
+
 def _outside(text, spans, cuts):
     """cuts(겹치지 않고 정렬된 구간)를 뺀 나머지 중 글자·숫자가 있는 조각만. 앞뒤 공백·쉼표는 덜어낸다."""
     out = []
@@ -209,7 +221,9 @@ def _label(text, model_spans, names):
     tokens = [(m.start(), m.end(), PLACEHOLDERS.get(m[1], m[1])) for m in TOKEN.finditer(text)]
     hits = [(m.start(), m.end(), kind, 1.0) for kind, pattern in RULES for m in pattern.finditer(text)
             if kind != "카드번호" or _luhn(m[0])]
-    pieces = _join(text, model_spans or [])
+    # 숫자가 8자리 미만이면 계좌번호가 아니다(모델이 "1위(75승 60패" 같은 승패 기록을 계좌로 본다).
+    pieces = [piece for piece in _join(text, model_spans or [])
+              if piece[2] != "계좌번호" or _digits_around(text, *piece[:2]) >= 8]
     public = _public(text, names) if pieces else []
     kept, dates = [], []
     for start, end, kind, score in pieces:
@@ -241,9 +255,10 @@ def _label(text, model_spans, names):
         cursor = end
     out.append(text[cursor:])
     missed_name = PERSON_CUE.search(text) and "이름" not in {kind for _, _, kind, *_ in [*masked, *tokens]}
+    birthday = BIRTH_CUE.search(text) and ("날짜" in {piece[2] for piece in pieces} or DATE.search(text))
     # 모델이 없거나 실패했으면 절대 "없음"이 아니다.
     if (model_spans is None or kept or any(score < LOW_SCORE for *_, score in masked)
-            or missed_name or HEALTH_CUE.search(text)):
+            or missed_name or birthday or HEALTH_CUE.search(text)):
         status = "check"
     else:
         status = "masked" if masked or tokens else "none"

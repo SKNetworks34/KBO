@@ -198,10 +198,22 @@ class LabelTests(EnvTestCase):
         result = llmops_pii.label("생일 1990년 3월 2일")
         self.assertEqual(result["masked"], "생일 1990년 3월 2일")
         self.assertEqual([(s["kind"], s["mark"]) for s in result["spans"]], [("날짜", "date")])
-        self.assertEqual(result["status"], "none")
+        self.assertEqual(result["status"], "check")  # 생일은 사람이 본다
+        self.assertEqual(llmops_pii.label("1990년 3월 2일 경기 결과")["status"], "none")
+        for text in ("생년월일 900302 확인", "3월 2일에 태어났어", "내 생일 1990.03.02"):
+            self.assertEqual(llmops_pii.label(text)["status"], "check", text)  # 모델이 날짜를 놓쳐도
+        self.assertEqual(llmops_pii.label("생일 축하 노래 알려줘")["status"], "none")
         self.model({"홍길동": ("private_person", 0.4), "뭔가": ("new_label", 0.99)})
         self.assertEqual(llmops_pii.label("홍길동")["status"], "check")
         self.assertEqual(llmops_pii.label("뭔가")["masked"], "[비밀값]")  # 모르는 라벨도 가린다
+
+    def test_short_numbers_in_a_record_are_not_an_account(self):
+        self.model({part: ("account_number", 0.99) for part in ("75승", "60", "123456", "567890")})
+        record = "삼성이 1위(75승 60패 3무)예요"
+        result = llmops_pii.label(record)
+        self.assertEqual((result["masked"], result["status"]), (record, "none"))
+        # 모델이 번호를 조각내도 이어진 숫자가 8자리 이상이면 계좌다.
+        self.assertEqual(llmops_pii.label("국민은행 123456-04-567890")["masked"], "국민은행 [계좌번호]-04-[계좌번호]")
 
     def test_names_are_read_once_per_request(self):
         with self.assertNumQueries(2):  # 선수 1번, 구장 1번(별칭은 코드 상수)
