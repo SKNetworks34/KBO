@@ -265,6 +265,16 @@ class LlmopsAdminApiTests(TestCase):
         ratios = {point["t"][:13]: point["cache_ratio"] for point in data["series"]}
         self.assertEqual(ratios["2026-12-21T00"], 0.625)
 
+    def test_overview_without_input_tokens_has_no_cache_ratio(self):
+        _enable()
+        admin = self.member(self.admin)
+        totals = ("observations", (("count", "count"), ("traceId", "uniq"), ("inputTokens", "sum"), ("outputTokens", "sum"),
+                                   ("totalTokens", "sum"), ("totalCost", "sum")), (), ())
+        with patch("llm.service.langfuse_admin.httpx.request",
+                   side_effect=_via_request(self._handler([], metrics={totals: [{}]}))):
+            data = admin.get(self.path, {"from": "2026-12-20", "to": "2026-12-21"}).data
+        self.assertIsNone(data["cache_ratio"])
+
     def test_overview_series_hourly_and_daily_kst(self):
         _enable()
         admin = self.member(self.admin)
@@ -489,8 +499,12 @@ class LlmopsAdminApiTests(TestCase):
         self.assertEqual(tools["get_standings"]["p50_latency_ms"], 20)
         self.assertEqual(agents["ask_course"]["p50_latency_ms"], 60)
         self.assertEqual(data["course_paths"]["direct"]["count"], 1)
-        self.assertEqual(data["course_paths"]["direct_key"], "response_metadata.course_direct")
-        self.assertEqual(data["course_paths"]["request_key"], "course_request")
+        self.assertEqual(set(data["course_paths"]), {"direct", "general"})
+        self.assertEqual(set(data["course_paths"]["direct"]), {"count", "p50_ms", "p95_ms"})
+        # 이름 글은 화면이 정한다. 에이전트의 평균 시간은 안 쓰고, 많이 쓴 도구는 에이전트 탭에서만 준다.
+        self.assertEqual(set(agents["ask_course"]),
+                         {"name", "calls", "cost", "p50_latency_ms", "p95_latency_ms", "error_rate", "cache_ratio"})
+        self.assertNotIn("label", tools["get_standings"])
         detail = None
         with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(self._handler(sample))):
             detail = admin.get("/api/admin/llmops/traces/t1/")
@@ -578,7 +592,7 @@ class LlmopsAdminServiceTests(TestCase):
         ])
         agents = {row["name"]: row for row in rows}
         self.assertEqual(agents["ask_course"]["calls"], 1)
-        self.assertEqual(agents["ask_course"]["avg_latency_ms"], 80)
+        self.assertEqual(agents["ask_course"]["p50_latency_ms"], 80)
         self.assertAlmostEqual(agents["ask_course"]["cost"], 0.33)
 
     def test_course_direct_reads_last_ai_output_metadata_only(self):
@@ -637,11 +651,11 @@ class LlmopsAdminServiceTests(TestCase):
             row("b1", "b", usageDetails={"input": 900}),
             row("main", None, usageDetails={"input": 5, "input_cache_read": 5}),
             *[row(f"tool{i}", "a", "TOOL", name) for i, name in enumerate(["get_games"] * 3 + ["b", "c", "c", "d", "d"])],
-        ])
+        ], [])  # 도구 목록은 에이전트 탭에만
         agents = {item["name"]: item for item in rows}
         baseball = agents["ask_baseball"]
         self.assertEqual((baseball["calls"], baseball["cache_ratio"], baseball["error_rate"]), (2, 0.09, 0.5))  # 비율 평균이면 0.45
-        self.assertEqual([item["name"] for item in baseball["tools"]], ["get_games", "c", "d"])
+        self.assertEqual([item["name"] for item in baseball["tools"]], ["get_games", "c", "d", "b"])
         self.assertEqual((agents["supervisor"]["calls"], agents["supervisor"]["cache_ratio"]), (1, 0.5))
 
     def test_agent_days_split_at_kst_midnight_and_recent_is_the_newest_five(self):
@@ -676,7 +690,7 @@ class LlmopsAdminServiceTests(TestCase):
         # 개요는 그대로: 쓰인 에이전트만, 새 항목 없이.
         overview = langfuse_admin._agent_rows(rows)
         self.assertEqual([row["name"] for row in overview], ["supervisor", "ask_baseball"])
-        self.assertFalse({"days", "recent"} & set(overview[1]))
+        self.assertFalse({"days", "recent", "tools"} & set(overview[1]))
 
     def test_cache_saving_uses_the_traced_input_price_only(self):
         def generation(usage, cost, model="m"):

@@ -13,14 +13,7 @@ import httpx
 OBS_FIELDS = "core,basic,time,io,metadata,model,usage,prompt,metrics,trace_context"
 LIST_FIELDS = "core,basic,time,metadata,model,usage,prompt,trace_context"
 ROOT_IO_FIELDS = "core,basic,io"
-SPECIALIST_TOOLS = {
-    "ask_web_research": "웹 조사",
-    "ask_course": "코스",
-    "ask_baseball": "야구",
-    "ask_travel_research": "주변 조사",
-    "ask_highlight": "하이라이트",
-    "ask_place_data": "장소 확인",
-}
+SPECIALIST_TOOLS = ("ask_web_research", "ask_course", "ask_baseball", "ask_travel_research", "ask_highlight", "ask_place_data")
 AGENTS = ("supervisor", *SPECIALIST_TOOLS)
 SCORE_FIELDS = "core,details,subject,annotation"
 PII_SCORE = "pii_status"  # llm.management.commands.label_pii 가 남긴다: 없음 / 가림 / 확인 필요
@@ -867,7 +860,7 @@ def overview(params):
         "total_tokens": int(_num(row.get("sum_totalTokens"))),
         "cache_tokens": int(cache_tokens),
         "cache_creation_tokens": int(usage_map.get("input_cache_creation") or 0),
-        "cache_ratio": round(cache_tokens / input_tokens, 4) if input_tokens else 0,
+        "cache_ratio": round(cache_tokens / input_tokens, 4) if input_tokens else None,
         "cache_saving": cache_saving(obs),
         "cost": round(_num(row.get("sum_totalCost")), 8),
         "latency_p50_ms": _percentile(latencies, 50),
@@ -912,14 +905,12 @@ def _add_span(bucket, row, cost=None):
         bucket["latency"].append(latency)
 
 
-def _stat_row(name, label, bucket):
+def _stat_row(name, bucket):
     lat = bucket["latency"]
     return {
         "name": name,
-        "label": label,
         "calls": bucket["calls"],
         "cost": round(bucket["cost"], 8),
-        "avg_latency_ms": int(sum(lat) / len(lat)) if lat else None,
         "p50_latency_ms": _percentile(lat, 50),
         "p95_latency_ms": _percentile(lat, 95),
     }
@@ -940,9 +931,9 @@ def _busy_ms(spans):
 
 
 def _agent_rows(obs, traces=None):
-    """에이전트별 호출·응답 시간·비용·오류율·캐시 적중률·많이 쓴 도구. 호출 단위는 _agent_call 을 따른다.
-    개요는 쓰인 에이전트와 도구 3개만. traces(group_traces 결과, 최근 순)를 주면(에이전트 탭) 안 쓰인 것까지
-    모두 돌려주고 도구 전체·KST 날짜별 호출·비용·최근 대화를 더한다."""
+    """에이전트별 호출·응답 시간·비용·오류율·캐시 적중률. 호출 단위는 _agent_call 을 따른다.
+    개요는 쓰인 에이전트만. traces(group_traces 결과, 최근 순)를 주면(에이전트 탭) 안 쓰인 것까지
+    모두 돌려주고 쓴 도구·KST 날짜별 호출·비용·최근 대화를 더한다."""
     index = _by_id(obs)
     buckets = {name: {**_span_stats(), "errors": set(), "input": 0.0, "cache": 0.0, "tools": Counter(),
                       "days": defaultdict(lambda: [0, 0.0]), "spans": defaultdict(list), "failed": set()}
@@ -980,13 +971,13 @@ def _agent_rows(obs, traces=None):
         if traces is None and not calls:
             continue
         item = {
-            **_stat_row(name, SPECIALIST_TOOLS.get(name, "총괄 에이전트"), bucket),
+            **_stat_row(name, bucket),
             "error_rate": round(len(bucket["errors"]) / calls, 4) if calls else None,
             "cache_ratio": round(bucket["cache"] / bucket["input"], 4) if bucket["input"] else None,
-            "tools": [{"name": tool, "calls": count} for tool, count in
-                      sorted(bucket["tools"].items(), key=lambda pair: (-pair[1], pair[0]))[:3 if traces is None else None]],
         }
         if traces is not None:
+            item["tools"] = [{"name": tool, "calls": count} for tool, count in
+                             sorted(bucket["tools"].items(), key=lambda pair: (-pair[1], pair[0]))]
             item["days"] = [{"date": date, "calls": count, "cost": round(cost, 8)}
                             for date, (count, cost) in sorted(bucket["days"].items())]
             item["recent"] = [{
@@ -1022,7 +1013,11 @@ def _tool_rows(obs):
                 cost += _usage(child)["cost"]
             stack.extend(children.get(cid, []))
         _add_span(buckets[name], row, cost=cost)
-    return [_stat_row(name, name, buckets[name]) for name in sorted(buckets, key=lambda n: (-buckets[n]["calls"], n))]
+    rows = []
+    for name in sorted(buckets, key=lambda n: (-buckets[n]["calls"], n)):
+        lat = buckets[name]["latency"]
+        rows.append({**_stat_row(name, buckets[name]), "avg_latency_ms": int(sum(lat) / len(lat)) if lat else None})
+    return rows
 
 
 def _course_paths(traces, obs):
@@ -1042,14 +1037,8 @@ def _course_paths(traces, obs):
             "count": len(values),
             "p50_ms": _percentile(values, 50),
             "p95_ms": _percentile(values, 95),
-            "avg_ms": int(sum(values) / len(values)) if values else None,
         }
-    return {
-        "direct_key": "response_metadata.course_direct",
-        "request_key": "course_request",
-        "direct": pack(direct),
-        "general": pack(general),
-    }
+    return {"direct": pack(direct), "general": pack(general)}
 
 
 def _trace_ids(params):
