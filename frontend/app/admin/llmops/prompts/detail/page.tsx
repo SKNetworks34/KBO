@@ -132,7 +132,7 @@ function DetailPage() {
           {!current.labels.includes("production") && <button type="button" aria-disabled={busy} onClick={() => void openPromote("production")}>{data.production_version && current.version < data.production_version ? "이 버전으로 되돌리기" : "사용 중으로 적용"}</button>}
           <button type="button" aria-disabled={busy} onClick={() => void openPromote("staging")}>시험용으로 적용</button>
           {editing
-            ? <button type="button" onClick={() => { if (discard()) { setEditing(false); setSaveDiff(null); } }}>취소</button>
+            ? <button type="button" aria-disabled={busy} onClick={() => { if (!busy && discard()) { setEditing(false); setSaveDiff(null); } }}>취소</button>
             : <button type="button" onClick={() => { setDraft(current.prompt); setEditing(true); setSaveDiff(null); }}>편집</button>}
         </div>
         {!editing && <pre className={styles.pre}>{current.prompt}</pre>}
@@ -141,7 +141,7 @@ function DetailPage() {
           <Diff lines={saveDiff} titles={["현재 버전", "바뀔 버전"]} />
           <label className={styles.stack}>변경 메모 <input value={commit} onChange={event => setCommit(event.target.value)} /></label>
           <div className={styles.row}>
-            <button type="button" onClick={() => setSaveDiff(null)}>계속 편집</button>
+            <button type="button" aria-disabled={busy} onClick={() => { if (!busy) setSaveDiff(null); }}>계속 편집</button>
             <button type="button" disabled={busy || !commit.trim()} onClick={() => void save()}>새 버전 저장</button>
           </div>
         </section>}

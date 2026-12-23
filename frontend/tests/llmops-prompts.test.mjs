@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import ts from "typescript";
-import { ApiError, expand, screen, text, within, every } from "./fixtures/llmops-screen.mjs";
+import { ApiError, deferred, expand, screen, text, within, every } from "./fixtures/llmops-screen.mjs";
 
 const read = path => readFileSync(new URL(path, import.meta.url), "utf8");
 
@@ -98,6 +98,23 @@ test("saving a new version selects it", async () => {
   await view.change(within(view.find(node => node.type === "label" && text(node).startsWith("변경 메모")), node => node.type === "input"), "메모");
   await view.click("새 버전 저장");
   assert.equal(picker(view, 4).props["aria-current"], true);
+});
+
+test("계속 편집 and 취소 wait while the new version is being saved", async () => {
+  const late = deferred();
+  const view = await openDetail({ post: () => late.promise });
+  await view.click("편집");
+  await view.change(area(view), "새 글");
+  await view.click("저장 전 변경 비교");
+  await view.change(within(view.find(node => node.type === "label" && text(node).startsWith("변경 메모")), node => node.type === "input"), "메모");
+  await view.click("새 버전 저장");
+  for (const label of ["계속 편집", "취소"]) {
+    assert.equal(view.button(label).props["aria-disabled"], true, label);
+    await view.click(label);
+  }
+  assert.equal(area(view), undefined);
+  assert.equal(view.button("편집"), undefined);
+  await view.act(() => late.resolve({ version: 4 }));
 });
 
 test("one apply button: 되돌리기 below the production version, 적용 otherwise", async () => {
