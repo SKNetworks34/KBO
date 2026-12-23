@@ -405,7 +405,7 @@ function LlmopsAdminPage() {
         </button></li>)}
       </ul>
       {opened && (detail
-        ? <TracePanel detail={detail} range={`from=${from}&to=${to}`} onQueue={id => void addQueue(id)} onClose={closePanel}
+        ? <TracePanel detail={detail} range={`from=${from}&to=${to}`} filteredUser={search.get("user")} onQueue={id => void addQueue(id)} onClose={closePanel}
           onPrev={selected > 0 ? () => step(-1) : undefined} onNext={selected < traces.length - 1 ? () => step(1) : undefined}>{errorBox}</TracePanel>
         : errorBox)}
     </>}

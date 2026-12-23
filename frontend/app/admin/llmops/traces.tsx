@@ -232,8 +232,8 @@ function Transcript({ detail, nodes }: { detail: TraceDetail; nodes: Node[] }) {
   </div>;
 }
 
-export function TracePanel({ detail, range, onQueue, onClose, onPrev, onNext, children }: {
-  detail: TraceDetail; range?: string; onQueue: (traceId: string) => void; onClose: () => void;
+export function TracePanel({ detail, range, filteredUser, onQueue, onClose, onPrev, onNext, children }: {
+  detail: TraceDetail; range?: string; filteredUser?: string | null; onQueue: (traceId: string) => void; onClose: () => void;
   onPrev?: () => void; onNext?: () => void; children?: ReactNode;
 }) {
   const [view, setView] = useState<View>("tree");
@@ -319,7 +319,7 @@ export function TracePanel({ detail, range, onQueue, onClose, onPrev, onNext, ch
       <span>토큰 {fmtNum(detail.tokens)} (캐시 {fmtNum(detail.cache_tokens)})</span>
       <span>{detail.models?.join(", ") || "모델 없음"}</span>
       {/* 전체 값은 화면에 보이지 않고 주소로만 넘긴다. */}
-      {user && <span>{user} <Link href={`/admin/llmops?tab=traces&user=${encodeURIComponent(detail.user_id!)}${range ? `&${range}` : ""}`}>이 사용자의 대화</Link></span>}
+      {user && <span>{user}{detail.user_id !== filteredUser && <> <Link href={`/admin/llmops?tab=traces&user=${encodeURIComponent(detail.user_id!)}${range ? `&${range}` : ""}`}>이 사용자의 대화</Link></>}</span>}
       {!!graded.length && <span>평가: {graded.map(scoreText).join(", ")}</span>}
       {detail.pii_status && <span>개인정보 {detail.pii_status}</span>}
     </p>

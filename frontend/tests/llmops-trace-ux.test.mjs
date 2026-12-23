@@ -396,6 +396,15 @@ test("the conversation detail links to the same user's conversations", () => {
   const detail = { trace_id: "t1", question: "q", latency_ms: 1, tokens: 0, cost: 0, cache_tokens: 0, langfuse_url: "#", scores: [], tree: [], user_id: "member:a1b2c3d4e5f6" };
   const html = render("TracePanel", { detail, range: "from=2026-12-17&to=2026-12-23", onQueue: () => {}, onClose: () => {} });
   assert.match(html, /사용자 a1b2c3 <a href="\/admin\/llmops\?tab=traces&amp;user=member%3Aa1b2c3d4e5f6&amp;from=2026-12-17&amp;to=2026-12-23">이 사용자의 대화<\/a>/);
+  const own = render("TracePanel", { detail, filteredUser: detail.user_id, onQueue: () => {}, onClose: () => {} });
+  assert.match(own, /사용자 a1b2c3/);
+  assert.doesNotMatch(own, /이 사용자의 대화/);
+});
+
+test("the list tells the detail which user it is filtered by", async () => {
+  const screen = await board((method, path) => isList(path) ? listPage([traceRow("t1")]) : { trace_id: "t1" }, "/admin/llmops?tab=traces&user=member%3Aa1b2");
+  await openRow(screen, "t1");
+  assert.equal(panel(screen).props.filteredUser, "member:a1b2");
 });
 
 test("adding an already queued conversation says so", async () => {
