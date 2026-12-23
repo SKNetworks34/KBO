@@ -17,6 +17,7 @@ log = logging.getLogger(__name__)
 TIMEOUT = 10.0  # 로컬 CPU 추론 한 번. 모델이 느린 기기면 늘린다.
 LOW_SCORE = 0.7  # 이보다 낮은 모델 점수가 있으면 "확인 필요"
 STATUS_LABELS = {"none": "없음", "masked": "가림", "check": "확인 필요"}
+ROSTER_EMPTY = "선수 명단이 비어 있어 선수 이름도 가려져요"
 
 # 모델 라벨 → 토큰에 쓰는 종류. 모르는 라벨은 비밀값으로 가린다(놓치는 것보다 낫다).
 MODEL_KINDS = {
@@ -89,6 +90,11 @@ def public_names():
         names.add(name)
         names.update(_address_forms(address))
     return {name.strip() for name in names if name and len(name.strip()) > 1}
+
+
+def roster_empty():
+    """선수 명단(Player)이 비면 야구 예외에서 선수 이름이 빠져 모두 가려진다."""
+    return not Player.objects.exists()
 
 
 def _model_url():

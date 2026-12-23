@@ -8,7 +8,7 @@ import styles from "./page.module.css";
 type Mark = { start: number; end: number; mark: "masked" | "kept" | "date" };
 type Turn = { role: "human" | "ai"; text: string; marks: Mark[]; status: string };
 type Expected = { guard: string; capabilities: string[]; course_request: string };
-type Preview = { question: Turn; history: Turn[]; model: boolean; decision: Expected | null; capability_options: string[] };
+type Preview = { question: Turn; history: Turn[]; model: boolean; roster_empty?: boolean; decision: Expected | null; capability_options: string[] };
 
 export const PURPOSES: Record<string, string> = { classifier: "분류 모델용", answer: "답변용" };
 export const SPLITS: Record<string, string> = { train: "학습용", test: "시험용" };
@@ -92,6 +92,7 @@ export function DatasetForm({ traceId, onClose }: { traceId: string; onClose: ()
       {!preview && <button type="button" onClick={() => { setError(""); setAttempt(count => count + 1); }}>다시 시도</button>}</div>}
     {!preview ? !error && <p role="status">개인정보를 가린 미리보기를 만드는 중…</p> : <form onSubmit={submit}>
       {!preview.model && <p className={styles.error}>개인정보 분류 모델이 꺼져 있어 이름과 주소는 가려지지 않았을 수 있어요. 직접 확인해 주세요.</p>}
+      {preview.model && preview.roster_empty && <p className={styles.error}>선수 명단이 비어 있어 선수 이름도 가려져요.</p>}
       <fieldset><legend>용도</legend><div className={styles.choices}>
         {Object.entries(PURPOSES).map(([value, label]) => <label key={value}>
           <input type="radio" name="purpose" checked={purpose === value} onChange={() => { setPurpose(value); setNotice(""); }} />{label}</label>)}

@@ -264,6 +264,16 @@ class LabelCommandTests(EnvTestCase):
                          {("t1", "pii_status", "가림", "전화번호 2"), ("t2", "pii_status", "없음", None)})
         self.assertNotIn("010-1234", str([s.dict() for s in scores]))
 
+    def test_says_when_the_player_roster_is_empty(self):
+        def run():
+            out = StringIO()
+            call_command("label_pii", "--dry-run", stdout=out)
+            return out.getvalue()
+
+        self.assertIn(llmops_pii.ROSTER_EMPTY, run())
+        Player.objects.create(external_code="pii-roster", team=Team.objects.first(), name="김도영")
+        self.assertNotIn(llmops_pii.ROSTER_EMPTY, run())
+
     def test_writes_nothing_while_the_model_is_off(self):
         for health in (httpx.Response(503), httpx.ConnectError("down")):
             self.health.side_effect = [health]
@@ -360,7 +370,9 @@ class DatasetItemTests(EnvTestCase):
         self.assertEqual({mark["mark"] for mark in data["question"]["marks"]}, {"masked", "kept"})
         self.assertEqual(data["decision"], {"guard": "PASS", "capabilities": ["players"], "course_request": "NONE"})
         self.assertIn("players", data["capability_options"])
-        self.assertEqual((data["status"], data["model"]), ("check", True))
+        self.assertEqual((data["status"], data["model"], data["roster_empty"]), ("check", True, False))
+        Player.objects.all().delete()
+        self.assertIs(self.client_for(self.admin).post(self.preview_url, {"trace_id": "t1"}, format="json").json()["roster_empty"], True)
         self.assertNotIn("홍길동", json.dumps(data, ensure_ascii=False))
         self.assertNotIn("010-1234", json.dumps(data))
 

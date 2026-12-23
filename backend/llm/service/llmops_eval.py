@@ -443,6 +443,7 @@ def preview_dataset_item(trace_id):
     return {
         "configured": True, "trace_id": trace_id, "question": shown[-1], "history": shown[:-1],
         "status": llmops_pii.worst(results), "model": all(result["model"] for result in results),
+        "roster_empty": llmops_pii.roster_empty(),
         "decision": _decision(talk), "capability_options": list(CAPABILITIES),
     }
 

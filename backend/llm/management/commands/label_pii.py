@@ -27,6 +27,8 @@ class Command(BaseCommand):
         if not llmops_pii.model_ready():
             raise CommandError(
                 "개인정보 분류 모델에 연결할 수 없어 아무것도 쓰지 않았어요. LLMOPS_PII_URL과 라벨러 서버를 확인해 주세요.")
+        if llmops_pii.roster_empty():
+            self.stdout.write(llmops_pii.ROSTER_EMPTY)
         end = datetime.now(timezone.utc)
         try:
             rows, truncated = langfuse_admin.observations(end - timedelta(days=days), end, fields=langfuse_admin.LIST_FIELDS)

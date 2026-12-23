@@ -89,7 +89,7 @@
 .page .list button:focus-visible { outline-offset: -2px; }
 .list a { display: block; padding: 8px; color: var(--blue-dark); }
 .list a strong { text-decoration: underline; text-underline-offset: 3px; }
-.traceMeta { display: grid; grid-template-columns: minmax(0, 190px) 56px 72px 160px; align-items: center; justify-items: end; gap: 0 8px; color: #65758d; font-size: 13px; font-variant-numeric: tabular-nums; }
+.traceMeta { display: grid; grid-template-columns: max-content 56px 72px 160px; align-items: center; justify-items: end; gap: 0 8px; color: #65758d; font-size: 13px; font-variant-numeric: tabular-nums; }
 .chips { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; }
 .chip { padding: 1px 6px; border: 1px solid #dec9ce; border-radius: 4px; background: #fbf3f5; color: #853648; font-size: 12px; white-space: nowrap; }
 .quietChip { padding: 1px 6px; border: 1px solid var(--border); border-radius: 4px; color: #65758d; font-size: 12px; white-space: nowrap; }
