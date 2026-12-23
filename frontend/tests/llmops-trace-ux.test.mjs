@@ -38,7 +38,7 @@ test("trace explorer keeps list, url filters, saved views, keyboard, and detail 
   assert.match(read("../app/admin/llmops/api.ts"), /isComposing/);
   assert.match(page, /keyBlocked/);
   assert.match(page, /상한 내 표본/);
-  assert.match(page, /setTimeout\(\(\) => commitText/);
+  assert.match(page, /setTimeout\(\(\) => setFilter/);
   assert.match(traces, /obsId=\{node\.id\}/);
   assert.match(traces, /detail\.answer/);
   assert.match(traces, /rel="noopener noreferrer"/);
@@ -363,6 +363,25 @@ test("filter fields only reload when the value changes", async () => {
   assert.equal(listCalls(screen).length, 2);
   await screen.fire(session(), "onBlur", { target: { value: "s1" } });
   assert.equal(listCalls(screen).length, 2);
+});
+
+test("a filter cleared before the address catches up stays cleared", async () => {
+  const screen = await board(() => listPage([traceRow("t1")]));
+  // 주소가 바뀌기 전 렌더의 입력칸.
+  const stale = field(screen, "세션", "input");
+  await screen.change(stale, "s1");
+  await screen.flushTimers();
+  assert.match(screen.url, /session=s1/);
+  await screen.change(stale, "");
+  await screen.flushTimers();
+  assert.doesNotMatch(screen.url, /session=/);
+  // 타이머가 돌기 전에 칸을 벗어나도 같다.
+  await screen.change(stale, "s2");
+  await screen.flushTimers();
+  await screen.change(stale, "");
+  await screen.fire(stale, "onBlur", { target: { value: "" } });
+  await screen.flushTimers();
+  assert.doesNotMatch(screen.url, /session=/);
 });
 
 test("changing filters or closing the conversation removes open=1 from the address", async () => {

@@ -185,15 +185,18 @@ function LlmopsAdminPage() {
     }))));
   }, [search]);
 
+  // blur와 Enter: 값이 그대로면 다시 조회하지 않는다. search는 늦게 바뀔 수 있어 남은 타이머는 그때 두고 온다.
   const commitText = (key: string, value: string) => {
-    window.clearTimeout(timers.current[key]);
     const next = sentValue(key, value);
-    if (next !== (search.get(key) || "")) setFilter({ [key]: next });
+    if (next === (search.get(key) || "")) return;
+    window.clearTimeout(timers.current[key]);
+    setFilter({ [key]: next });
   };
+  // 타이머는 바로 적용한다. 주소가 바뀌기 전의 search와 비교하면 방금 지운 값이 적용되지 않는다.
   const onText = (key: string, value: string) => {
     setDrafts(prev => ({ ...prev, [key]: value }));
     window.clearTimeout(timers.current[key]);
-    timers.current[key] = window.setTimeout(() => commitText(key, value), 300);
+    timers.current[key] = window.setTimeout(() => setFilter({ [key]: sentValue(key, value) }), 300);
   };
 
   // 누른 버튼이 사라지므로 필터 줄로 초점을 옮긴다. 필터가 접혀 있으면 '필터' 버튼으로.
