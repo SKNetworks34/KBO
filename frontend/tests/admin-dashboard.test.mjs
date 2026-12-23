@@ -218,7 +218,7 @@ test("auth failure has a working retry and guests have login entry", () => {
 });
 
 test("llmops page paginates lists, shows truncation, and opens Langfuse with noopener", () => {
-  const page = readFileSync(new URL("../app/admin/llmops/page.tsx", import.meta.url), "utf8");
+  const page = readFileSync(new URL("../app/admin/llmops/dashboard.tsx", import.meta.url), "utf8");
   assert.match(page, /더 보기/);
   assert.match(page, /next_cursor/);
   assert.match(page, /truncated/);

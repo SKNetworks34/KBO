@@ -162,14 +162,6 @@ export default function LlmopsEvalsPage() {
         <p>검수 진행 {queue.completed}/{queue.total} · 대기 {queue.pending}</p>
         <div className={styles.progress} aria-hidden="true"><span style={{ width: `${Math.round(queue.progress * 100)}%` }} /></div>
       </>}
-      <div className={styles.row} role="group" aria-labelledby="auto-queue">
-        <strong id="auto-queue" className={shared.muted}>자동 추가</strong>
-        {Object.entries(queue.rules).map(([name, rule]) =>
-          <label key={name}><input type="checkbox" checked={rule.enabled} onChange={event => {
-            const rules = { ...queue.rules, [name]: { ...rule, enabled: event.target.checked } };
-            void post("/api/admin/llmops/evals/rules/", { rules }).then(() => { setQueue({ ...queue, rules }); setNotice("규칙을 저장했어요."); }).catch(fail);
-          }} /> {ruleLabel(name)} {(rule.sample_rate * 100).toFixed(0)}%</label>)}
-      </div>
       {item ? <div className={styles.split}>
         <section ref={itemRef} tabIndex={-1} aria-label="검수 항목" className={styles.panel}>
           <h2>대화</h2>
@@ -189,19 +181,27 @@ export default function LlmopsEvalsPage() {
           <label>메모<textarea value={memo} onChange={event => setMemo(event.target.value)} /></label>
           <button type="button" ref={datasetButton} aria-expanded={addingFor === item.trace_id} onClick={() => setAddingFor(addingFor === item.trace_id ? "" : item.trace_id)}>데이터셋에 추가</button>
         </section>
-      </div> : claimable ? <button type="button" disabled={busy} onClick={() => void start()}>검수 시작</button>
+      </div> : claimable ? <button type="button" className={shared.primary} disabled={busy} onClick={() => void start()}>검수 시작</button>
         : !busy && <p className={shared.muted}>대기 중인 검수 항목이 없어요.</p>}
       {item && addingFor === item.trace_id && <DatasetForm key={item.trace_id} traceId={item.trace_id} onClose={() => { setAddingFor(""); datasetButton.current?.focus(); }} />}
+      <div className={styles.row} role="group" aria-labelledby="auto-queue">
+        <strong id="auto-queue" className={shared.muted}>자동 추가</strong>
+        {Object.entries(queue.rules).map(([name, rule]) =>
+          <label key={name}><input type="checkbox" checked={rule.enabled} onChange={event => {
+            const rules = { ...queue.rules, [name]: { ...rule, enabled: event.target.checked } };
+            void post("/api/admin/llmops/evals/rules/", { rules }).then(() => { setQueue({ ...queue, rules }); setNotice("규칙을 저장했어요."); }).catch(fail);
+          }} /> {ruleLabel(name)} {(rule.sample_rate * 100).toFixed(0)}%</label>)}
+      </div>
     </>}
     {tab === "datasets" && <>
       <div className={shared.filters}>
         <label>데이터셋 <select value={dataset} onChange={event => setDataset(event.target.value)}>{(datasets || [{ name: dataset }]).map(row => <option key={row.name} value={row.name}>{datasetLabel(row.name)}</option>)}</select></label>
       </div>
       {items && (!items.length ? <>
-        <p className={shared.muted}>아직 추가한 항목이 없어요.</p>
+        <p className={`${shared.muted} ${styles.note}`}>아직 추가한 항목이 없어요.</p>
         <Link href="/admin/llmops?tab=traces" className={shared.btn}>대화에서 추가</Link>
       </> : <Table label="데이터셋 항목"><thead><tr><th>항목</th><th>질문</th><th>용도</th><th>구분</th><th>개인정보</th><th>판정</th><th>대화 번호</th></tr></thead><tbody>
-        {items.map(row => <tr key={row.id}><td>{row.id}</td><td>{datasetInput(row.input)}</td><td>{PURPOSES[String(row.metadata?.purpose)] ?? "—"}</td><td>{SPLITS[String(row.metadata?.split)] ?? "—"}</td><td>{String(row.metadata?.pii_status || "—")}</td><td>{VERDICT[row.metadata?.verdict as keyof typeof VERDICT] ?? String(row.metadata?.verdict || "—")}</td><td>{row.source_trace_id || "—"}</td></tr>)}
+        {items.map(row => <tr key={row.id}><td>{row.id}</td><td><div className={shared.question}>{datasetInput(row.input)}</div></td><td>{PURPOSES[String(row.metadata?.purpose)] ?? "—"}</td><td>{SPLITS[String(row.metadata?.split)] ?? "—"}</td><td>{String(row.metadata?.pii_status || "—")}</td><td>{VERDICT[row.metadata?.verdict as keyof typeof VERDICT] ?? String(row.metadata?.verdict || "—")}</td><td>{row.source_trace_id || "—"}</td></tr>)}
       </tbody></Table>)}
     </>}
     {tab === "experiments" && runs && <>
@@ -228,7 +228,7 @@ export default function LlmopsEvalsPage() {
       </tbody></Table>}
     </>}
     {tab === "judge" && judge && <>
-      {!judge.enabled && !judge.paired ? <p className={shared.muted}>자동 채점이 꺼져 있어요.</p> : <dl className={shared.facts}>
+      {!judge.enabled && !judge.paired ? <p className={`${shared.muted} ${styles.note}`}>자동 채점이 꺼져 있어요.</p> : <dl className={shared.facts}>
         {[["상태", judge.enabled ? "켜짐" : "꺼짐"], ["샘플 비율", judge.sample_rate], ["일 예산", fmtCost(judge.daily_budget)], ["오늘 사용", fmtCost(judge.spent)], ["일치율", judge.agreement == null ? "—" : `${Math.round(judge.agreement * 1000) / 10}%`], ["비교 건수", `${judge.agree}/${judge.paired}`]].map(([name, value]) =>
           <div key={String(name)}><dt>{name}</dt><dd>{String(value)}</dd></div>)}
       </dl>}

@@ -26,6 +26,9 @@ const timeFormat = new Intl.DateTimeFormat("ko-KR", { timeZone: KST, dateStyle: 
 const dayFormat = new Intl.DateTimeFormat("sv-SE", { timeZone: KST });
 
 export const fmtNum = (value: number | null | undefined) => value == null ? "—" : numberFormat.format(value);
+// 총괄의 1은 모델 호출 1번, 하위 에이전트의 1은 실행 1번이라 숫자에 단위를 붙여 적는다.
+export const usageUnit = (agent: string) => agent === "supervisor" ? "모델 호출" : "실행";
+export const fmtUsage = (agent: string, count: number) => `${usageUnit(agent)} ${fmtNum(count)}`;
 export const fmtCost = (value: number | null | undefined) => value == null ? "—" : `$${costFormat.format(value)}`;
 export const fmtMs = (value: number | null | undefined) => value == null ? "—" : value >= 1000 ? `${(value / 1000).toFixed(1)}초` : `${Math.round(value)}ms`;
 export function fmtTime(value: string | null | undefined): string {
@@ -33,6 +36,18 @@ export function fmtTime(value: string | null | undefined): string {
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? value : timeFormat.format(date);
 }
+
+// 알림 기준값의 화면 단위. 서버는 비율을 0~1, 응답 시간을 ms로 저장·비교한다. 두 번째 값은 화면 1이 저장값으로 얼마인지다.
+const ALERT_UNITS: Record<string, [string, number]> = {
+  hourly_cost: ["$", 1], p95_latency: ["초", 1000], error_rate: ["%", 0.01], thumbs_down_rate: ["%", 0.01], jev_reject_rate: ["%", 0.01],
+};
+// 0.07 / 0.01 = 7.000000000000001 같은 부동소수점 꼬리를 자른다.
+const trim = (value: number) => Number(value.toPrecision(12));
+export const alertUnit = (metric: string) => ALERT_UNITS[metric]?.[0] ?? "";
+export const alertStored = (metric: string, shown: number) => trim(shown * (ALERT_UNITS[metric]?.[1] ?? 1));
+export const alertShown = (metric: string, stored: number) => trim(stored / (ALERT_UNITS[metric]?.[1] ?? 1));
+export const fmtAlert = (metric: string, value: number | null | undefined) => value == null ? "—"
+  : metric === "hourly_cost" ? fmtCost(value) : `${costFormat.format(alertShown(metric, value))}${alertUnit(metric)}`;
 
 // Date inputs hold KST calendar days; the backend reads date-only values as UTC days, so send explicit +09:00 bounds.
 export const kstDay = (ms: number) => dayFormat.format(ms);

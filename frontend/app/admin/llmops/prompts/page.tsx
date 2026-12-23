@@ -4,7 +4,7 @@ import Link from "next/link";
 import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import { ApiError } from "@/lib/api/client";
-import { failText, fmtCost, fmtMs, fmtNum, fmtTime, load } from "../api";
+import { dayLabel, failText, fmtCost, fmtMs, fmtNum, fmtTime, kstDay, load } from "../api";
 import { PromptName, Table } from "../ui";
 import { PROMPT_LABELS, releaseLabel } from "@/lib/tool-labels";
 import { Playground } from "./playground";
@@ -25,18 +25,23 @@ function byAgent(rows: Prompt[]) {
   return [...groups];
 }
 
+// 호출·비용을 센 기간. 서버가 실제로 조회한 구간이다.
+const periodText = (from: string, to: string) =>
+  `통계 기간 최근 ${Math.round((Date.parse(to) - Date.parse(from)) / 86400000)}일 · ${dayLabel(kstDay(Date.parse(from)))}~${dayLabel(kstDay(Date.parse(to)))}`;
+
 function PromptList() {
   const search = useSearchParams();
   const trace = search.get("trace") || "";
   const obs = search.get("obs") || "";
   const [rows, setRows] = useState<Prompt[] | null>(null);
+  const [period, setPeriod] = useState("");
   const [error, setError] = useState("");
   const [kind, setKind] = useState<"idle" | "unconfigured" | "error" | "ok">("idle");
 
   useEffect(() => {
     const controller = new AbortController();
-    void load<{ results: Prompt[] }>("/api/admin/llmops/prompts/catalog/", controller.signal)
-      .then(data => { setRows(data.results); setKind("ok"); })
+    void load<{ results: Prompt[]; from: string; to: string }>("/api/admin/llmops/prompts/catalog/", controller.signal)
+      .then(data => { setRows(data.results); setPeriod(periodText(data.from, data.to)); setKind("ok"); })
       .catch(cause => {
         if (controller.signal.aborted) return;
         if (cause instanceof ApiError && cause.status === 503) { setKind("unconfigured"); return; }
@@ -47,16 +52,18 @@ function PromptList() {
 
   return <main>
     <h2 className="sr-only">프롬프트</h2>
-    <div className={styles.row}><Link href="/admin/llmops/prompts/playground" className={styles.btn}>프롬프트 시험</Link></div>
+    <div className={styles.row}><Link href="/admin/llmops/prompts/playground" className={styles.btn}>프롬프트 시험</Link>{period && <span className={styles.muted}>{period}</span>}</div>
     {kind === "unconfigured" && <p className={styles.error} role="alert">Langfuse가 설정되지 않았어요.</p>}
     {kind === "error" && <p className={styles.error} role="alert">{error}</p>}
     {rows && !rows.length && <p className={styles.muted}>등록한 프롬프트가 없어요.</p>}
     {rows && rows.length > 0 && <div className={styles.promptList}><Table label="프롬프트 버전 목록"><thead><tr><th>프롬프트</th><th>버전</th><th>라벨</th><th className={styles.updated}>수정</th><th>호출</th><th>평균 응답 시간</th><th>비용</th><th>아쉬워요</th></tr></thead>
       {byAgent(rows).map(([agent, prompts]) => <tbody key={agent}>
+        <tr><th colSpan={8} scope="rowgroup">{agent || "기타"}</th></tr>
         {prompts.flatMap(prompt => prompt.versions.map(version => <tr key={`${prompt.name}-${version.version}`}>
-          <td><Link href={`/admin/llmops/prompts/detail?name=${encodeURIComponent(prompt.name)}`}><span className={styles.promptName}><PromptName name={prompt.name} /></span></Link></td>
+          <td><Link href={`/admin/llmops/prompts/detail?name=${encodeURIComponent(prompt.name)}`}><span className={styles.promptName}><PromptName name={prompt.name} short /></span></Link></td>
           <td>{version.version}</td><td>{version.labels.map(releaseLabel).join(", ") || "—"}</td><td className={styles.updated}>{fmtTime(version.updated_at || prompt.updated_at)}</td>
-          <td>{fmtNum(version.calls)}</td><td>{fmtMs(version.avg_latency_ms)}</td><td>{fmtCost(version.cost)}</td><td>{fmtNum(version.thumbs_down)}</td>
+          {version.calls ? <><td>{fmtNum(version.calls)}</td><td>{fmtMs(version.avg_latency_ms)}</td><td>{fmtCost(version.cost)}</td><td>{fmtNum(version.thumbs_down)}</td></>
+            : <td colSpan={4} className={styles.muted}>사용 없음</td>}
         </tr>))}
       </tbody>)}
     </Table></div>}

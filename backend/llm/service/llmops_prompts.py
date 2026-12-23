@@ -73,8 +73,7 @@ def _updated(row):
     return row.get("updatedAt") or row.get("createdAt") or row.get("lastUpdatedAt") or ""
 
 
-def _stats(params):
-    start, end = lf.period(params)
+def _stats(start, end):
     obs, trunc_o = lf.observations(start, end, fields="core,basic,time,model,usage,prompt,metrics,trace_context")
     score_rows, trunc_s = lf.scores(start, end)
     feedback = lf._feedback_map(score_rows)
@@ -111,7 +110,8 @@ def _version_metrics(st):
 
 def catalog(params):
     listed, trunc_p = lf._paged_offset("/api/public/v2/prompts", {"limit": lf.PAGE_SIZE})
-    stats, trunc_s, project_id = _stats(params)
+    start, end = lf.period(params)
+    stats, trunc_s, project_id = _stats(start, end)
     results = []
     for item in listed:
         name = item.get("name") or ""
@@ -148,7 +148,8 @@ def catalog(params):
             "langfuse_url": lf.prompt_url(project_id, name),
         })
     results.sort(key=lambda row: row["name"])
-    return {"configured": True, "results": results, "truncated": trunc_p or trunc_s}
+    return {"configured": True, "results": results, "truncated": trunc_p or trunc_s,
+            "from": lf._iso(start), "to": lf._iso(end)}  # 호출·비용을 센 실제 구간
 
 
 def detail(params):
@@ -160,7 +161,7 @@ def detail(params):
     versions = meta.get("versions") or []
     if isinstance(versions, int):
         versions = [versions]
-    stats, trunc, project_id = _stats(params)
+    stats, trunc, project_id = _stats(*lf.period(params))
     rows = []
     production = None
     for version in versions:

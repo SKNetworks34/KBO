@@ -14,7 +14,7 @@ const TABS = [
   { href: "/admin/llmops?tab=traces", id: "traces", label: "사용자 대화" },
   { href: "/admin/llmops?tab=logs", id: "logs", label: "오류 기록" },
   { href: "/admin/llmops/evals", id: "evals", label: "평가" },
-  { href: "/admin/llmops/ops", id: "ops", label: "운영" },
+  { href: "/admin/llmops/ops", id: "ops", label: "알림" },
   { href: "/admin/llmops/prompts", id: "prompts", label: "프롬프트" },
 ] as const;
 
@@ -25,10 +25,6 @@ function LlmopsNav() {
     : path.startsWith("/admin/llmops/ops") ? "ops"
     : path.startsWith("/admin/llmops/prompts") ? "prompts"
     : tab === "agents" || tab === "classifier" || tab === "traces" || tab === "logs" ? tab : "overview";
-  // 화면마다 제목을 나눠 브라우저 탭과 화면 낭독기가 구분하게 한다. 탭은 쿼리로만 바뀌어 metadata로는 못 나누고,
-  // Next가 주소가 바뀔 때마다 기본 제목을 다시 넣으므로 그릴 때마다 다시 정한다.
-  const label = TABS.find(item => item.id === current)!.label;
-  useEffect(() => { document.title = `${label} · LLMOps | KBO ROUTE`; });
   const nav = useRef<HTMLElement>(null);
   // 좁은 화면에서는 탭이 한 줄로 넘치므로 지금 탭이 보이게 민다.
   useEffect(() => { nav.current?.querySelector('[aria-current="page"]')?.scrollIntoView({ block: "nearest", inline: "center" }); }, [current]);

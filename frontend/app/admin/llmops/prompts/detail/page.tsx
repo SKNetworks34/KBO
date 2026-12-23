@@ -37,6 +37,7 @@ function DetailPage() {
   const [notice, setNotice] = useState("");
   const dialog = useRef<HTMLDialogElement>(null);
   const compare = useRef<HTMLElement>(null);
+  const versionList = useRef<HTMLUListElement>(null);
 
   useEffect(() => {
     const el = dialog.current;
@@ -86,6 +87,8 @@ function DetailPage() {
     try {
       await send("/api/admin/llmops/prompts/item/labels/", "POST", { name, version: preview.target_version, labels: [preview.label] });
       setPreview(null); await reload(); setNotice(`v${preview.target_version} 버전을 ${releaseLabel(preview.label)}으로 적용했어요.`);
+      // 사용 중이 된 버전은 누른 버튼이 사라지므로 초점을 버전 목록에 둔다.
+      if (preview.label === "production") versionList.current?.querySelector<HTMLButtonElement>('[aria-current="true"]')?.focus();
     } catch (cause) { setError(failText(cause)); }
     finally { setBusy(false); }
   };
@@ -106,11 +109,11 @@ function DetailPage() {
 
   return <main>
     <Link href="/admin/llmops/prompts" className={styles.back}>← 프롬프트 목록</Link>
-    <header className={styles.header}><h2>{name ? <PromptName name={name} /> : "프롬프트"}</h2></header>
+    <header className={styles.detailHead}><h2>{name ? <PromptName name={name} /> : "프롬프트"}</h2></header>
     {error && <p className={styles.error} role="alert">{error}</p>}
     <p role="status" aria-live="polite" className={styles.status}>{notice}</p>
     {data && current && <div className={styles.split}>
-      <ul className={styles.versions}>{data.versions.map(row => <li key={row.version}><button type="button" aria-current={row.version === current.version} onClick={() => { previewSeq.current++; setSelected(row.version); setEditing(false); setSaveDiff(null); }}>
+      <ul ref={versionList} className={styles.versions}>{data.versions.map(row => <li key={row.version}><button type="button" aria-current={row.version === current.version} onClick={() => { previewSeq.current++; setSelected(row.version); setEditing(false); setSaveDiff(null); }}>
         v{row.version} {row.labels.map(releaseLabel).join(", ")} · {fmtNum(row.calls)}회
       </button></li>)}</ul>
       <section>
@@ -118,7 +121,7 @@ function DetailPage() {
         <div className={styles.row}>
           <Link className={styles.btn} href={`/admin/llmops?tab=traces&prompt=${encodeURIComponent(name)}&version=${current.version}`}>이 버전의 대화</Link>
           {/* disabled 는 초점을 body 로 떨어뜨려 창을 닫은 뒤 돌아올 곳이 없어지므로 aria-disabled 로 막는다. */}
-          <button type="button" aria-disabled={busy} onClick={() => void openPromote("production")}>사용 중으로 적용</button>
+          {!current.labels.includes("production") && <button type="button" aria-disabled={busy} onClick={() => void openPromote("production")}>사용 중으로 적용</button>}
           <button type="button" aria-disabled={busy} onClick={() => void openPromote("staging")}>시험용으로 적용</button>
           {data.production_version && data.production_version !== current.version && <button type="button" aria-disabled={busy} onClick={() => void openPromote("production")}>이 버전으로 되돌리기</button>}
           <button type="button" onClick={() => { setDraft(current.prompt); setEditing(true); setSaveDiff(null); }}>편집</button>
@@ -130,11 +133,11 @@ function DetailPage() {
           <label className={styles.stack}>변경 메모 <input value={commit} onChange={event => setCommit(event.target.value)} /></label>
           <button type="button" disabled={busy || !commit.trim()} onClick={() => void save()}>새 버전 저장</button>
         </section>}
-        <div className={styles.filters}>
-          <label>왼쪽 <select value={left} onChange={event => setLeft(event.target.value)}><option value="">선택</option>{data.versions.map(row => <option key={row.version} value={row.version}>{row.version}</option>)}</select></label>
-          <label>오른쪽 <select value={right} onChange={event => setRight(event.target.value)}><option value="">선택</option>{data.versions.map(row => <option key={row.version} value={row.version}>{row.version}</option>)}</select></label>
+        {data.versions.length > 1 && <div className={styles.filters}>
+          <label>이전 버전 <select value={left} onChange={event => setLeft(event.target.value)}><option value="">선택</option>{data.versions.map(row => <option key={row.version} value={row.version}>{row.version}</option>)}</select></label>
+          <label>새 버전 <select value={right} onChange={event => setRight(event.target.value)}><option value="">선택</option>{data.versions.map(row => <option key={row.version} value={row.version}>{row.version}</option>)}</select></label>
           <button type="button" disabled={!left || !right || busy} onClick={showDiff}>줄 단위 변경 비교</button>
-        </div>
+        </div>}
         {diffLines && <Diff lines={diffLines} />}
         <Playground name={name} versions={data.versions.map(row => row.version)} initialVersion={current.version} />
       </section>
