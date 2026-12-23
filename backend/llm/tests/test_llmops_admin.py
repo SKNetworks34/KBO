@@ -252,6 +252,19 @@ class LlmopsAdminApiTests(TestCase):
         self.assertEqual([row["trace_id"] for row in listed], ["t3"])
         self.assertEqual(errors, len(listed))
 
+    def test_aggregated_cache_reads_add_up_the_keys_of_different_calls(self):
+        _enable()
+        admin = self.member(self.admin)
+        usage = [{"time_dimension": "2026-12-20T15:00:00Z", "usageType": key, "sum_usageByType": value}
+                 for key, value in (("input_cache_read", 30), ("input_cached_tokens", 20))]
+        metrics = {("observations", (("usageByType", "sum"),), ("usageType",), ()): usage}
+        with patch("llm.service.langfuse_admin.httpx.request",
+                   side_effect=_via_request(self._handler(self._sample(), metrics=metrics))):
+            data = admin.get(self.path, {"from": "2026-12-20", "to": "2026-12-21"}).data
+        self.assertEqual((data["cache_tokens"], data["cache_ratio"]), (50, round(50 / 107, 4)))
+        ratios = {point["t"][:13]: point["cache_ratio"] for point in data["series"]}
+        self.assertEqual(ratios["2026-12-21T00"], 0.625)
+
     def test_overview_series_hourly_and_daily_kst(self):
         _enable()
         admin = self.member(self.admin)

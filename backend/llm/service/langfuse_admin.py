@@ -276,8 +276,14 @@ def _num(value):
 
 
 def _cache_hits(usage):
-    """CACHE_HIT_KEYS 중 먼저 있는 키 하나가 캐시 읽기 토큰이다."""
+    """호출 1건: CACHE_HIT_KEYS 중 먼저 있는 키 하나가 캐시 읽기 토큰이다."""
     return next((_num(usage[key]) for key in CACHE_HIT_KEYS if key in usage), 0.0)
+
+
+def _cache_total(sums):
+    """여러 호출을 합친 값: 호출마다 키가 다를 수 있어 모두 더한다.
+    한 호출은 키를 하나만 적는다(SDK 는 LangChain usage_metadata 의 캐시 읽기를 input_cache_read 로만 옮긴다)."""
+    return sum(_num(sums.get(key)) for key in CACHE_HIT_KEYS)
 
 
 def _usage(row):
@@ -783,7 +789,7 @@ def _series(start, end, traces):
         p = points[key]
         # 비율은 구간 토큰 합으로 계산한다(시간별 비율을 평균 내지 않는다).
         row = {"t": key, "traces": p["traces"], "cost": round(p["cost"], 8), "tokens": p["tokens"], "errors": p["errors"],
-               "cache_ratio": round(_cache_hits(p["usage"]) / p["input"], 4) if p["input"] else None}
+               "cache_ratio": round(_cache_total(p["usage"]) / p["input"], 4) if p["input"] else None}
         if p["lat"]:
             row["p95_latency_ms"] = _percentile(p["lat"], 95)
         out.append(row)
@@ -821,7 +827,7 @@ def overview(params):
         {"column": "name", "operator": "=", "value": "user_feedback", "type": "string"},
     ])
     usage_map = {item.get("usageType"): _num(item.get("sum_usageByType")) for item in usage_types}
-    cache_tokens = _cache_hits(usage_map)
+    cache_tokens = _cache_total(usage_map)
     input_tokens = _num(row.get("sum_inputTokens"))
     obs, truncated = observations(start, end, fields=LIST_FIELDS)
     truncated = _attach_root_io(obs, start, end) or truncated
