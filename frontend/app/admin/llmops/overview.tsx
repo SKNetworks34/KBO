@@ -8,7 +8,7 @@ import { agentLabel, capabilityLabel, toolLabel } from "@/lib/tool-labels";
 import styles from "./page.module.css";
 
 type SpanStat = { name: string; label: string; calls: number; cost: number; avg_latency_ms: number | null; p95_latency_ms: number | null };
-type Series = { t: string; traces: number; cost: number; tokens: number; errors: number; p95_latency_ms?: number };
+type Series = { t: string; traces: number; cost: number; tokens: number; errors: number; p95_latency_ms?: number; cache_ratio?: number | null };
 export type Overview = {
   traces: number; llm_calls: number; input_tokens: number; output_tokens: number; total_tokens: number;
   cache_tokens: number; cache_creation_tokens: number; cache_ratio: number; cost: number; latency_p50_ms: number | null; latency_p95_ms: number | null;
@@ -22,13 +22,14 @@ export type Overview = {
   course_paths?: { direct_key: string; request_key: string; direct: { count: number; p50_ms: number | null; avg_ms: number | null }; general: { count: number; p50_ms: number | null; avg_ms: number | null } };
 };
 
+const pct = (value: number | null) => value == null ? "—" : `${Math.round(value * 1000) / 10}%`;
 const TRENDS = {
   cost: { label: "비용", chart: "비용", format: fmtCost, pick: (point: Series) => point.cost },
   traces: { label: "대화", chart: "대화", format: fmtNum, pick: (point: Series) => point.traces },
   latency: { label: "응답 시간", chart: "느린 응답(상위 5%)", format: fmtMs, pick: (point: Series) => point.p95_latency_ms },
+  cache: { label: "캐시", chart: "캐시 적중률", format: pct, pick: (point: Series) => point.cache_ratio },
 };
 const TOOL_LIMIT = 6;
-const pct = (value: number | null) => value == null ? "—" : `${Math.round(value * 1000) / 10}%`;
 const share = (cost: number, total: number) => !total ? "—" : cost && cost / total < 0.005 ? "<1%" : `${Math.round(cost / total * 100)}%`;
 const width = (value: number, max: number) => ({ width: `${max ? value / max * 100 : 0}%` });
 // Series timestamps carry a +09:00 offset; daily buckets start at 00:00 so only the date is shown.
@@ -67,6 +68,7 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
     <dl className={styles.stats}>
       <div><dt>대화</dt><dd>{fmtNum(data.traces)}</dd></div>
       <div><dt>비용</dt><dd>{fmtCost(data.cost)}</dd></div>
+      <div><dt>캐시 적중률</dt><dd>{data.input_tokens ? pct(data.cache_ratio) : "—"}</dd></div>
       <div><dt>보통 응답 시간</dt><dd>{fmtMs(data.latency_p50_ms)}<small>느린 응답(상위 5%) {fmtMs(data.latency_p95_ms)}</small></dd></div>
       <div><dt>답변 거절</dt><dd>{data.jev_total ? `${fmtNum(data.jev_rejected)}/${fmtNum(data.jev_total)}` : "—"}<small>{pct(data.jev_reject_rate)}</small></dd></div>
     </dl>
@@ -109,7 +111,7 @@ export function OverviewPanel({ data, from, to }: { data: Overview; from: string
     <div className={styles.extras}>
       <details><summary>사용량 자세히</summary>
         <dl className={styles.facts}>
-          {[["모델 호출", fmtNum(data.llm_calls)], ["총 토큰", fmtNum(data.total_tokens)], ["캐시 토큰", fmtNum(data.cache_tokens)], ["캐시 생성(쓰기 비용)", fmtNum(data.cache_creation_tokens)], ["캐시 재사용률", pct(data.cache_ratio)], ["좋아요", fmtNum(data.thumbs_up)]]
+          {[["모델 호출", fmtNum(data.llm_calls)], ["총 토큰", fmtNum(data.total_tokens)], ["캐시 토큰", fmtNum(data.cache_tokens)], ["캐시 생성(쓰기 비용)", fmtNum(data.cache_creation_tokens)], ["좋아요", fmtNum(data.thumbs_up)]]
             .map(([name, value]) => <div key={name}><dt>{name}</dt><dd>{value}</dd></div>)}
         </dl>
         <Table label="모델별 호출·비용"><thead><tr><th>모델</th><th>모델 호출</th><th>토큰</th><th>비용</th></tr></thead><tbody>

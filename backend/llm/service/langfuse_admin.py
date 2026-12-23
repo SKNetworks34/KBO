@@ -189,7 +189,9 @@ def _kst_windows(start, end, days=30):
 def _metrics(view, metrics, start, end, dimensions=None, filters=None, granularity=None):
     rows = []
     # Hourly rows are capped at 100 by default and row_limit above 1000 is rejected, so long ranges are queried in windows.
-    for since, until in _kst_windows(start, end) if granularity else [(start, end)]:
+    # ponytail: a dimension multiplies rows per hour (assumed <= 8 usage types), hence the shorter windows.
+    per_hour, days = (8, 5) if dimensions else (1, 30)
+    for since, until in _kst_windows(start, end, days) if granularity else [(start, end)]:
         query = {
             "view": view,
             "metrics": metrics,
@@ -201,7 +203,7 @@ def _metrics(view, metrics, start, end, dimensions=None, filters=None, granulari
             query["filters"] = filters
         if granularity:
             query["timeDimension"] = {"granularity": granularity}
-            query["config"] = {"row_limit": int((until - since).total_seconds() // 3600) + 48}
+            query["config"] = {"row_limit": min(1000, int((until - since).total_seconds() // 3600) * per_hour + 48)}
         data = _get("/api/public/v2/metrics", {"query": json.dumps(query)}).get("data")
         if not isinstance(data, list):
             raise LangfuseAdminError("Langfuse metrics 응답에 data가 없습니다.")
@@ -265,13 +267,14 @@ def _num(value):
         return 0.0
 
 
+def _cache_hits(usage):
+    """CACHE_HIT_KEYS 중 먼저 있는 키 하나가 캐시 읽기 토큰이다."""
+    return next((_num(usage[key]) for key in CACHE_HIT_KEYS if key in usage), 0.0)
+
+
 def _usage(row):
     details = row.get("usageDetails") if isinstance(row.get("usageDetails"), dict) else {}
-    cache = 0.0
-    for key in CACHE_HIT_KEYS:
-        if key in details:
-            cache = _num(details.get(key))
-            break
+    cache = _cache_hits(details)
     created = _num(details.get("input_cache_creation"))
     if details:
         billed_in = _num(row.get("inputUsage")) or (_num(details.get("input")) + cache + created)
@@ -632,12 +635,14 @@ def _series(start, end, traces):
     points = {}
 
     def point(key):
-        return points.setdefault(key, {"t": key, "traces": 0, "cost": 0.0, "tokens": 0, "errors": 0, "lat": []})
+        return points.setdefault(key, {"t": key, "traces": 0, "cost": 0.0, "tokens": 0, "errors": 0, "lat": [],
+                                       "input": 0.0, "usage": defaultdict(float)})
 
     base = _metrics("observations", [
         {"measure": "traceId", "aggregation": "uniq"},
         {"measure": "totalTokens", "aggregation": "sum"},
         {"measure": "totalCost", "aggregation": "sum"},
+        {"measure": "inputTokens", "aggregation": "sum"},
     ], start, end, granularity="hour")
     for item in base:
         if item.get("time_dimension"):
@@ -645,6 +650,11 @@ def _series(start, end, traces):
             p["traces"] += int(_num(item.get("uniq_traceId")))  # ponytail: a trace spanning an hour edge counts in both
             p["tokens"] += int(_num(item.get("sum_totalTokens")))
             p["cost"] += _num(item.get("sum_totalCost"))
+            p["input"] += _num(item.get("sum_inputTokens"))
+    for item in _metrics("observations", [{"measure": "usageByType", "aggregation": "sum"}], start, end,
+                         dimensions=[{"field": "usageType"}], granularity="hour"):
+        if item.get("time_dimension") and item.get("usageType"):
+            point(bucket(item["time_dimension"]))["usage"][item["usageType"]] += _num(item.get("sum_usageByType"))
     errs = _metrics("observations", [{"measure": "count", "aggregation": "count"}], start, end, filters=[
         {"column": "level", "operator": "=", "value": "ERROR", "type": "string"},
     ], granularity="hour")
@@ -657,7 +667,9 @@ def _series(start, end, traces):
     out = []
     for key in sorted(points):
         p = points[key]
-        row = {"t": key, "traces": p["traces"], "cost": round(p["cost"], 8), "tokens": p["tokens"], "errors": p["errors"]}
+        # 비율은 구간 토큰 합으로 계산한다(시간별 비율을 평균 내지 않는다).
+        row = {"t": key, "traces": p["traces"], "cost": round(p["cost"], 8), "tokens": p["tokens"], "errors": p["errors"],
+               "cache_ratio": round(_cache_hits(p["usage"]) / p["input"], 4) if p["input"] else None}
         if p["lat"]:
             row["p95_latency_ms"] = _percentile(p["lat"], 95)
         out.append(row)
@@ -694,11 +706,7 @@ def overview(params):
         {"column": "name", "operator": "=", "value": "user_feedback", "type": "string"},
     ])
     usage_map = {item.get("usageType"): _num(item.get("sum_usageByType")) for item in usage_types}
-    cache_tokens = 0.0
-    for key in CACHE_HIT_KEYS:
-        if key in usage_map:
-            cache_tokens = usage_map[key]
-            break
+    cache_tokens = _cache_hits(usage_map)
     input_tokens = _num(row.get("sum_inputTokens"))
     obs, truncated = observations(start, end, fields=LIST_FIELDS)
     truncated = _attach_root_io(obs, start, end) or truncated
