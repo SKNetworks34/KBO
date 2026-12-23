@@ -8,6 +8,7 @@ from django.core.management.base import BaseCommand, CommandError
 from llm.service import langfuse_admin, langfuse_tracing, llmops_eval, llmops_pii
 
 log = logging.getLogger(__name__)
+NOT_SAVED = "모델 응답이 없거나 저장이 거절돼"  # 건너뛴 이유는 출력 문장의 앞부분이다
 
 
 class Command(BaseCommand):
@@ -32,44 +33,40 @@ class Command(BaseCommand):
         end = datetime.now(timezone.utc)
         try:
             rows, truncated = langfuse_admin.observations(end - timedelta(days=days), end, fields=langfuse_admin.LIST_FIELDS)
-            statuses, failed, unread, too_long = self._label(langfuse_admin.group_traces(rows)[:limit], dry_run)
+            statuses, skipped = self._label(langfuse_admin.group_traces(rows)[:limit], dry_run)
         except langfuse_admin.LangfuseAdminError as exc:
             raise CommandError(str(exc)) from exc
         summary = ", ".join(f"{llmops_pii.STATUS_LABELS[key]} {statuses[key]}" for key in ("none", "masked", "check"))
         self.stdout.write(f"{'[dry-run] ' if dry_run else ''}{sum(statuses.values())}개 대화: {summary}")
-        if failed:
-            self.stdout.write(f"모델 응답이 없거나 저장이 거절돼 건너뛴 대화 {failed}개")
-        if unread:
-            self.stdout.write(f"대화를 읽지 못해 건너뛴 대화 {unread}개")
-        if too_long:
-            self.stdout.write(f"글이 라벨러 상한 {llmops_eval.MESSAGE_MAX:,}자를 넘어 건너뛴 대화 {too_long}개")
+        for reason, count in skipped.items():
+            self.stdout.write(f"{reason} 건너뛴 대화 {count}개")
         if truncated:
             self.stdout.write("페이지 상한에 도달해 일부 대화만 봤어요.")
         langfuse_admin.audit(log, "llmops_pii", "label", None, labeled=sum(statuses.values()),
-                             skipped=failed + unread + too_long, dry_run=dry_run)
+                             skipped=sum(skipped.values()), dry_run=dry_run)
 
     def _label(self, traces, dry_run):
         from langfuse.api.scores.types.create_score_request import CreateScoreRequest
 
         lf = None if dry_run else langfuse_tracing.client()
         names = llmops_pii.public_names()
-        statuses, failed, unread, too_long = Counter(), 0, 0, 0
+        statuses, skipped = Counter(), Counter()
         for trace in traces:
             trace_id = trace["trace_id"]
             try:
                 talk = langfuse_admin.conversation(trace_id)
             except langfuse_admin.LangfuseAdminError:  # 이 대화만 건너뛴다
-                unread += 1
+                skipped["대화를 읽지 못해"] += 1
                 continue
             texts = [text for text in (talk["question"], talk["answer"]) if text]
             if not texts:
                 continue
             if any(len(text) > llmops_eval.MESSAGE_MAX for text in texts):
-                too_long += 1
+                skipped[f"글이 라벨러 상한 {llmops_eval.MESSAGE_MAX:,}자를 넘어"] += 1
                 continue
             results = llmops_pii.label_many(texts, names)
             if not all(result["model"] for result in results):
-                failed += 1
+                skipped[NOT_SAVED] += 1
                 continue
             status = llmops_pii.worst(results)
             if not dry_run:
@@ -80,7 +77,7 @@ class Command(BaseCommand):
                     comment=", ".join(f"{kind} {count}" for kind, count in sorted(found.items())) or None,
                 )])
                 if getattr(response, "rejected", 0):
-                    failed += 1
+                    skipped[NOT_SAVED] += 1
                     continue
             statuses[status] += 1
-        return statuses, failed, unread, too_long
+        return statuses, skipped
