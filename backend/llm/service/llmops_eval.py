@@ -433,6 +433,14 @@ def _decision(talk):
     }
 
 
+def _cut(text):
+    """라벨러 상한까지만 남긴다. 자른 자리의 마지막 단어와 그 앞 숫자 묶음은 잘린 번호일 수 있어 함께 버린다."""
+    if len(text) <= MESSAGE_MAX:
+        return text
+    words = text[:MESSAGE_MAX].rsplit(None, 1)
+    return words[0].rstrip("0123456789()+-. \t\r\n") if len(words) == 2 else ""
+
+
 def preview_dataset_item(trace_id):
     """저장 전 미리보기: 가린 글·표시 위치·분류 모델 판정. 원문은 돌려주지 않는다."""
     from llm.v2.middleware.jev_guidelines import CAPABILITIES
@@ -441,7 +449,10 @@ def preview_dataset_item(trace_id):
     if not talk["question"]:
         raise LlmopsEvalError("질문이 없는 대화는 데이터셋에 넣을 수 없어요.", 400)
     rows = [*talk["history"], {"role": "human", "content": talk["question"]}]
-    results = llmops_pii.label_many([row["content"][:MESSAGE_MAX] for row in rows])
+    results = llmops_pii.label_many([_cut(row["content"]) for row in rows])
+    for row, result in zip(rows, results):
+        if len(row["content"]) > MESSAGE_MAX:
+            result["status"] = "check"  # 잘린 글은 사람이 본다
     shown = [{"role": row["role"], "text": result["masked"], "marks": result["spans"], "status": result["status"]}
              for row, result in zip(rows, results)]
     return {
@@ -499,9 +510,12 @@ def save_dataset_item(user, data):
     question, history = masked[0], [{"role": row["role"], "content": text} for row, text in zip(history, masked[1:])]
     if purpose == "answer":
         expected = {"required_content": masked[1 + len(history):]}
+    # 미리보기에서 잘린 앞 대화가 있으면 저장할 글만 보고는 알 수 없어 원본 길이로 "확인 필요"를 남긴다.
+    cut = any(len(row["content"]) > MESSAGE_MAX for row in talk["history"])
     metadata = {
         "source": "user-review", "purpose": purpose, "split": split, "trace_id": trace_id,
-        "pii_status": llmops_pii.STATUS_LABELS[llmops_pii.worst(results)], "pii_counts": llmops_pii.counts(results),
+        "pii_status": llmops_pii.STATUS_LABELS["check" if cut else llmops_pii.worst(results)],
+        "pii_counts": llmops_pii.counts(results),
         "reviewer": reviewer_hash(user),
     }
     if purpose == "classifier":

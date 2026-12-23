@@ -436,6 +436,20 @@ class DatasetItemTests(EnvTestCase):
         self.assertEqual(self.save().status_code, 201)
         self.assertEqual(self.created()["metadata"]["pii_status"], "확인 필요")
 
+    def test_a_long_message_is_cut_without_a_number_piece_and_needs_a_check(self):
+        filler = "가 " * 9_995  # 19,990자: 이어지는 번호가 라벨러 상한 20,000자에 걸린다
+        talk = chat("t1", ("human", filler + "010 1234 5678 로 알려줘"), ("ai", filler + "010-1234-5678 입니다"),
+                    ("human", "순위"), answer="답")
+        self.patch(langfuse_admin, "_pages", side_effect=pages({"t1": talk}))
+        data = self.client_for(self.admin).post(self.preview_url, {"trace_id": "t1"}, format="json").json()
+        for row in data["history"]:
+            self.assertNotRegex(row["text"], r"\d")
+            self.assertEqual(row["status"], "check")
+        self.assertEqual(data["status"], "check")
+        history = [{"role": row["role"], "content": row["text"]} for row in data["history"]]
+        self.assertEqual(self.save(question="순위", history=history).status_code, 201)
+        self.assertEqual(self.created()["metadata"]["pii_status"], "확인 필요")
+
     def test_only_superusers_can_preview_or_save(self):
         staff = get_user_model().objects.create_user(username="pii-staff", password="x", is_staff=True)
         for url, body in ((self.preview_url, {"trace_id": "t1"}), (self.save_url, self.payload())):
