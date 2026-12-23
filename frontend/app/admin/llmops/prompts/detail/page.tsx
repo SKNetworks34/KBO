@@ -29,6 +29,7 @@ function DetailPage() {
   const name = useSearchParams().get("name") || "";
   const [data, setData] = useState<Detail | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
+  const [savedVersion, setSavedVersion] = useState<number>();
   const [left, setLeft] = useState("");
   const [right, setRight] = useState("");
   const [draft, setDraft] = useState("");
@@ -110,7 +111,7 @@ function DetailPage() {
     setBusy(true); setError(""); setNotice("");
     try {
       const saved = await send<{ version: number }>("/api/admin/llmops/prompts/item/versions/", "POST", { name, prompt: draft, commit_message: commit });
-      setEditing(false); setSaveDiff(null); setCommit(""); await reload(); setSelected(saved.version); setNotice("새 버전을 저장했어요.");
+      setEditing(false); setSaveDiff(null); setCommit(""); await reload(); setSelected(saved.version); setSavedVersion(saved.version); setNotice("새 버전을 저장했어요.");
     } catch (cause) { setError(failText(cause)); }
     finally { setBusy(false); }
   };
@@ -151,7 +152,7 @@ function DetailPage() {
           <button type="button" disabled={!left || !right || busy} onClick={showDiff}>줄 단위 변경 비교</button>
         </div>}
         {diff && <Diff {...diff} />}
-        <Playground name={name} versions={data.versions.map(row => row.version)} initialVersion={current.version} />
+        <Playground name={name} versions={data.versions.map(row => row.version)} initialVersion={current.version} savedVersion={savedVersion} />
       </section>
     </div>}
     <dialog ref={dialog} className={styles.dialog} aria-labelledby="promote-title" onCancel={() => setError("")} onClose={() => setPreview(null)}>

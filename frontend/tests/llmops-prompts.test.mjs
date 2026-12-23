@@ -100,6 +100,29 @@ test("saving a new version selects it", async () => {
   assert.equal(picker(view, 4).props["aria-current"], true);
 });
 
+test("the test box moves to the saved version and keeps what was typed", async () => {
+  const view = await openDetail({ post: (path, body, state) => { state.versions = [version(4, { prompt: body.prompt }), ...state.versions]; return { version: 4 }; } });
+  const playground = () => view.find(node => node.type?.name === "Playground").props;
+  const box = await screen("app/admin/llmops/prompts/playground", { component: "Playground", props: playground(),
+    server: () => ({ enabled: true, daily_cap_usd: 0, spent_usd: 0, models: ["m"], configured: true }) }).mount();
+  const control = (label, type) => within(box.find(node => node.type === "label" && text(node).startsWith(label)), node => node.type === type);
+  await box.change(control("입력", "input"), "오늘 경기?");
+  await box.change(control("변수", "textarea"), "team=KIA");
+  await view.click("편집");
+  await view.change(area(view), "새 글");
+  await view.click("저장 전 변경 비교");
+  await view.change(within(view.find(node => node.type === "label" && text(node).startsWith("변경 메모")), node => node.type === "input"), "메모");
+  await view.click("새 버전 저장");
+  await box.setProps(playground());
+  assert.equal(control("버전", "select").props.value, 4);
+  assert.equal(control("입력", "input").props.value, "오늘 경기?");
+  assert.equal(control("변수", "textarea").props.value, "team=KIA");
+  // 그 뒤 직접 고른 버전은 그대로 둔다.
+  await box.change(control("버전", "select"), "1");
+  await box.setProps(playground());
+  assert.equal(control("버전", "select").props.value, 1);
+});
+
 test("계속 편집 and 취소 wait while the new version is being saved", async () => {
   const late = deferred();
   const view = await openDetail({ post: () => late.promise });

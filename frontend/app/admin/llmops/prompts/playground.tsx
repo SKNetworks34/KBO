@@ -11,13 +11,16 @@ type Replay = { messages: { role: string; content: unknown }[]; model: string | 
 type Run = { version: number | string | null; output: string; input_tokens: number; output_tokens: number; latency_ms: number; cost: number; compiled?: string };
 type Detail = { versions: { version: number }[] };
 
-export function Playground({ name, versions, initialVersion, trace, obs }: {
-  name?: string; versions?: number[]; initialVersion?: number; trace?: string; obs?: string;
+export function Playground({ name, versions, initialVersion, savedVersion, trace, obs }: {
+  name?: string; versions?: number[]; initialVersion?: number; savedVersion?: number; trace?: string; obs?: string;
 }) {
   const [config, setConfig] = useState<Config | null>(null);
   const [replay, setReplay] = useState<Replay | null>(null);
   const [loaded, setLoaded] = useState<number[] | null>(null);
   const [version, setVersion] = useState(initialVersion || versions?.[0] || 0);
+  // 새 버전을 저장하면 그 버전을 고른다. key 로 다시 만들면 쓰던 입력이 사라진다.
+  const [seen, setSeen] = useState(savedVersion);
+  if (savedVersion && savedVersion !== seen) { setSeen(savedVersion); setVersion(savedVersion); }
   const [compare, setCompare] = useState("");
   const [model, setModel] = useState("");
   const [input, setInput] = useState("");
