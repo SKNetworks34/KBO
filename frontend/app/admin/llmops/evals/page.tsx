@@ -198,10 +198,10 @@ export default function LlmopsEvalsPage() {
         <label>데이터셋 <select value={dataset} onChange={event => setDataset(event.target.value)}>{(datasets || [{ name: dataset }]).map(row => <option key={row.name} value={row.name}>{datasetLabel(row.name)}</option>)}</select></label>
       </div>
       {items && (!items.length ? <>
-        <p className={shared.muted}>아직 추가한 항목이 없어요.</p>
+        <p className={`${shared.muted} ${styles.note}`}>아직 추가한 항목이 없어요.</p>
         <Link href="/admin/llmops?tab=traces" className={shared.btn}>대화에서 추가</Link>
       </> : <Table label="데이터셋 항목"><thead><tr><th>항목</th><th>질문</th><th>용도</th><th>구분</th><th>개인정보</th><th>판정</th><th>대화 번호</th></tr></thead><tbody>
-        {items.map(row => <tr key={row.id}><td>{row.id}</td><td>{datasetInput(row.input)}</td><td>{PURPOSES[String(row.metadata?.purpose)] ?? "—"}</td><td>{SPLITS[String(row.metadata?.split)] ?? "—"}</td><td>{String(row.metadata?.pii_status || "—")}</td><td>{VERDICT[row.metadata?.verdict as keyof typeof VERDICT] ?? String(row.metadata?.verdict || "—")}</td><td>{row.source_trace_id || "—"}</td></tr>)}
+        {items.map(row => <tr key={row.id}><td>{row.id}</td><td><div className={shared.question}>{datasetInput(row.input)}</div></td><td>{PURPOSES[String(row.metadata?.purpose)] ?? "—"}</td><td>{SPLITS[String(row.metadata?.split)] ?? "—"}</td><td>{String(row.metadata?.pii_status || "—")}</td><td>{VERDICT[row.metadata?.verdict as keyof typeof VERDICT] ?? String(row.metadata?.verdict || "—")}</td><td>{row.source_trace_id || "—"}</td></tr>)}
       </tbody></Table>)}
     </>}
     {tab === "experiments" && runs && <>
@@ -228,7 +228,7 @@ export default function LlmopsEvalsPage() {
       </tbody></Table>}
     </>}
     {tab === "judge" && judge && <>
-      {!judge.enabled && !judge.paired ? <p className={shared.muted}>자동 채점이 꺼져 있어요.</p> : <dl className={shared.facts}>
+      {!judge.enabled && !judge.paired ? <p className={`${shared.muted} ${styles.note}`}>자동 채점이 꺼져 있어요.</p> : <dl className={shared.facts}>
         {[["상태", judge.enabled ? "켜짐" : "꺼짐"], ["샘플 비율", judge.sample_rate], ["일 예산", fmtCost(judge.daily_budget)], ["오늘 사용", fmtCost(judge.spent)], ["일치율", judge.agreement == null ? "—" : `${Math.round(judge.agreement * 1000) / 10}%`], ["비교 건수", `${judge.agree}/${judge.paired}`]].map(([name, value]) =>
           <div key={String(name)}><dt>{name}</dt><dd>{String(value)}</dd></div>)}
       </dl>}

@@ -15,7 +15,7 @@ test("llmops layout links overview agents traces logs evals ops prompts", () => 
 });
 
 test("trace explorer keeps list, url filters, saved views, keyboard, and detail modes", () => {
-  const page = read("../app/admin/llmops/page.tsx");
+  const page = read("../app/admin/llmops/dashboard.tsx");
   const traces = read("../app/admin/llmops/traces.tsx");
   for (const token of ["user", "session", "jev_allowed", "capability", "min_latency", "feedback", "prompt", "trace_ids", "kbo-llmops-trace-views", "Escape", "j", "k", "facets"]) {
     assert.match(page, new RegExp(token));
@@ -98,7 +98,7 @@ test("overview keeps todo, metrics, trend, spend, tool, question type, cache and
   assert.match(overview, /tools \|\| \[\]\)\.filter\(row => !agentNames\.has\(row\.name\)\)/);
   assert.match(overview, /tab=traces&feedback=down&\$\{range\}/);
   assert.match(overview, /tab=traces&error=true&\$\{range\}/);
-  assert.match(read("../app/admin/llmops/page.tsx"), /<OverviewPanel data=\{overview\}/);
+  assert.match(read("../app/admin/llmops/dashboard.tsx"), /<OverviewPanel data=\{overview\}/);
   assert.equal(overview.match(/tab=agents&\$\{range\}/g).length, 1);
   assert.equal(overview.match(/tab=classifier&\$\{range\}/g).length, 1);
 });

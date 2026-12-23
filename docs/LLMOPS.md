@@ -190,6 +190,10 @@ cd backend && python manage.py sync_review_dataset --pii-confirmed
 
 실험·judge 주의: 실험은 외부 API(검색·지도 등 도구)를 **실제 호출함(비용·쿼터)**. 공유 증거 캐시(`evidence_memory`)는 읽기만 하고 쓰지 않는다. 비용은 `llmops_budget`의 `experiment`/`judge` 일 상한으로 예약·정산하며, 단가를 모르는 모델은 비용을 `None`으로 표시한다. 점수는 judge(`LLMOPS_JUDGE_ENABLED`)가 켜져야 생기고, 없으면 `llmops_experiment`는 exit 2(평가 불가)로 끝난다. 기준선은 로컬 기록이 없으면 Langfuse experiments `list_items`에서 읽는다.
 
+## 알림 규칙
+
+기준값은 화면에서 비율 지표(오류율·아쉬워요 비율·답변 거절률)는 %, 느린 응답은 초, 시간당 비용은 $로 넣는다. API와 저장 값은 0~1·ms·USD 그대로다. 비율 지표의 기준값이 0 이상 1 미만이 아니면 저장을 거절하고, 이미 저장된 규칙은 그대로 읽힌다. 웹훅 문장도 화면과 같은 이름과 단위로 보낸다.
+
 ## 프롬프트 관리
 
 시스템 프롬프트는 코드 상수(fallback)를 유지한 채 Langfuse 이름 `kbo/<역할>`의 `production` 라벨을 읽는다. 키 없음·조회 실패·SDK fallback이면 코드 문자열을 그대로 쓰므로 답변 동작은 바뀌지 않는다. `kbo/club`의 `{today}`, `kbo/nearby`의 `{kinds}`/`{kind_label}`만 Langfuse 템플릿 `{{var}}`로 저장하고, 렌더 결과는 기존 `.format`/`.replace`와 같다.

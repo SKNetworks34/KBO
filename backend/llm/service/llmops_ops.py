@@ -6,6 +6,7 @@ import socket
 import statistics
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from urllib.parse import urlsplit
 
 import httpx
@@ -14,6 +15,10 @@ from llm.models import LlmopsAlertEvent, LlmopsAlertRule, LlmopsTopicCache
 from llm.service import langfuse_admin, llmops_budget
 
 METRICS = {key for key, _ in LlmopsAlertRule.METRICS}
+# 웹훅 문장에 쓰는 이름. 화면과 같다(모델 choices 를 바꾸면 마이그레이션이 생긴다).
+METRIC_TEXT = {"hourly_cost": "시간당 비용", "p95_latency": "느린 응답", "error_rate": "오류율",
+               "thumbs_down_rate": "아쉬워요 비율", "jev_reject_rate": "답변 거절률"}
+RATIO_METRICS = ("error_rate", "thumbs_down_rate", "jev_reject_rate")  # 0~1로 저장·비교한다
 ANOMALY_METRICS = ("cost", "p95_latency", "error_rate", "thumbs_down_rate")
 DEFAULT_N = 50
 MAX_N = 200
@@ -116,6 +121,8 @@ def parse_rule(data, current=None):
         raise OpsError("기간, 기준값, 재알림 간격이 올바르지 않습니다.") from exc
     if period_hours < 1 or period_hours > 168 or cooldown < 1 or cooldown > 10080 or not math.isfinite(threshold):
         raise OpsError("기간, 기준값, 재알림 간격이 올바르지 않습니다.")
+    if metric in RATIO_METRICS and not 0 <= threshold < 1:  # 1 이상이면 절대 울리지 않는다
+        raise OpsError("비율 기준값은 0% 이상 100% 미만이어야 합니다.")
     webhook = data.get("webhook_url") or ""
     if current and webhook in ("", _mask_url(current.webhook_url)):  # UI echoes the masked value back
         webhook = current.webhook_url
@@ -216,6 +223,18 @@ def send_webhook(url, text):
     return response.status_code
 
 
+def _amount(metric, value):
+    """저장값(비율 0~1, ms, USD)을 화면 단위(%, 초, $)의 글로. 유효숫자 4자리, 지수 표기 없음."""
+    if metric in RATIO_METRICS:
+        value *= 100
+    elif metric == "p95_latency":
+        value /= 1000
+    text = format(Decimal(format(value, ".4g")), "f")
+    if metric == "hourly_cost":
+        return f"${text}"
+    return f"{text}{'%' if metric in RATIO_METRICS else '초'}"
+
+
 def evaluate_rule(rule, now=None, send=True):
     now = now or _now()
     start = now - timedelta(hours=rule.period_hours)
@@ -231,7 +250,8 @@ def evaluate_rule(rule, now=None, send=True):
     if not send:
         result["fired"] = True
         return result
-    text = f"[LLMOps] {rule.name}: {rule.metric}={value} > {rule.threshold} ({rule.period_hours}h)"
+    text = (f"[LLMOps] {rule.name}: {METRIC_TEXT[rule.metric]} {_amount(rule.metric, value)}"
+            f" > 기준 {_amount(rule.metric, rule.threshold)} (최근 {rule.period_hours}시간)")
     if snapshot["truncated"]:
         text += " ※ 표본 상한 도달: 실제 값은 더 클 수 있음"
     event = LlmopsAlertEvent(rule=rule, metric_value=value)

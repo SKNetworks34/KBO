@@ -106,13 +106,14 @@
 .agentHead span + span, .agentList .list button > span + span { justify-self: end; font-variant-numeric: tabular-nums; }
 .agentList .list button { font-size: 13px; }
 .agentList .list button[aria-current="true"] { font-weight: 700; }
-.agentList .list button.unused { color: #65758d; }
+.agentList .list button.unused:not([aria-current="true"]) { color: #65758d; }
 .agentDetail { min-width: 0; }
 .agentDetail h2 { margin: 0 0 4px; font-size: 18px; }
 .agentDetail h3 { margin: 20px 0 8px; font-size: 14px; font-weight: 700; }
 .agentDetail .sectionHead { margin-top: 12px; }
 .agentDetail .sectionHead h3 { margin: 0; }
 .question { min-width: 180px; }
+.unit { display: flex; align-items: center; gap: 6px; }
 .scores { max-width: 640px; }
 .more[open] { flex-basis: 100%; }
 .more summary { min-height: 44px; line-height: 44px; cursor: pointer; color: #345783; font-size: 13px; font-weight: 600; }
@@ -218,11 +219,14 @@
 /* 좁은 화면에서는 날짜 칸과 대화 필터를 접는다. */
 .dates, .datesFolded { display: contents; }
 .page .dateToggle, .page .filterToggle { display: none; }
-@media (max-width: 640px) {
+/* 목록 옆 상세가 휴대전화보다 좁아지기 전에 선택 상자로 바꾼다. */
+@media (max-width: 760px) {
   .agents { grid-template-columns: minmax(0, 1fr); }
   .agentList { display: none; }
   .agentPick { display: grid; gap: 6px; color: #354359; font-size: 13px; font-weight: 600; }
   .agentPick select { width: 100%; min-width: 0; }
+}
+@media (max-width: 640px) {
   .page .dateToggle, .page .filterToggle { display: inline-flex; }
   .datesFolded, .filtersFolded > :not(.filterToggle, .clearFilters) { display: none; }
   /* 탭은 한 줄. 가려진 쪽에만 그림자가 보인다(덮개는 글과 함께 밀리고 그림자는 가장자리에 고정). */

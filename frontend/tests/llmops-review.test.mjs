@@ -41,7 +41,7 @@ test("evals shortcuts are guarded and verdict saves cannot overlap", () => {
 });
 
 test("trace detail or queue failures keep the list and show an alert with retry", () => {
-  const page = read("../app/admin/llmops/page.tsx");
+  const page = read("../app/admin/llmops/dashboard.tsx");
   const detailEffect = page.slice(page.indexOf("const id = traces[selected]"), page.indexOf("window.addEventListener"));
   assert.doesNotMatch(detailEffect, /fail\(|setKind/);
   assert.match(page, /setPanelError\(\{ text/);

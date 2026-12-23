@@ -83,6 +83,22 @@ class LlmopsOpsApiTests(TestCase):
         self.assertEqual(deleted.status_code, 200)
         self.assertFalse(LlmopsAlertRule.objects.filter(pk=rule.id).exists())
 
+    def test_ratio_thresholds_stay_below_one_and_old_rows_stay_readable(self):
+        admin = self.member(self.admin)
+        path = "/api/admin/llmops/ops/rules/"
+        base = {"name": "r", "period_hours": 1, "webhook_url": "https://hooks.example.com/x", "cooldown_minutes": 5}
+        for metric in llmops_ops.RATIO_METRICS:
+            for threshold in (-0.1, 1, 7):
+                response = admin.post(path, {**base, "metric": metric, "threshold": threshold}, format="json")
+                self.assertEqual(response.status_code, 400, (metric, threshold))
+        for metric, threshold in (("error_rate", 0), ("jev_reject_rate", 0.999), ("p95_latency", 3000), ("hourly_cost", 5)):
+            response = admin.post(path, {**base, "metric": metric, "threshold": threshold}, format="json")
+            self.assertEqual(response.status_code, 201, (metric, threshold, response.data))
+        old = LlmopsAlertRule.objects.create(name="옛", metric="error_rate", threshold=1, webhook_url="https://hooks.example.com/x")
+        listed = admin.get(path)
+        self.assertEqual(listed.status_code, 200, listed.data)
+        self.assertEqual(next(row["threshold"] for row in listed.data["results"] if row["id"] == old.id), 1)
+
     def _handler(self, observations, scores=None, fail=None):
         scores = scores or []
 
@@ -272,6 +288,21 @@ class LlmopsOpsServiceTests(TestCase):
             llmops_ops.LlmopsTopicCache.objects.all().delete()  # replacing the cache row must not reset the cap
             with self.assertRaises(llmops_ops.OpsError):
                 llmops_ops.topics(params, refresh=True)
+
+    def test_webhook_text_uses_korean_names_and_screen_units(self):
+        cases = (
+            ("error_rate", 0.07, 0.125, "오류율 12.5% > 기준 7%"),
+            ("p95_latency", 3000, 4200, "느린 응답 4.2초 > 기준 3초"),
+            ("hourly_cost", 0.00001, 1.5, "시간당 비용 $1.5 > 기준 $0.00001"),
+        )
+        for metric, threshold, value, expected in cases:
+            rule = LlmopsAlertRule.objects.create(name="r", metric=metric, period_hours=2, threshold=threshold,
+                                                  webhook_url="https://hooks.example.com/x")
+            sent = []
+            with patch("llm.service.llmops_ops.window_metrics", return_value={metric: value, "truncated": False}), \
+                    patch("llm.service.llmops_ops.send_webhook", side_effect=lambda url, text: sent.append(text) or 200):
+                llmops_ops.evaluate_rule(rule)
+            self.assertEqual(sent, [f"[LLMOps] r: {expected} (최근 2시간)"])
 
     def test_alert_command_runs(self):
         _enable()

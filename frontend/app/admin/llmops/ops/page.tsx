@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ApiError } from "@/lib/api/client";
-import { dayLabel, daysAgo, failText, fmtCost, fmtMs, fmtNum, fmtTime, kstRange, load, send, today } from "../api";
+import { alertShown, alertStored, alertUnit, dayLabel, daysAgo, failText, fmtAlert, fmtCost, fmtMs, fmtTime, kstRange, load, send, today } from "../api";
 import { BarChart, PeriodControls, Table } from "../ui";
 import styles from "../page.module.css";
 
@@ -24,7 +24,7 @@ const METRICS = [
 const ANOMALY = [["cost", "비용"], ["p95_latency", "느린 응답"], ["error_rate", "오류율"], ["thumbs_down_rate", "아쉬워요 비율"]] as const;
 const METHODS: Record<string, string> = { keyword: "단어 기준", embed: "의미 기준" };
 const metricText = (id: string) => METRICS.find(([key]) => key === id)?.[1] ?? id;
-const emptyForm = { name: "", metric: "hourly_cost", period_hours: "1", threshold: "1", webhook_url: "https://", cooldown_minutes: "60", enabled: true };
+const emptyForm = { name: "", metric: "hourly_cost", period_hours: "1", threshold: "", webhook_url: "https://", cooldown_minutes: "60", enabled: true };
 
 const pctText = (value: number | null) => value == null ? "—" : `${Math.round(value * 1000) / 10}%`;
 const valueText = (metric: string, value: number | null) => metric === "cost" ? fmtCost(value) : metric === "p95_latency" ? fmtMs(value) : pctText(value);
@@ -127,7 +127,7 @@ export default function LlmopsOpsPage() {
 
   const openForm = (rule?: Rule) => {
     setEditId(rule?.id ?? null);
-    setForm(rule ? { name: rule.name, metric: rule.metric, period_hours: String(rule.period_hours), threshold: String(rule.threshold), webhook_url: rule.webhook_url, cooldown_minutes: String(rule.cooldown_minutes), enabled: rule.enabled } : emptyForm);
+    setForm(rule ? { name: rule.name, metric: rule.metric, period_hours: String(rule.period_hours), threshold: String(alertShown(rule.metric, rule.threshold)), webhook_url: rule.webhook_url, cooldown_minutes: String(rule.cooldown_minutes), enabled: rule.enabled } : emptyForm);
     setFormOpen(count => count + 1);
   };
   const closeForm = () => { setFormOpen(0); setEditId(null); setForm(emptyForm); createRef.current?.focus(); };
@@ -136,7 +136,7 @@ export default function LlmopsOpsPage() {
     if (busy) return;
     setSaving(true); setError(""); setNotice("");
     try {
-      const body = { ...form, period_hours: Number(form.period_hours), threshold: Number(form.threshold), cooldown_minutes: Number(form.cooldown_minutes) };
+      const body = { ...form, period_hours: Number(form.period_hours), threshold: alertStored(form.metric, Number(form.threshold)), cooldown_minutes: Number(form.cooldown_minutes) };
       const path = editId ? `/api/admin/llmops/ops/rules/${editId}/` : "/api/admin/llmops/ops/rules/";
       await send(path, "POST", body);
       closeForm(); setReload(value => value + 1); setNotice("규칙을 저장했어요.");
@@ -191,26 +191,26 @@ export default function LlmopsOpsPage() {
 
     <h2>알림 규칙</h2>
     <div className={styles.actions}><button ref={createRef} type="button" aria-expanded={formOpen > 0} onClick={() => openForm()}>알림 만들기</button></div>
-    {formOpen > 0 && <div key={formOpen} className={styles.filters}>
+    {formOpen > 0 && <form key={formOpen} className={styles.filters} onSubmit={event => { event.preventDefault(); void save(); }}>
       <label>이름 <input autoFocus value={form.name} onChange={event => setForm({ ...form, name: event.target.value })} /></label>
-      <label>지표 <select value={form.metric} onChange={event => setForm({ ...form, metric: event.target.value })}>{METRICS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
+      <label>지표 <select value={form.metric} onChange={event => setForm({ ...form, metric: event.target.value, threshold: "" })}>{METRICS.map(([id, label]) => <option key={id} value={id}>{label}</option>)}</select></label>
       <label>기간(시간) <input type="number" min={1} value={form.period_hours} onChange={event => setForm({ ...form, period_hours: event.target.value })} /></label>
-      <label>기준값 <input type="number" min={0} step="any" value={form.threshold} onChange={event => setForm({ ...form, threshold: event.target.value })} /></label>
+      <label>기준값 <span className={styles.unit}>{alertUnit(form.metric) === "$" && "$"}<input type="number" required min={0} max={alertUnit(form.metric) === "%" ? 100 : undefined} step="any" value={form.threshold} onChange={event => setForm({ ...form, threshold: event.target.value })} />{alertUnit(form.metric) !== "$" && alertUnit(form.metric)}</span></label>
       <label>웹훅 주소 <input value={form.webhook_url} onChange={event => setForm({ ...form, webhook_url: event.target.value })} /></label>
       <label>재알림 간격(분) <input type="number" min={0} value={form.cooldown_minutes} onChange={event => setForm({ ...form, cooldown_minutes: event.target.value })} /></label>
       <label>사용 <input type="checkbox" checked={form.enabled} onChange={event => setForm({ ...form, enabled: event.target.checked })} /></label>
-      <button type="button" aria-disabled={busy} onClick={() => void save()}>{editId ? "규칙 수정" : "규칙 추가"}</button>
+      <button type="submit" aria-disabled={busy}>{editId ? "규칙 수정" : "규칙 추가"}</button>
       <button type="button" onClick={closeForm}>취소</button>
-    </div>}
+    </form>}
     {loadErrors.rules ? <LoadError reason={loadErrors.rules} /> : rules && (!rules.length ? <p className={styles.muted}>등록한 알림이 없어요.</p> : <Table label="알림 규칙"><thead><tr><th>이름</th><th>지표</th><th>기간</th><th>기준값</th><th>재알림 간격</th><th>관리</th></tr></thead><tbody>
-      {rules.map(rule => <tr key={rule.id}><td>{rule.name}{rule.enabled ? "" : " (꺼짐)"}</td><td>{metricText(rule.metric)}</td><td>{rule.period_hours}시간</td><td>{rule.threshold}</td><td>{rule.cooldown_minutes}분</td>
-        <td><button type="button" onClick={() => openForm(rule)}>수정</button>
-          <button type="button" onClick={() => void remove(rule)}>삭제</button></td></tr>)}
+      {rules.map(rule => <tr key={rule.id}><td><div className={styles.question}>{rule.name}{rule.enabled ? "" : " (꺼짐)"}</div></td><td>{metricText(rule.metric)}</td><td>{rule.period_hours}시간</td><td>{fmtAlert(rule.metric, rule.threshold)}</td><td>{rule.cooldown_minutes}분</td>
+        <td><div className={styles.actions}><button type="button" onClick={() => openForm(rule)}>수정</button>
+          <button type="button" onClick={() => void remove(rule)}>삭제</button></div></td></tr>)}
     </tbody></Table>)}
 
     <h2>발송 이력</h2>
     {loadErrors.events ? <LoadError reason={loadErrors.events} /> : events && (!events.length ? <p className={styles.muted}>아직 보낸 알림이 없어요.</p> : <Table label="발송 이력"><thead><tr><th>시각</th><th>규칙</th><th>값</th><th>결과</th><th>상세</th></tr></thead><tbody>
-      {events.map(row => <tr key={row.id}><td>{fmtTime(row.fired_at)}</td><td>{row.rule_name}</td><td>{fmtNum(row.metric_value)}</td><td>{row.ok ? "성공" : "실패"}</td><td>{row.detail === "sent" ? "보냄" : row.detail || (row.status_code ? `HTTP ${row.status_code}` : "—")}</td></tr>)}
+      {events.map(row => <tr key={row.id}><td>{fmtTime(row.fired_at)}</td><td>{row.rule_name}</td><td>{fmtAlert(row.metric, row.metric_value)}</td><td>{row.ok ? "성공" : "실패"}</td><td>{row.detail === "sent" ? "보냄" : row.detail || (row.status_code ? `HTTP ${row.status_code}` : "—")}</td></tr>)}
     </tbody></Table>)}
   </main>;
 }
