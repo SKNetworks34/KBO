@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { fmtCost, fmtMs, fmtNum, fmtTime, majorSteps, messagesOf, show, userTag, type Message } from "./api";
 import { PromptName } from "./ui";
+import { DatasetForm } from "./dataset-form";
 import { VERDICT, capabilityLabel, levelLabel, nodeLabel, toolLabel, typeLabel } from "@/lib/tool-labels";
 import styles from "./page.module.css";
 
@@ -206,6 +207,9 @@ export function TracePanel({ detail, onQueue, onClose, onPrev, onNext, children 
   const [all, setAll] = useState(false);
   const [picked, setPicked] = useState("");
   const [closed, setClosed] = useState<ReadonlySet<string>>(() => new Set());
+  const [addingFor, setAddingFor] = useState("");
+  const adding = addingFor === detail.trace_id;
+  const datasetButton = useRef<HTMLButtonElement>(null);
   const section = useRef<HTMLElement>(null);
   const head = useRef<HTMLHeadingElement>(null);
   const pane = useRef<HTMLElement>(null);
@@ -270,10 +274,12 @@ export function TracePanel({ detail, onQueue, onClose, onPrev, onNext, children 
       <h2 ref={head} tabIndex={-1}>{detail.question || detail.trace_id}</h2>
       <div className={styles.actions}>
         <button type="button" onClick={() => onQueue(detail.trace_id)}>검수 대기에 추가</button>
+        <button type="button" ref={datasetButton} aria-expanded={adding} onClick={() => setAddingFor(adding ? "" : detail.trace_id)}>데이터셋에 추가</button>
         <a href={detail.langfuse_url} target="_blank" rel="noopener noreferrer">Langfuse에서 보기</a>
       </div>
     </div>
     {children}
+    {adding && <DatasetForm key={detail.trace_id} traceId={detail.trace_id} onClose={() => { setAddingFor(""); datasetButton.current?.focus(); }} />}
     <p className={styles.meta}>
       <span><span className="sr-only">응답 시간 </span>{fmtMs(detail.latency_ms)}</span>
       <span>비용 {fmtCost(detail.cost)}</span>

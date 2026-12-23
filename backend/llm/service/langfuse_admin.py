@@ -561,7 +561,7 @@ def _tree(nodes):
 
 def conversation(trace_id):
     """개인정보 판정·데이터셋용: 질문 전문, 앞 대화(HISTORY_WINDOW 개), 답변, 분류 모델 판정."""
-    if not TRACE_ID.match(trace_id or ""):
+    if not isinstance(trace_id, str) or not TRACE_ID.match(trace_id):
         raise LangfuseAdminError("trace_id가 올바르지 않습니다.", 400)
     rows, _ = _pages("/api/public/v2/observations", {"limit": PAGE_SIZE, "fields": OBS_FIELDS, "traceId": trace_id})
     if not rows:

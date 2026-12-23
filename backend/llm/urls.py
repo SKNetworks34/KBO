@@ -13,9 +13,9 @@ from llm.views.llmops_prompts import (
     LlmopsPromptLabelsView, LlmopsPromptPreviewView, LlmopsPromptReplayView, LlmopsPromptVersionView,
 )
 from llm.views.llmops_eval import (
-    LlmopsEvalCompareView, LlmopsEvalDatasetAddView, LlmopsEvalDatasetDetailView, LlmopsEvalDatasetsView,
-    LlmopsEvalExperimentsView, LlmopsEvalJudgeView, LlmopsEvalQueueAddView, LlmopsEvalQueueItemView,
-    LlmopsEvalQueueView, LlmopsEvalReviewView, LlmopsEvalRulesView,
+    LlmopsEvalCompareView, LlmopsEvalDatasetAddView, LlmopsEvalDatasetDetailView, LlmopsEvalDatasetPreviewView,
+    LlmopsEvalDatasetsView, LlmopsEvalExperimentsView, LlmopsEvalJudgeView, LlmopsEvalQueueAddView,
+    LlmopsEvalQueueItemView, LlmopsEvalQueueView, LlmopsEvalReviewView, LlmopsEvalRulesView,
 )
 from llm.views.sesstion import ChatRoomDetailView, ChatRoomListView
 
@@ -67,6 +67,7 @@ urlpatterns = [
     path("admin/llmops/evals/datasets/", LlmopsEvalDatasetsView.as_view(), name="admin-llmops-evals-datasets"),
     path("admin/llmops/evals/datasets/<str:name>/", LlmopsEvalDatasetDetailView.as_view(), name="admin-llmops-evals-dataset"),
     path("admin/llmops/evals/dataset-items/", LlmopsEvalDatasetAddView.as_view(), name="admin-llmops-evals-dataset-items"),
+    path("admin/llmops/evals/dataset-items/preview/", LlmopsEvalDatasetPreviewView.as_view(), name="admin-llmops-evals-dataset-preview"),
     path("admin/llmops/evals/experiments/", LlmopsEvalExperimentsView.as_view(), name="admin-llmops-evals-experiments"),
     path("admin/llmops/evals/experiments/compare/", LlmopsEvalCompareView.as_view(), name="admin-llmops-evals-compare"),
     path("admin/llmops/evals/judge/", LlmopsEvalJudgeView.as_view(), name="admin-llmops-evals-judge"),

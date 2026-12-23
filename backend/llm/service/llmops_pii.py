@@ -48,6 +48,13 @@ SECRET = re.compile(
     r"|gh[pousr]_[A-Za-z0-9]{30,}|xox[abprs]-[A-Za-z0-9-]{10,}"
     r"|eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{5,})"
 )
+# 이름을 추측하지는 않는다. 사람을 가리키는 말이 있는데 가린 이름이 없으면 사람이 본다.
+PERSON_CUE = re.compile(
+    r"제 이름|이름은|이름 ?:|성함|성명|친구|받는 ?(?:사람|분)|보내는 ?(?:사람|분)|수령인|예금주"
+    r"|저는 ?[가-힣]{2,4}(?:이고|이에요|예요|입니다|이라고|라고)"
+)
+# 모델에는 건강 정보 라벨이 없다. 가리지 않고 사람이 보게만 한다.
+HEALTH_CUE = re.compile("당뇨|고혈압|임신|장애|수술|복용|진단|알레르기|우울증|공황|천식|투병")
 RULES = (
     ("이메일", langfuse_tracing._EMAIL),
     ("주민등록번호", langfuse_tracing._RRN),
@@ -63,12 +70,25 @@ def _luhn(value):
     return (sum(digits[-1::-2]) + sum(sum(divmod(digit * 2, 10)) for digit in digits[-2::-2])) % 10 == 0
 
 
+# 구장 주소는 "서울 송파구 …"처럼 줄여 쓰는 일이 많다.
+PROVINCES = {"경상남도": "경남", "경상북도": "경북", "전라남도": "전남", "전라북도": "전북", "충청남도": "충남",
+             "충청북도": "충북", "전남광주통합특별시": "광주"}
+
+
+def _address_forms(address):
+    province, _, rest = (address or "").strip().partition(" ")
+    short = PROVINCES.get(province) or re.sub("(특별자치시|특별자치도|특별시|광역시|도)$", "", province)
+    return {address, rest, f"{short} {rest}", f"{short}시 {rest}"} if rest else {address}
+
+
 def public_names():
-    """가리지 않는 공개 이름: DB 의 선수·구장 이름과 구장 주소. 요청당 한 번 읽는다."""
-    names = {*Player.objects.values_list("name", flat=True)}
-    for pair in Stadium.objects.values_list("stadium_name_ko", "address"):
-        names.update(pair)
-    return {name.strip() for name in names if name and name.strip()}
+    """가리지 않는 공개 이름: DB 의 선수·구장 이름과 구장 주소, 앱이 쓰는 "문학구장" 같은 별칭. 요청당 한 번 읽는다."""
+    from llm.v2.club.structured import STADIUM_PLACE
+    names = {*Player.objects.values_list("name", flat=True), *STADIUM_PLACE.values()}
+    for name, address in Stadium.objects.values_list("stadium_name_ko", "address"):
+        names.add(name)
+        names.update(_address_forms(address))
+    return {name.strip() for name in names if name and len(name.strip()) > 1}
 
 
 def _model_url():
@@ -115,32 +135,38 @@ def _model_spans(texts):
         return None
 
 
-def _join_addresses(text, spans):
-    """모델은 주소를 조각(시·구·도로명)으로 준다. 공백·쉼표만 사이에 둔 조각은 하나로 잇는다."""
-    joined = []
+def _join(text, spans):
+    """모델은 한 값을 조각으로 준다(" 박서" + "준"). 같은 종류가 붙어 있거나 사이가 공백·쉼표뿐이면 하나로 잇는다."""
+    joined = []  # [start, end, kind, score]
     for span in sorted(spans, key=lambda item: item["start"]):
+        kind = "날짜" if span["label"] == DATE_LABEL else MODEL_KINDS.get(span["label"], "비밀값")
+        start, end = span["start"], span["end"]
+        while start < end and text[start].isspace():
+            start += 1
+        while end > start and text[end - 1].isspace():
+            end -= 1
+        if start == end:
+            continue
         last = joined[-1] if joined else None
-        if (last and last["label"] == span["label"] == "private_address"
-                and not text[last["end"]:span["start"]].strip(" ,")):
-            last["end"] = max(last["end"], span["end"])
-            last["score"] = min(last["score"], span["score"])
+        if last and last[2] == kind and not text[last[1]:start].strip(" ,"):
+            last[1], last[3] = max(last[1], end), min(last[3], span["score"])
         else:
-            joined.append(dict(span))
+            joined.append([start, end, kind, span["score"]])
     return joined
 
 
-def _outside(text, spans, tokens):
-    """이미 있는 토큰과 겹치는 부분을 빼고 앞뒤 공백을 덜어낸다."""
+def _outside(text, spans, cuts):
+    """cuts(겹치지 않고 정렬된 구간)를 뺀 나머지 중 글자·숫자가 있는 조각만. 앞뒤 공백·쉼표는 덜어낸다."""
     out = []
     for start, end, kind, score in spans:
-        cuts = [start, *(edge for t_start, t_end, _ in tokens if t_start < end and t_end > start
-                         for edge in (t_start, t_end)), end]
-        for left, right in zip(cuts[::2], cuts[1::2]):
-            while left < right and text[left].isspace():
+        edges = [start, *(edge for c_start, c_end, *_ in cuts if c_start < end and c_end > start
+                          for edge in (c_start, c_end)), end]
+        for left, right in zip(edges[::2], edges[1::2]):
+            while left < right and (text[left].isspace() or text[left] == ","):
                 left += 1
-            while right > left and text[right - 1].isspace():
+            while right > left and (text[right - 1].isspace() or text[right - 1] == ","):
                 right -= 1
-            if left < right:
+            if any(char.isalnum() for char in text[left:right]):
                 out.append((left, right, kind, score))
     return out
 
@@ -159,25 +185,40 @@ def _merge(spans):
     return [tuple(group[:4]) for group in merged]
 
 
+def _public(text, names):
+    """글에서 공개 이름이 나오는 구간(겹치면 합침). "올림픽로 25"는 "올림픽로 250" 안에서는 찾지 않는다."""
+    found = []
+    for name in names:
+        start = text.find(name)
+        while start != -1:
+            end = start + len(name)
+            following = text[end:end + 1]
+            if not (name[-1].isdigit() and (following.isdigit() or following == "-")):
+                found.append((start, end, "", 1.0))
+            start = text.find(name, start + 1)
+    return _merge(found)
+
+
 def _label(text, model_spans, names):
     tokens = [(m.start(), m.end(), PLACEHOLDERS.get(m[1], m[1])) for m in TOKEN.finditer(text)]
     hits = [(m.start(), m.end(), kind, 1.0) for kind, pattern in RULES for m in pattern.finditer(text)
             if kind != "카드번호" or _luhn(m[0])]
+    pieces = _join(text, model_spans or [])
+    public = _public(text, names) if pieces else []
     kept, dates = [], []
-    for span in _join_addresses(text, model_spans or []):
-        start, end, name = span["start"], span["end"], span["label"]
-        if name == DATE_LABEL:
-            dates.append((start, end, "날짜", span["score"]))
-        elif name in ("private_person", "private_address") and text[start:end].strip() in names:
-            kept.append((start, end, MODEL_KINDS[name], span["score"]))
-        else:
-            hits.append((start, end, MODEL_KINDS.get(name, "비밀값"), span["score"]))
+    for start, end, kind, score in pieces:
+        if kind == "날짜":
+            dates.append((start, end, kind, score))
+            continue
+        # 모델이 준 종류와 관계없이, 공개 이름 안의 부분은 남기고 벗어난 부분만 가린다.
+        hits += _outside(text, [(start, end, kind, score)], public)
+        kept += [(p_start, p_end, kind, score) for p_start, p_end, *_ in public if p_start < end and p_end > start]
     masked = _merge(_outside(text, hits, tokens))
 
     def shown(spans):  # 가린 구간과 겹치면 표시에서 뺀다
         return [s for s in _outside(text, spans, tokens) if not any(s[0] < m[1] and m[0] < s[1] for m in masked)]
 
-    kept, dates = shown(kept), shown(dates)
+    kept, dates = shown(_merge(kept)), shown(_merge(dates))
     marks = sorted([*((s, e, kind, "masked", f"[{kind}]") for s, e, kind, _ in masked),
                     *((s, e, kind, "masked", text[s:e]) for s, e, kind in tokens),
                     *((s, e, kind, "kept", text[s:e]) for s, e, kind, _ in kept),
@@ -193,8 +234,10 @@ def _label(text, model_spans, names):
         length += len(chunk)
         cursor = end
     out.append(text[cursor:])
+    missed_name = PERSON_CUE.search(text) and "이름" not in {kind for _, _, kind, *_ in [*masked, *tokens]}
     # 모델이 없거나 실패했으면 절대 "없음"이 아니다.
-    if model_spans is None or kept or any(score < LOW_SCORE for *_, score in masked):
+    if (model_spans is None or kept or any(score < LOW_SCORE for *_, score in masked)
+            or missed_name or HEALTH_CUE.search(text)):
         status = "check"
     else:
         status = "masked" if masked or tokens else "none"
