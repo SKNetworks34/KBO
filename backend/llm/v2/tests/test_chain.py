@@ -86,6 +86,12 @@ def decision(allowed=True, capabilities=()):
 PLAN = decision(capabilities=["day_plan"])
 
 
+def jev_response(course_request, **scores):
+    from types import SimpleNamespace as NS
+    return NS(choices={"guard": NS(choice="PASS"), "course_request": NS(choice=course_request)},
+              nouls={name: NS(noul=scores.get(name, 0)) for name in classifier.CAPABILITIES}, usage=None)
+
+
 class ChainTest(unittest.TestCase):
     def run_graph(self, script, verdict, messages, context=None):
         self.executed, calls = [], []
@@ -127,6 +133,18 @@ class ChainTest(unittest.TestCase):
         self.assertEqual(out["messages"][-1].content, SCOPE_MESSAGE)
         self.assertEqual(self.model_calls, [])
         self.assertEqual(self.executed, [])
+
+    def test_new_label_without_day_plan_keeps_history_and_course_memory(self):
+        history = [HumanMessage("이전 질문"), AIMessage("이전 답변")]
+        memory = {"conditions": [{"scope": "STAY", "text": "조용한 호텔"}]}
+        context = {"stadium": "JAMSIL", "currentCourse": {"stadiumCode": "JAMSIL", "places": []}}
+        graph = chain.build_graph(ScriptedModel(script=[AIMessage("답")], calls=[]), fake_tools([]))
+        with patch.object(classifier, "_client") as client:
+            client.return_value.invoke.return_value = jev_response("NEW", day_plan=0.49)
+            out = graph.invoke({"messages": [*history, HumanMessage("역에서 구장까지 어떻게 가?")],
+                                "course_memory": memory, "context": context})
+        self.assertEqual([m.content for m in out["messages"][:2]], ["이전 질문", "이전 답변"])
+        self.assertEqual((out["course_memory"], out["context"]), (memory, context))
 
     def test_course_destination_stays_authoritative_across_model_tool_rounds(self):
         for question, expected, source in (
@@ -608,6 +626,12 @@ class ChainTest(unittest.TestCase):
 
 
 class ClassifierTest(unittest.TestCase):
+    def test_new_course_needs_day_plan_signal(self):
+        for label, score, expected in (("NEW", 0.49, "NONE"), ("NEW", 0.5, "NEW"), ("EDIT", 0.43, "EDIT")):
+            with self.subTest(label=label, day_plan=score), patch.object(classifier, "_client") as client:
+                client.return_value.invoke.return_value = jev_response(label, day_plan=score)
+                self.assertEqual(classifier.classify("q")["course_request"], expected)
+
     def test_highlight_scope_reaches_actual_classifier_payload(self):
         from types import SimpleNamespace as NS
         question = "LG와 롯데 경기에서 2회말 동점 적시 2루타 장면을 유튜브 하이라이트로 찾아줘"
