@@ -46,6 +46,48 @@ export function keyBlocked(event: { ctrlKey: boolean; metaKey: boolean; altKey: 
   return target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.tagName === "SELECT" || Boolean(target?.isContentEditable);
 }
 
+// 주요 단계만: 내부 단계(미들웨어)와 model·tools·하위 LangGraph 껍데기는 빼고 자식을 가장 가까운 보이는 조상으로 올린다. 오류 단계는 남긴다.
+export function majorSteps<T extends { name: string; level: string | null; children: T[] }>(nodes: T[], top = true): T[] {
+  return nodes.flatMap(node => {
+    const children = majorSteps(node.children, false);
+    const shell = node.name.includes("Middleware") || node.name === "model" || node.name === "tools" || (!top && node.name === "LangGraph");
+    return shell && String(node.level).toUpperCase() !== "ERROR" ? children : [{ ...node, children }];
+  });
+}
+
+// user_id는 "member:…"/"guest:…" 해시다. 그 모양이 아니면(원본 번호·이메일일 수 있다) 보이지 않는다.
+export function userTag(id: string | null | undefined) {
+  const hash = /^(?:member|guest):([0-9a-f]{6})[0-9a-f]*$/.exec(id || "");
+  return hash ? `사용자 ${hash[1]}` : "";
+}
+
+const ROLES = new Map([["system", "지시문"], ["developer", "지시문"], ["user", "사용자"], ["human", "사용자"], ["assistant", "AI"], ["ai", "AI"], ["tool", "도구"], ["function", "도구"]]);
+type RawMessage = { role?: unknown; type?: unknown; content?: unknown; tool_calls?: { name: string; args?: unknown }[] };
+export type Message = { role: string; text: string; calls: { name: string; args: string }[] };
+
+// 입출력이 메시지 목록(Langfuse의 role, LangChain의 type)이면 역할별 글로. 아니면 null(JSON 상자).
+export function messagesOf(value: unknown): Message[] | null {
+  let data = value;
+  if (typeof data === "string") {
+    try { data = JSON.parse(data); } catch { return null; }
+  }
+  const row = data as (RawMessage & { messages?: unknown }) | null;
+  const list = (Array.isArray(data) ? data : Array.isArray(row?.messages) ? row.messages : [row]) as (RawMessage | null)[];
+  const messages = list.map(item => {
+    const role = ROLES.get(String(item?.role ?? item?.type));
+    if (!role || item?.content === undefined) return null;
+    const content = item.content;
+    return {
+      role,
+      text: Array.isArray(content)
+        ? content.map(block => typeof block === "string" ? block : (block as { text?: string } | null)?.text ?? "").filter(Boolean).join("\n")
+        : show(content),
+      calls: (item.tool_calls ?? []).map(call => ({ name: call.name, args: show(call.args) })),
+    };
+  });
+  return messages.length && messages.every(Boolean) ? messages as Message[] : null;
+}
+
 // Langfuse stores some inputs as JSON strings; show objects pretty-printed (Hangul as is), anything else untouched.
 export function show(value: unknown): string {
   if (value == null) return "";

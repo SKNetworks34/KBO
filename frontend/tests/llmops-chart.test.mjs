@@ -6,7 +6,7 @@ import ts from "typescript";
 
 const require = createRequire(import.meta.url);
 const styles = new Proxy({}, { get: (_, key) => String(key) });
-const mocks = { "./api": {}, "./page.module.css": { __esModule: true, default: styles } };
+const mocks = { "./api": {}, "./page.module.css": { __esModule: true, default: styles }, "@/lib/tool-labels": {} };
 const source = readFileSync(new URL("../app/admin/llmops/ui.tsx", import.meta.url), "utf8");
 const code = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022, jsx: ts.JsxEmit.ReactJSX, esModuleInterop: true } }).outputText;
 const ui = { exports: {} };

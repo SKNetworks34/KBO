@@ -3,10 +3,10 @@
 import { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { ApiError } from "@/lib/api/client";
-import { daysAgo, fmtCost, fmtMs, fmtTime, keyBlocked, kstRange, load, send, today } from "./api";
+import { daysAgo, fmtCost, fmtMs, fmtTime, keyBlocked, kstRange, load, send, today, userTag } from "./api";
 import { PeriodControls, Table } from "./ui";
 import { OverviewPanel, type Overview } from "./overview";
-import { capabilityLabel, levelLabel, nodeLabel } from "@/lib/tool-labels";
+import { PROMPT_LABELS, capabilityLabel, levelLabel, nodeLabel, promptLabel } from "@/lib/tool-labels";
 import { TracePanel, type TraceDetail } from "./traces";
 import styles from "./page.module.css";
 
@@ -14,7 +14,7 @@ type Tab = "overview" | "traces" | "logs";
 type Facet = { value: string; count: number };
 type TraceRow = {
   trace_id: string; start_time: string; question: string; latency_ms: number | null; cost: number;
-  jev_allowed: boolean | null; error: boolean; feedback: string | null;
+  jev_allowed: boolean | null; error: boolean; feedback: string | null; user_id?: string | null;
 };
 type LogRow = { id: string; trace_id: string; name: string; level: string; status_message: string | null; start_time: string; langfuse_url: string };
 type SavedView = { name: string; query: string };
@@ -164,6 +164,11 @@ function LlmopsAdminPage() {
     return () => controller.abort();
   }, [tab, panel, selected, traces, detailTry]);
 
+  // j/k와 상세의 이전/다음이 같이 쓰는 이동.
+  const step = useCallback((delta: 1 | -1) => {
+    setSelected(index => Math.max(0, Math.min((traces?.length ?? 1) - 1, index + delta)));
+  }, [traces]);
+
   useEffect(() => {
     if (tab !== "traces") return;
     const onKey = (event: KeyboardEvent) => {
@@ -173,12 +178,12 @@ function LlmopsAdminPage() {
       if (event.key === "j" || event.key === "k") {
         event.preventDefault();
         navKey.current = true;
-        setSelected(index => event.key === "j" ? Math.min(traces.length - 1, index + 1) : Math.max(0, index - 1));
+        step(event.key === "j" ? 1 : -1);
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [tab, traces]);
+  }, [tab, traces, step]);
 
   useEffect(() => {
     if (!navKey.current) return;
@@ -227,9 +232,16 @@ function LlmopsAdminPage() {
     setViews(next); localStorage.setItem(VIEWS_KEY, JSON.stringify(next)); setViewName(""); setNotice(`보기 "${name}"을 저장했어요.`);
   };
 
+  const promptFilter = drafts.prompt ?? search.get("prompt") ?? "";
+  // 상세가 열리면 목록을 숨기고 전체 폭을 쓴다.
+  const opened = panel && Boolean(detail || panelError);
+  const errorBox = panelError && <div className={styles.error} role="alert"><p>{panelError.text}</p>
+    {panelError.retry && <button type="button" onClick={() => setDetailTry(count => count + 1)}>다시 시도</button>}{" "}
+    {!detail && <button type="button" onClick={closePanel}>← 목록</button>}</div>;
+
   return <main>
     <PeriodControls from={from} to={to} busy={busy} onChange={setParams} onRefresh={() => setReload(value => value + 1)} />
-    {(tab === "traces" || tab === "logs") && <div ref={filtersRef} className={styles.filters}>
+    {(tab === "traces" || tab === "logs") && <div ref={filtersRef} className={styles.filters} hidden={tab === "traces" && opened}>
       {tab === "traces" && <>
         <label>답변 <select value={search.get("jev_allowed") || ""} onChange={event => setParams({ jev_allowed: event.target.value })}>
           <option value="">전체</option>
@@ -258,7 +270,8 @@ function LlmopsAdminPage() {
         <label>최소 응답 시간(ms) <input type="number" min={0} value={drafts.min_latency ?? search.get("min_latency") ?? ""} onChange={event => onText("min_latency", event.target.value)} onBlur={event => commitText("min_latency", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("min_latency", event.currentTarget.value); }} /></label>
         <label>사용자 해시 <input value={drafts.user ?? search.get("user") ?? ""} onChange={event => onText("user", event.target.value)} onBlur={event => commitText("user", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("user", event.currentTarget.value); }} /></label>
         <label>세션 <input value={drafts.session ?? search.get("session") ?? ""} onChange={event => onText("session", event.target.value)} onBlur={event => commitText("session", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("session", event.currentTarget.value); }} /></label>
-        <label>프롬프트 <input value={drafts.prompt ?? search.get("prompt") ?? ""} onChange={event => onText("prompt", event.target.value)} onBlur={event => commitText("prompt", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("prompt", event.currentTarget.value); }} /></label>
+        <label><span>프롬프트{promptLabel(promptFilter) !== promptFilter && <small className={styles.code}>{promptLabel(promptFilter)}</small>}</span> <input list="prompt-names" value={promptFilter} onChange={event => onText("prompt", event.target.value)} onBlur={event => commitText("prompt", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("prompt", event.currentTarget.value); }} /></label>
+        <datalist id="prompt-names">{Object.keys(PROMPT_LABELS).map(name => <option key={name} value={name}>{promptLabel(name)}</option>)}</datalist>
         <label>버전 <input value={drafts.version ?? search.get("version") ?? ""} onChange={event => onText("version", event.target.value)} onBlur={event => commitText("version", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("version", event.currentTarget.value); }} /></label>
         <label>대화 번호 <input value={drafts.trace_ids ?? search.get("trace_ids") ?? ""} onChange={event => onText("trace_ids", event.target.value)} onBlur={event => commitText("trace_ids", event.target.value)} onKeyDown={event => { if (event.key === "Enter") commitText("trace_ids", event.currentTarget.value); }} /></label>
         <label>저장된 보기 <select value="" onChange={event => { const view = views.find(item => item.name === event.target.value); if (view) router.replace(`${pathname}?tab=traces&${view.query}`); }}>
@@ -277,8 +290,8 @@ function LlmopsAdminPage() {
     {kind === "empty" && !busy && <div className={styles.empty}><p>이 기간에 표시할 결과가 없어요.</p></div>}
     {truncated && kind !== "unconfigured" && kind !== "error" && <p className={styles.muted}>페이지 상한에 도달해 일부만 표시했어요.</p>}
     {tab === "overview" && overview && kind !== "unconfigured" && kind !== "error" && <OverviewPanel data={overview} from={from} to={to} />}
-    {tab === "traces" && traces && kind !== "error" && kind !== "unconfigured" && <div className={panel && (detail || panelError) ? styles.split : undefined}>
-      <ul className={styles.list}>
+    {tab === "traces" && traces && kind !== "error" && kind !== "unconfigured" && <>
+      <ul className={styles.list} hidden={opened}>
         {traces.map((row, index) => <li key={row.trace_id}><button type="button" ref={el => { rowRefs.current[index] = el; }} aria-current={selected === index ? "true" : undefined} aria-labelledby={`q-${row.trace_id}`} aria-describedby={`m-${row.trace_id}`} onClick={() => { setSelected(index); setPanel(true); }}>
           <strong id={`q-${row.trace_id}`}>{row.question || row.trace_id}</strong>
           <span id={`m-${row.trace_id}`} className={styles.traceMeta}>
@@ -286,6 +299,7 @@ function LlmopsAdminPage() {
               {row.jev_allowed === false && <span className={styles.chip}>답변 거절</span>}
               {row.error && <span className={styles.chip}>오류</span>}
               {row.feedback === "down" && <span className={styles.chip}>아쉬워요</span>}
+              {userTag(row.user_id) && <span className={styles.userTag}>{userTag(row.user_id)}</span>}
             </span>
             <span>{fmtMs(row.latency_ms)}</span>
             <span>{fmtCost(row.cost)}</span>
@@ -293,15 +307,13 @@ function LlmopsAdminPage() {
           </span>
         </button></li>)}
       </ul>
-      {panel && (detail || panelError) && <div>
-        {panelError && <div className={styles.error} role="alert"><p>{panelError.text}</p>
-          {panelError.retry && <button type="button" onClick={() => setDetailTry(count => count + 1)}>다시 시도</button>}{" "}
-          {!detail && <button type="button" onClick={closePanel}>닫기</button>}</div>}
-        {detail && <TracePanel detail={detail} onQueue={id => void addQueue(id)} onClose={closePanel} />}
-      </div>}
-    </div>}
+      {opened && (detail
+        ? <TracePanel detail={detail} onQueue={id => void addQueue(id)} onClose={closePanel}
+          onPrev={selected > 0 ? () => step(-1) : undefined} onNext={selected < traces.length - 1 ? () => step(1) : undefined}>{errorBox}</TracePanel>
+        : errorBox)}
+    </>}
     {moreError && <p className={styles.error} role="alert">{moreError}</p>}
-    {tab === "traces" && traces && traceCursor && <button type="button" disabled={busy} onClick={() => void more("traces")}>더 보기</button>}
+    {tab === "traces" && traces && traceCursor && !opened && <button type="button" disabled={busy} onClick={() => void more("traces")}>더 보기</button>}
     {tab === "logs" && logs && kind !== "error" && kind !== "unconfigured" && <Table label="오류 기록"><thead><tr><th>시각</th><th>레벨</th><th>이름</th><th>메시지</th><th>대화 번호</th></tr></thead><tbody>
       {logs.map(row => <tr key={row.id}><td>{fmtTime(row.start_time)}</td><td>{levelLabel(row.level)}</td><td title={row.name}>{nodeLabel(row.name)}{nodeLabel(row.name) === "내부 단계" && <small className={styles.code}>{row.name}</small>}</td><td>{row.status_message || "—"}</td><td><a href={row.langfuse_url} target="_blank" rel="noopener noreferrer">{row.trace_id}</a></td></tr>)}
     </tbody></Table>}

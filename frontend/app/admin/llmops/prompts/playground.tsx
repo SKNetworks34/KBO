@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { ApiError } from "@/lib/api/client";
 import { failText, load, send } from "../api";
+import { PromptName } from "../ui";
 import styles from "./page.module.css";
 
 type Config = { enabled: boolean; daily_cap_usd: number; spent_usd: number; models: string[]; configured: boolean };
@@ -28,6 +29,7 @@ export function Playground({ name, versions, initialVersion, trace, obs }: {
   const list = versions?.length ? versions : (loaded || []);
   const replayOnly = Boolean(trace && obs);
   const canRun = Boolean(name && version) || replayOnly;
+  const shownName = name || replay?.prompt_name;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -83,6 +85,7 @@ export function Playground({ name, versions, initialVersion, trace, obs }: {
 
   return <section>
     <h2>플레이그라운드</h2>
+    {!versions && shownName && <p><PromptName name={shownName} /></p>}
     {config && !config.enabled && <p className={styles.warn}>플레이그라운드는 기본으로 꺼져 있어요. 서버에서 LLMOPS_PLAYGROUND_ENABLED와 일 비용 상한을 켜야 실행됩니다.</p>}
     {config && <p className={styles.muted}>모델 {config.models.join(", ") || "없음"} · 오늘 사용 {config.spent_usd} / 상한 {config.daily_cap_usd || "없음"} USD</p>}
     {replay && <pre className={styles.pre}>{JSON.stringify(replay.messages, null, 2)}</pre>}
@@ -93,7 +96,7 @@ export function Playground({ name, versions, initialVersion, trace, obs }: {
       {!replay && <label>입력 <input value={input} onChange={event => setInput(event.target.value)} /></label>}
       <button type="button" disabled={busy || !config?.enabled || !canRun} onClick={() => void run()}>1회 실행</button>
     </div>
-    {!canRun && <p className={styles.warn}>프롬프트 이름이나 대화 단계가 없어 실행할 수 없어요. 목록에서 버전을 고르거나 대화 기록에서 여세요.</p>}
+    {!canRun && <p className={styles.warn}>프롬프트 이름이나 대화 단계가 없어 실행할 수 없어요. 목록에서 버전을 고르거나 사용자 대화에서 여세요.</p>}
     {!replay && <label className={styles.stack}>변수 (한 줄에 name=value)<textarea value={varText} onChange={event => { setVarText(event.target.value); setVars({}); }} /></label>}
     {error && <p className={styles.error} role="alert">{error}</p>}
     {results && <div className={results.length > 1 ? styles.compare : undefined}>{results.map(row => <article key={String(row.version)}>

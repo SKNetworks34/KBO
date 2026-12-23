@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { fmtCost, keyBlocked, load, send, show } from "../api";
 import { Table } from "../ui";
-import { VERDICT, ruleLabel, toolLabel } from "@/lib/tool-labels";
+import { RELEASE_LABELS, VERDICT, releaseLabel, ruleLabel, toolLabel } from "@/lib/tool-labels";
 import shared from "../page.module.css";
 import styles from "./page.module.css";
 
@@ -163,11 +163,11 @@ export default function LlmopsEvalsPage() {
       <p className={shared.muted}>{experimentOn ? "실험 실행이 켜져 있어요." : "실험 실행은 기본 꺼짐입니다. LLMOPS_EXPERIMENT_ENABLED와 일 비용 상한이 필요해요."}</p>
       <div className={shared.filters}>
         <label>데이터셋 <input value={dataset} onChange={event => setDataset(event.target.value)} /></label>
-        <label>프롬프트 라벨 <input value={label} onChange={event => setLabel(event.target.value)} /></label>
+        <label>프롬프트 라벨 <select value={label} onChange={event => setLabel(event.target.value)}>{Object.entries(RELEASE_LABELS).map(([value, text]) => <option key={value} value={value}>{text}</option>)}</select></label>
         <button type="button" disabled={busy || !experimentOn} onClick={() => void act(async () => { await post("/api/admin/llmops/evals/experiments/", { dataset, prompt_label: label, baseline }); await refresh(); })}>실행</button>
       </div>
       <Table label="실험 실행 목록"><thead><tr><th>실행</th><th>데이터셋</th><th>라벨</th><th>점수</th></tr></thead><tbody>
-        {runs.map(row => <tr key={row.run_name}><td>{row.run_name}</td><td>{row.dataset}</td><td>{row.prompt_label}</td><td>{num(row.score)}</td></tr>)}
+        {runs.map(row => <tr key={row.run_name}><td>{row.run_name}</td><td>{row.dataset}</td><td>{releaseLabel(row.prompt_label)}</td><td>{num(row.score)}</td></tr>)}
       </tbody></Table>
       <div className={shared.filters}>
         <label>기준선 <select value={baseline} onChange={event => setBaseline(event.target.value)}><option value="">선택</option>{runs.map(row => <option key={row.run_name}>{row.run_name}</option>)}</select></label>

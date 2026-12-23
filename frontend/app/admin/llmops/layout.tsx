@@ -9,7 +9,7 @@ import styles from "./page.module.css";
 
 const TABS = [
   { href: "/admin/llmops", id: "overview", label: "한눈에" },
-  { href: "/admin/llmops?tab=traces", id: "traces", label: "대화 기록" },
+  { href: "/admin/llmops?tab=traces", id: "traces", label: "사용자 대화" },
   { href: "/admin/llmops?tab=logs", id: "logs", label: "오류 기록" },
   { href: "/admin/llmops/evals", id: "evals", label: "평가" },
   { href: "/admin/llmops/ops", id: "ops", label: "운영" },

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import ts from "typescript";
 
@@ -25,4 +25,18 @@ test("admin labels translate code names and keep unknown names as they are", () 
   // 채팅이 쓰던 기존 문구는 그대로다.
   assert.equal(labels.TOOL_LABELS.ask_baseball, "야구 정보 확인");
   assert.equal(labels.TOOL_LABELS.search_documents_tool, "규칙·안내 문서 검색");
+});
+
+test("every kbo/* prompt name the backend uses has a Korean agent and title", () => {
+  const backend = new URL("../../backend/llm/", import.meta.url);
+  const names = new Set(readdirSync(backend, { recursive: true })
+    .filter(path => path.endsWith(".py") && !/(^|\/)tests\//.test(path))
+    .flatMap(path => [...readFileSync(new URL(path, backend), "utf8").matchAll(/["'](kbo\/[A-Za-z0-9._\/-]+)["']/g)].map(match => match[1]))
+    .filter(name => !/^kbo\/(team\/|schedule|athlete\/)/.test(name)));
+  assert.ok(names.size > 20);
+  assert.deepEqual([...names].filter(name => !labels.PROMPT_LABELS[name]), []);
+  assert.equal(labels.promptLabel("kbo/main"), "총괄 에이전트 · 기본 역할");
+  assert.equal(labels.promptLabel("kbo/new"), "kbo/new");
+  assert.equal(labels.releaseLabel("production"), "사용 중");
+  assert.equal(labels.releaseLabel("custom"), "custom");
 });

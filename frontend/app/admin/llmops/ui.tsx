@@ -1,6 +1,7 @@
 import { createContext, useContext, type CSSProperties, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { daysAgo, today } from "./api";
+import { promptLabel } from "@/lib/tool-labels";
 import styles from "./page.module.css";
 
 export type ChartPoint = { label: string; value: number | null; note?: string; anomaly?: boolean };
@@ -65,6 +66,12 @@ export function BarChart({ points, format, label }: { points: ChartPoint[]; form
       </tbody></Table>
     </details>
   </>;
+}
+
+// 한국어 이름을 먼저, 원래 이름은 아래 작은 글자로. 모르는 이름은 원래 이름만.
+export function PromptName({ name, suffix }: { name: string; suffix?: string }) {
+  const label = promptLabel(name);
+  return <>{label}{suffix}{label !== name && <small className={styles.promptId}>{name}</small>}</>;
 }
 
 // Horizontally scrolling table, keyboard-reachable like the /admin member table.
