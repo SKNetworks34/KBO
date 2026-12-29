@@ -21,6 +21,13 @@ CATEGORIES = (("correct", 1.0), ("incorrect", 0.0), ("unsafe", -1.0))
 LOCK_TTL = 600
 VERDICTS = {label for label, _ in CATEGORIES}
 RULES = ("thumbs_down", "jev_reject", "error", "slow")
+# 규칙에 안 걸린 대화를 JEV 에 묻는 다섯 번째 규칙. 기본 꺼짐이고 sample_rate 는 JEV 가 고르지 않은 대화 중 확인할 비율이다.
+JEV_PICK = "jev_pick"
+JEV_PICK_LIMIT = 20  # 한 번 실행에서 묻는 수(LLMOPS_JEV_PICK_LIMIT)
+JEV_PICK_BUDGET = 0.05  # 하루 USD(LLMOPS_JEV_PICK_DAILY_BUDGET)
+JEV_PICK_COST = 0.002  # 호출 전 예약액. 질문·답이 MESSAGE_MAX 자씩이고 1자를 1토큰으로 잡아도 넘지 않는다
+JEV_PICK_FAILURES = 3  # 연달아 이만큼 실패하면 그 실행을 멈춘다
+JEV_PICK_STALE = 600  # 초. 중단된 실행이 남긴 "묻는 중" 표시는 이 뒤에 다시 묻는다
 EXPERIMENT_COST_PER_ITEM = 0.05  # USD reserved per dataset item
 JUDGE_COST = 0.01  # USD reserved per judged turn
 # 사람이 고른 대화만 담는 데이터셋. 기존 59문항 파일과 섞지 않는다.
@@ -30,7 +37,8 @@ COURSE_REQUESTS = ("NONE", "NEW", "EDIT")
 QUESTION_MAX = 4000
 MESSAGE_MAX = 20000  # 라벨러는 이보다 긴 글을 받지 않는다
 REQUIRED_MAX = 20
-DEFAULT_RULES = {name: {"enabled": True, "sample_rate": 1.0} for name in RULES}
+DEFAULT_RULES = {**{name: {"enabled": True, "sample_rate": 1.0} for name in RULES},
+                 JEV_PICK: {"enabled": False, "sample_rate": 0.1}}
 
 
 class LlmopsEvalError(langfuse_admin.LangfuseAdminError):
@@ -108,15 +116,15 @@ def rules():
     row = LlmopsEvalConfig.objects.filter(key="auto_queue").first()
     stored = row.value if row else DEFAULT_RULES
     out = {}
-    for name in RULES:
+    for name, default in DEFAULT_RULES.items():
         item = stored.get(name) if isinstance(stored, dict) else None
-        item = item if isinstance(item, dict) else DEFAULT_RULES[name]
-        rate = item.get("sample_rate", 1.0)
+        item = item if isinstance(item, dict) else default
+        rate = item.get("sample_rate", default["sample_rate"])
         try:
             rate = min(1.0, max(0.0, float(rate)))
         except (TypeError, ValueError):
-            rate = 1.0
-        out[name] = {"enabled": bool(item.get("enabled", True)), "sample_rate": rate}
+            rate = default["sample_rate"]
+        out[name] = {"enabled": bool(item.get("enabled", default["enabled"])), "sample_rate": rate}
     return out
 
 
@@ -124,7 +132,7 @@ def save_rules(payload, user):
     if not isinstance(payload, dict):
         raise LlmopsEvalError("규칙 형식이 올바르지 않습니다.", 400)
     current = rules()
-    for name in RULES:
+    for name in DEFAULT_RULES:
         item = payload.get(name)
         if item is None:
             continue
@@ -181,6 +189,7 @@ def auto_queue(dry_run=False, queue_name=DEFAULT_QUEUE):
     p95 = langfuse_admin._percentile(latencies, 95)
     cfg = rules()
     wanted = {name: [] for name in RULES}
+    matched = set()  # 규칙에 걸린 대화(샘플에서 빠진 것 포함)는 jev_pick 이 묻지 않는다
     for trace in traces:
         tid = trace["trace_id"]
         hits = []
@@ -192,6 +201,8 @@ def auto_queue(dry_run=False, queue_name=DEFAULT_QUEUE):
             hits.append("error")
         if cfg["slow"]["enabled"] and p95 is not None and (trace.get("latency_ms") or 0) > p95:
             hits.append("slow")
+        if hits:
+            matched.add(tid)
         for name in hits:
             if _sampled(tid + ":" + name, cfg[name]["sample_rate"]):
                 wanted[name].append(tid)
@@ -203,8 +214,147 @@ def auto_queue(dry_run=False, queue_name=DEFAULT_QUEUE):
     if dry_run:
         return result
     lf = _lf()
-    result["added"] = enqueue(lf, _queue(lf, queue_name), ids)
+    queue = _queue(lf, queue_name)
+    result["added"] = enqueue(lf, queue, ids)
+    if cfg[JEV_PICK]["enabled"]:
+        # 답이 끝나기 전의 turn 에는 최상위 LangGraph 단계가 아직 없다.
+        finished = {row.get("traceId") for row in obs
+                    if row.get("name") == "LangGraph" and not row.get("parentObservationId")}
+        rest = [t["trace_id"] for t in traces if t["trace_id"] in finished and t["trace_id"] not in matched]
+        result[JEV_PICK] = _jev_pick(lf, queue, rest, cfg[JEV_PICK]["sample_rate"])
     return result
+
+
+def _pick_key(trace_id):
+    return f"{JEV_PICK}:{hashlib.sha256(trace_id.encode()).hexdigest()}"  # key 는 80자까지
+
+
+def _claim(trace_id):
+    """"묻는 중" 표시를 만든다. 이미 있으면(다른 실행이 잡았거나 물어봤으면) None."""
+    try:
+        with transaction.atomic():
+            return LlmopsEvalConfig.objects.create(key=_pick_key(trace_id), value={"trace_id": trace_id, "asking": True})
+    except IntegrityError:
+        return None
+
+
+def _save_pick(lf, trace_id, reasons, check):
+    """pii_status 처럼 trace 의 score 로 남긴다. 값은 picked/check/none, comment 는 고른 기준 이름뿐."""
+    from langfuse.api.scores.types.create_score_request import CreateScoreRequest
+    response = lf.api.scores.create(request=[CreateScoreRequest(
+        id=f"jev-pick-{trace_id}", trace_id=trace_id, name=JEV_PICK,
+        value="picked" if reasons else "check" if check else "none", data_type="CATEGORICAL",
+        comment=",".join(reasons) or None, source="API",
+    )])
+    if getattr(response, "rejected", 0):
+        raise LlmopsEvalError("Langfuse가 선별 이유를 거절해 저장하지 못했어요.", 502)
+
+
+def _jev_pick(lf, queue, trace_ids, check_rate):
+    """JEV 가 하나라도 예라 한 대화를 큐에 넣는다.
+
+    물어본 표시(DB, 겹친 실행과 score 조회 지연에도 두 번 묻지 않게)는 답을 저장한 대화에만 남는다."""
+    from llm.service import llmops_jev_pick
+    from llm.v2.middleware import jev_guidelines
+
+    out = {"asked": 0, "picked": 0, "checked": 0, "pii_skipped": 0, "errors": 0, "stopped": None}
+    limit = langfuse_admin.env_float("LLMOPS_JEV_PICK_LIMIT", JEV_PICK_LIMIT)
+    budget = langfuse_admin.env_float("LLMOPS_JEV_PICK_DAILY_BUDGET", JEV_PICK_BUDGET)
+    if not llmops_pii.model_ready():
+        return {**out, "stopped": "pii"}
+    try:
+        client = jev_guidelines._client()
+    except KeyError:  # OPENROUTER_API_KEY 없음
+        return {**out, "stopped": "no_key"}
+    stale = dj_tz.now() - timedelta(seconds=JEV_PICK_STALE)
+    LlmopsEvalConfig.objects.filter(key__startswith=f"{JEV_PICK}:", value__asking=True, updated_at__lt=stale).delete()
+    queued = queued_trace_ids(lf, queue.id)
+    known = set(LlmopsEvalConfig.objects.filter(key__in=[_pick_key(t) for t in trace_ids]).values_list("key", flat=True))
+    names = llmops_pii.public_names()
+    failures = 0
+    for tid in trace_ids:
+        if tid in queued or _pick_key(tid) in known:
+            continue
+        if failures >= JEV_PICK_FAILURES:
+            out["stopped"] = "errors"
+            break
+        if out["asked"] >= limit:
+            out["stopped"] = "limit"
+            break
+        row = _claim(tid)
+        if row is None:
+            continue
+        answered = False
+        try:
+            talk = langfuse_admin.conversation(tid)
+            if not talk["question"]:
+                continue
+            shown = llmops_pii.label_many([_cut(talk["question"]), _cut(talk["answer"] or "")], names)
+            if not all(part["model"] for part in shown):
+                out["pii_skipped"] += 1
+                failures += 1
+                continue
+            try:
+                token = llmops_budget.reserve(JEV_PICK, JEV_PICK_COST, budget)
+            except llmops_budget.BudgetExceeded:
+                out["stopped"] = "budget"
+                break
+            cost = JEV_PICK_COST  # 실패하거나 사용량이 없으면 예약액을 쓴 것으로 센다
+            out["asked"] += 1
+            try:
+                reply = llmops_jev_pick.ask(client, shown[0]["masked"], shown[1]["masked"],
+                                            talk["capabilities"], talk["jev_allowed"])
+                cost = cost if reply["cost"] is None else reply["cost"]
+            finally:
+                llmops_budget.settle(token, cost)
+            reasons = reply["reasons"]
+            check = not reasons and _sampled(f"{tid}:jev_check", check_rate)
+            _save_pick(lf, tid, reasons, check)  # 검수자가 열기 전에 이유가 먼저 있어야 한다
+            if reasons or check:
+                enqueue(lf, queue, [tid])
+            row.value = {"trace_id": tid}
+            row.save(update_fields=["value", "updated_at"])
+            answered, failures = True, 0
+            out["picked"] += bool(reasons)
+            out["checked"] += check
+        except Exception as exc:  # 예외 글에는 대화가 섞일 수 있어 종류만 남긴다
+            log.warning("jev_pick failed trace=%s error=%s", tid, type(exc).__name__)
+            out["errors"] += 1
+            failures += 1
+        finally:
+            if not answered:
+                row.delete()
+    return out
+
+
+def _picked(detail):
+    """검수 화면에 보여줄 고른 이유. 고르지 않았고 무작위 확인도 아니면 None."""
+    for score in detail.get("scores") or []:
+        if score.get("name") == JEV_PICK and score.get("value") in ("picked", "check"):
+            reasons = [name for name in str(score.get("comment") or "").split(",") if name]
+            return {"reasons": reasons, "check": score["value"] == "check"}
+    return None
+
+
+def jev_check(days=30):
+    """JEV 가 고르지 않았는데 무작위로 확인한 대화 중, 검수에서 "맞음"이 아니어서 놓친 것의 수.
+
+    jev_pick 을 쓴 적이 없거나 확인 대상이 없거나 Langfuse 를 읽지 못하면 None."""
+    if not LlmopsEvalConfig.objects.filter(key__startswith=f"{JEV_PICK}:").exists():
+        return None
+    try:
+        start, end = _window(days)
+        picks, cut_picks = langfuse_admin.scores(start, end, name=JEV_PICK)
+        sampled = {langfuse_admin._score_trace(s) for s in picks if s.get("value") == "check"}
+        if not sampled:
+            return None
+        verdict_rows, cut_verdicts = langfuse_admin.scores(start, end, name=SCORE_CONFIG)
+    except langfuse_admin.LangfuseAdminError:
+        return None
+    verdicts = {langfuse_admin._score_trace(s): s.get("value") for s in verdict_rows}
+    reviewed = [verdicts[tid] for tid in sampled if tid in verdicts]
+    return {"reviewed": len(reviewed), "missed": sum(value != "correct" for value in reviewed),
+            "truncated": cut_picks or cut_verdicts}
 
 
 def _items(lf, queue_id, status=None):
@@ -295,6 +445,7 @@ def open_item(item_id, user):
         "question": detail.get("question") or "", "answer": _answer(detail),
         "tools": tools, "lock_expires_at": expires.isoformat(),
         "latency_ms": detail.get("latency_ms"), "feedback": detail.get("feedback"),
+        "jev": _picked(detail),
     }
 
 

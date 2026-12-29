@@ -255,10 +255,9 @@ def observations(start, end, extra=None, fields=OBS_FIELDS):
     return _pages("/api/public/v2/observations", params)
 
 
-def scores(start, end):
-    return _pages("/api/public/v3/scores", {
-        "limit": PAGE_SIZE, "fields": SCORE_FIELDS, "fromTimestamp": _iso(start), "toTimestamp": _iso(end),
-    })
+def scores(start, end, name=None):
+    params = {"limit": PAGE_SIZE, "fields": SCORE_FIELDS, "fromTimestamp": _iso(start), "toTimestamp": _iso(end)}
+    return _pages("/api/public/v3/scores", {**params, "name": name} if name else params)
 
 
 def _num(value):
