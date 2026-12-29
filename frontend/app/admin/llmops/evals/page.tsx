@@ -148,10 +148,11 @@ export default function LlmopsEvalsPage() {
     // 저장 중에 다른 항목을 열면 늦게 온 저장 응답이 그 항목과 메모를 지운다.
     if (saving.current) return;
     await act(async () => {
-      skipped.current = [];
       const data = await load<Queue>("/api/admin/llmops/evals/queue/");
       setQueue(data);
-      const free = openable(data);
+      // 건너뛴 것만 남았을 때 처음부터 다시 연다. 다음 항목 잠금이 실패해도 건너뛴 항목은 다시 열지 않는다.
+      let free = openable(data, skipped.current);
+      if (!free) { skipped.current = []; free = openable(data); }
       // 부르는 사이 다른 탭으로 갔으면 보지 않는 항목을 잠그지 않는다.
       if (free && tabRef.current === "review") setItem(await claim(free.id));
     });
@@ -201,18 +202,24 @@ export default function LlmopsEvalsPage() {
     } catch (cause) { fail(cause); }
     finally { saving.current = false; setBusy(false); }
   };
-  const relock = () => act(async () => {
-    const claimed = await claim(expired).catch(async cause => {
-      // 409는 남이 잠갔거나 끝난 항목이다. 비우고 대기열을 다시 읽는다. 메모는 항목 id에 묶여 남는다.
-      if (cause instanceof ApiError && cause.status === 409) {
-        setItem(null); setExpired("");
-        setQueue(await load<Queue>("/api/admin/llmops/evals/queue/"));
-      }
-      throw cause;
+  const relock = async () => {
+    // 저장·건너뛰기와 한 번에 하나만 돈다. 겹치면 방금 건너뛴 항목이 다시 잠겨 열린다.
+    if (busy || saving.current) return;
+    saving.current = true;
+    await act(async () => {
+      const claimed = await claim(expired).catch(async cause => {
+        // 409는 남이 잠갔거나 끝난 항목이다. 비우고 대기열을 다시 읽는다. 메모는 항목 id에 묶여 남는다.
+        if (cause instanceof ApiError && cause.status === 409) {
+          setItem(null); setExpired("");
+          setQueue(await load<Queue>("/api/admin/llmops/evals/queue/"));
+        }
+        throw cause;
+      });
+      setItem(claimed); setExpired("");
+      itemRef.current?.focus();
     });
-    setItem(claimed); setExpired("");
-    itemRef.current?.focus();
-  });
+    saving.current = false;
+  };
   // 본인이 끝낸 항목은 잠금 없이 다시 판정한다. 다음 항목으로 넘어가지 않는다.
   const changeVerdict = (verdict: Verdict) => act(async () => {
     if (!last) return;
@@ -271,7 +278,7 @@ export default function LlmopsEvalsPage() {
             <button type="button" className={shared.danger} disabled={busy} onClick={() => void save("unsafe")}>3 위험</button>
             <button type="button" disabled={busy} onClick={() => void skip()}>건너뛰기</button>
           </div>
-          {expired === item.id && <div className={styles.row}><button type="button" onClick={() => void relock()}>다시 잠그기</button></div>}
+          {expired === item.id && <div className={styles.row}><button type="button" disabled={busy} onClick={() => void relock()}>다시 잠그기</button></div>}
           <p className={shared.muted}>단축키 1 맞음 · 2 틀림 · 3 위험</p>
           <label>메모<textarea value={memo.id === item.id ? memo.text : ""} onChange={event => writeMemo({ id: item.id, text: event.target.value })} /></label>
           <button type="button" ref={datasetButton} aria-expanded={addingFor === item.trace_id} onClick={() => setAddingFor(addingFor === item.trace_id ? "" : item.trace_id)}>데이터셋에 추가</button>

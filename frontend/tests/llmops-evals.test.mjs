@@ -309,3 +309,47 @@ test("skipping an item whose lock expired clears the relock offer", async () => 
   assert.match(view.text(), /질문 b/);
   assert.doesNotMatch(view.text(), /만료되었습니다/);
 });
+
+test("다시 잠그기 waits while 건너뛰기 is in flight, so the skipped item is not reopened", async () => {
+  const late = deferred();
+  const view = await openEvals({ review: lock, release: () => late.promise });
+  await view.click("검수 시작");
+  await view.click("1 맞음");
+  const stale = view.button("다시 잠그기"); // 다시 그리기 전에 들어온 클릭
+  await view.click("건너뛰기");
+  assert.equal(view.button("다시 잠그기").props.disabled, true);
+  await view.fire(stale, "onClick", {});
+  await view.act(() => late.resolve({ released: true }));
+  assert.deepEqual(claimed(view), ["a", "b"]);
+  assert.match(view.text(), /질문 b/);
+});
+
+test("다시 잠그기 runs once and holds 건너뛰기 until it answers", async () => {
+  const late = deferred();
+  let hold = false;
+  const view = await openEvals({ review: lock, claim: id => hold ? late.promise : itemOf(id) });
+  await view.click("검수 시작");
+  await view.click("1 맞음");
+  hold = true;
+  const relock = view.button("다시 잠그기"), skip = view.button("건너뛰기");
+  await view.click(relock);
+  assert.equal(view.button("건너뛰기").props.disabled, true);
+  await view.fire(relock, "onClick", {});
+  await view.fire(skip, "onClick", {});
+  assert.deepEqual(claimed(view), ["a", "a"]);
+  assert.deepEqual(view.calls.filter(call => call.method === "DELETE"), []);
+  await view.act(() => late.resolve(itemOf("a")));
+  assert.equal(view.button("건너뛰기").props.disabled, false);
+});
+
+test("검수 시작 after a failed next claim does not reopen the skipped item", async () => {
+  let down = true;
+  const view = await openEvals({ claim: id => id === "b" && down ? Promise.reject(new ApiError("서버 오류예요.", 500)) : itemOf(id) });
+  await view.click("검수 시작");
+  await view.click("건너뛰기");
+  assert.equal(view.button("1 맞음"), undefined);
+  down = false;
+  await view.click("검수 시작");
+  assert.deepEqual(claimed(view), ["a", "b", "b"]);
+  assert.match(view.text(), /질문 b/);
+});
