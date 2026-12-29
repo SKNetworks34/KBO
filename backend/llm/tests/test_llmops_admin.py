@@ -453,6 +453,28 @@ class LlmopsAdminApiTests(TestCase):
         self.assertFalse(langfuse_admin._matches({"question": None}, {"q": "순위"}))
         self.assertTrue(langfuse_admin._matches({"question": None}, {"q": " "}))
 
+    def test_question_search_reads_past_the_preview_and_never_returns_the_full_question(self):
+        _enable()
+        admin = self.member(self.admin)
+        full = "가" * 130 + " 주차장"  # 찾는 말이 화면에 보이는 120자 뒤에 있다
+        sample = self._sample()
+        for row in sample:
+            if row["traceId"] == "t2":
+                row["input"] = json.dumps({"messages": [{"content": full}]})
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(self._handler(sample))):
+            found = admin.get("/api/admin/llmops/traces/", {"q": "주차장"})
+            others = [admin.get(path) for path in (
+                "/api/admin/llmops/traces/", self.path, "/api/admin/llmops/agents/", "/api/admin/llmops/classifier/")]
+            detail = admin.get("/api/admin/llmops/traces/t2/")
+        self.assertEqual({response.status_code for response in (found, *others, detail)}, {200})
+        self.assertEqual([(row["trace_id"], row["question"]) for row in found.data["results"]], [("t2", full[:120])])
+        self.assertEqual({row["value"]: row["count"] for row in found.data["facets"]["capability"]}, {"nearby_places": 1})
+        self.assertEqual(detail.data["question"], full[:120])
+        # 전문은 찾는 데만 쓴다. 상세의 tree 는 원래 단계 입력 원문을 싣는다.
+        summary = {key: value for key, value in detail.data.items() if key != "tree"}
+        for data in (found.data, summary, *(response.data for response in others)):
+            self.assertNotIn("주차장", json.dumps(data, ensure_ascii=False))
+
     def test_agents_report_and_agent_filter(self):
         _enable()
         admin = self.member(self.admin)
@@ -581,7 +603,7 @@ class LlmopsAdminServiceTests(TestCase):
         escaped = json.dumps({"answer": "안녕하세요 " * 5000})
         self.assertIn("안녕하세요", langfuse_admin._clip(escaped)[0])
         history = {"messages": [{"type": "human", "content": "첫"}, {"type": "ai", "content": "답"}, {"role": "user", "content": "둘"}, {"type": "ai", "content": "답2"}, {"type": "human", "content": "현재 질문"}]}
-        self.assertEqual(langfuse_admin._preview(history), "현재 질문")
+        self.assertEqual(langfuse_admin._question_text(history), "현재 질문")
         parts = langfuse_admin._usage({"costDetails": {
             "input": 0.1, "input_cache_read": 0.02, "input_cache_creation": 0.03, "output": 0.4, "output_reasoning": 0.05, "total": 0.6,
         }})
