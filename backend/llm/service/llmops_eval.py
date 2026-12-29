@@ -238,6 +238,12 @@ def _claim(trace_id):
         return None
 
 
+def _finish(row, trace_id):
+    """"묻는 중" 표시를 끝난 표시로 바꾼다. 글은 담지 않는다."""
+    row.value = {"trace_id": trace_id}
+    row.save(update_fields=["value", "updated_at"])
+
+
 def _save_pick(lf, trace_id, reasons, check):
     """pii_status 처럼 trace 의 score 로 남긴다. 값은 picked/check/none, comment 는 고른 기준 이름뿐."""
     from langfuse.api.scores.types.create_score_request import CreateScoreRequest
@@ -253,7 +259,8 @@ def _save_pick(lf, trace_id, reasons, check):
 def _jev_pick(lf, queue, trace_ids, check_rate):
     """JEV 가 하나라도 예라 한 대화를 큐에 넣는다.
 
-    물어본 표시(DB, 겹친 실행과 score 조회 지연에도 두 번 묻지 않게)는 답을 저장했거나 물을 질문이 없는 대화에만 남는다."""
+    물어본 표시(DB, 겹친 실행과 score 조회 지연에도 두 번 묻지 않게)는 답을 저장했거나 보낼 것이 없는(질문 없음·개인정보 확인 필요)
+    대화에만 남는다."""
     from llm.service import llmops_jev_pick
     from llm.v2.middleware import jev_guidelines
 
@@ -264,7 +271,7 @@ def _jev_pick(lf, queue, trace_ids, check_rate):
         return {**out, "stopped": "pii"}
     try:
         client = jev_guidelines._client()
-    except KeyError:  # OPENROUTER_API_KEY 없음
+    except (KeyError, ValueError):  # OPENROUTER_API_KEY 없음 또는 빈 값
         return {**out, "stopped": "no_key"}
     stale = dj_tz.now() - timedelta(seconds=JEV_PICK_STALE)
     LlmopsEvalConfig.objects.filter(key__startswith=f"{JEV_PICK}:", value__asking=True, updated_at__lt=stale).delete()
@@ -288,14 +295,18 @@ def _jev_pick(lf, queue, trace_ids, check_rate):
         try:
             talk = langfuse_admin.conversation(tid)
             if not talk["question"]:  # 물을 것이 없다. 표시를 남겨 다시 조회하지 않는다
-                row.value = {"trace_id": tid}
-                row.save(update_fields=["value", "updated_at"])
+                _finish(row, tid)
                 keep = True
                 continue
             shown = llmops_pii.label_many([_cut(talk["question"]), _cut(talk["answer"] or "")], names)
             if not all(part["model"] for part in shown):
                 out["pii_skipped"] += 1
                 failures += 1
+                continue
+            if any(part["status"] == "check" for part in shown):  # 확인 필요: 가리지 못한 정보가 남을 수 있다
+                out["pii_skipped"] += 1
+                _finish(row, tid)
+                keep = True
                 continue
             try:
                 token = llmops_budget.reserve(JEV_PICK, JEV_PICK_COST, budget)
@@ -315,8 +326,7 @@ def _jev_pick(lf, queue, trace_ids, check_rate):
             _save_pick(lf, tid, reasons, check)  # 검수자가 열기 전에 이유가 먼저 있어야 한다
             if reasons or check:
                 enqueue(lf, queue, [tid])
-            row.value = {"trace_id": tid}
-            row.save(update_fields=["value", "updated_at"])
+            _finish(row, tid)
             keep, failures = True, 0
             out["picked"] += bool(reasons)
             out["checked"] += check

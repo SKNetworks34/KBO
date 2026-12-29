@@ -417,6 +417,8 @@ class LlmopsEvalApiTests(TestCase):
 
 
 PHONE = "010-1234-5678"
+_REAL_LABEL_MANY = llmops_pii.label_many
+_REAL_JEV_CLIENT = jev_guidelines._client.__wrapped__  # 캐시 없이 실제 생성자
 
 
 def _fake_masking(texts, names=None):
@@ -585,6 +587,33 @@ class LlmopsJevPickTests(TestCase):
         llmops_pii.label_many.side_effect = _fake_masking
         self.assertEqual(self.pick()["asked"], 1)
         self.assertEqual(sorted(self.records()), ["t1", "t2"])
+
+    def test_a_question_or_answer_that_still_needs_a_human_check_is_never_sent(self):
+        self.turn_on(sample_rate=1)
+        for index, cue in enumerate(("당뇨", "고혈압", "임신")):
+            self.add(f"q{index}", question=f"저는 {cue}인데 잠실에서 뭐 먹을까?")
+        self.add("a", answer="알레르기가 있으면 성분표를 확인하세요.")
+        self.add("ok", question="순위 알려줘")
+        llmops_pii.label_many.side_effect = _REAL_LABEL_MANY  # "확인 필요"는 실제 판정 규칙을 쓴다
+        with patch.object(llmops_pii, "_model_spans", side_effect=lambda texts: [[] for _ in texts]):
+            out = self.pick()
+            again = self.pick()
+        self.assertEqual((out["asked"], out["pii_skipped"], out["errors"], out["stopped"]), (1, 4, 0, None))
+        self.assertEqual(len(self.jev.states), 1)
+        self.assertIn("순위 알려줘", self.jev.states[0])
+        self.assertEqual((list(self.saved), self.queued), (["jev-pick-ok"], {"ok"}))
+        self.assertEqual(sorted(self.records()), ["a", "ok", "q0", "q1", "q2"])
+        self.assertEqual((again["asked"], again["pii_skipped"]), (0, 0))
+
+    def test_a_blank_api_key_stops_the_pick_and_keeps_the_rule_results(self):
+        self.turn_on()
+        self.add("down", feedback="down")
+        self.add("plain")
+        jev_guidelines._client.side_effect = _REAL_JEV_CLIENT
+        with patch.dict(os.environ, {"OPENROUTER_API_KEY": ""}):
+            out = llmops_eval.auto_queue()
+        self.assertEqual((out["jev_pick"]["stopped"], out["added"], self.queued), ("no_key", 1, {"down"}))
+        self.assertEqual((self.jev.states, self.records(), self.saved), ([], {}, {}))
 
     def test_each_conversation_is_asked_once_across_repeated_and_overlapping_runs(self):
         self.turn_on()
