@@ -302,18 +302,12 @@ CallbackHandler가 generation 입력(실제 메시지)과 tool 인자·결과를
 
 OpenAI 프롬프트 캐시 적중은 기존 CallbackHandler가 `usageDetails`의 `input_cache_read`·`input_cache_creation`으로 넣는다.
 
-### 질문 사이 Prompt Cache 비교(#17)
+### 질문 사이 Prompt Cache(#17)
 
-`PROMPT_CACHE_STABLE_PREFIX=true`면(B) 메인 에이전트가 도구 정의 전체와 고정된 시스템 프롬프트를 보내고, 이번에 쓸 도구는 `allowed_tools`로 제한한다. 시각과 화면 정보는 질문 뒤에 붙는다. 기본은 꺼짐(A, 현재 방식)이다. 효과는 아직 재지 않았고, 잰 뒤 한쪽 코드와 아래 명령을 지운다.
+메인 에이전트는 도구 정의 전체와 고정된 시스템 프롬프트를 질문마다 똑같이 보내고, 이번에 쓸 도구만 `tool_choice`의 `allowed_tools`로 제한한다(실행 직전에도 검사한다). 시각·서버가 정한 코스 구장·화면 정보는 이번 질문 바로 뒤에 붙고 저장되지 않는다. 하위 에이전트는 허용한 도구 정의만 받고, 시각과 화면 정보를 시스템 프롬프트에 둔다.
 
-```bash
-docker compose exec -T backend python manage.py prompt_cache_ab                       # 호출 수와 예상 비용만 출력(기본)
-docker compose exec -T backend python manage.py prompt_cache_ab --live --max-usd 0.5  # 실제 모델 호출(비용 발생), 어림 상한에서 멈춤
-docker compose exec -T backend python manage.py prompt_cache_ab --read <실행 이름>     # Langfuse 기록으로 같은 표 출력
-```
+2026-12-29에 이전 방식과 같은 질문 36개씩(`gpt-6-luna`)으로 비교했다: LLM 비용 -61.7%($0.068655 → $0.026297), 입력 토큰 +23.4%, 첫 호출이 캐시를 읽은 질문 0/36 → 36/36, 도구 정확도(코스 제외) 33/33로 같음, 응답 시간 중앙값 5.96초 → 6.17초.
 
-- 실행 이름이 Langfuse 세션이고, trace 태그는 `arm:A|B`, `repeat:n`, `scenario:followup|mixed|course`다. A/B는 명령이 직접 바꾸므로 환경 변수를 넣지 않는다. 코스 문항은 장소 판정 캐시 비용이 먼저 도는 방식에만 들 수 있어 `course`로 따로 본다.
-- 비용과 입력 토큰은 LLM 호출만 더한다. JEV 판정과 임베딩은 들어가지 않는다. 실패한 질문은 기록된 값이 있으면 더하고, 없으면 0이 아니라 "모름"으로 표시한다.
-- `--max-usd`는 하드 캡이 아닌 어림 상한이다. 쓴 금액에 다음 질문의 예약액(추정 최대와 지금까지 질문 하나에 쓴 최대 중 큰 값)을 더해 넘으면 멈추며, 마지막 질문과 하위 에이전트 호출만큼 넘을 수 있다.
-- 도구 정확도는 실행 직후 표와 `backend/artifacts/chat_eval/<실행 이름>.jsonl`에 있고 `--read` 표에는 없다. 거절되거나 오류로 끝난 도구 호출은 정확도에서 빼고 따로 센다. 답변과 호출별 상태는 이 파일에만 있다.
-- 질문을 연달아 보내므로 캐시가 살아 있을 때의 결과다. 질문이 뜸한 서비스에서는 절감이 더 작을 수 있다.
+- 질문을 연달아 보낸 결과다. 질문이 뜸해 캐시가 사라지면 절감이 작거나, 늘어난 입력 때문에 더 비쌀 수 있다(재지 않음).
+- 코스·날씨를 함께 묻는 질문의 도구 정확도와 답변 품질은 재지 않았다. 비용에는 JEV 판정과 임베딩이 없다.
+- 사용자 크레딧은 입력+출력 토큰으로 세므로 입력이 늘어난 만큼 더 빨리 줄어든다.

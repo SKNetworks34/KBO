@@ -12,7 +12,7 @@ from langchain_core.messages import AIMessage, ChatMessage, HumanMessage, Remove
 from langgraph.graph.message import REMOVE_ALL_MESSAGES
 from langchain_typesafe import Choice, Noul, TypeSafeClassifier
 
-from .dynamic_tools import CAPABILITY_TOOLS, stable_prefix
+from .dynamic_tools import CAPABILITY_TOOLS
 
 CAPABILITIES = tuple(CAPABILITY_TOOLS)
 
@@ -355,7 +355,7 @@ def _now_kst() -> str:
 
 
 class TurnClockMiddleware(AgentMiddleware):
-    """invocation 시작에 시각을 한 번 정한다. 호출마다 다시 읽으면 시스템 프롬프트가 달라져 prompt cache 를 못 읽는다."""
+    """invocation 시작에 시각을 한 번 정한다. 호출마다 다시 읽으면 앞부분이 달라져 prompt cache 를 못 읽는다."""
 
     def before_agent(self, state, runtime):
         return {"turn_time": _now_kst()}  # 체크포인트에서 복원된 이전 값도 항상 덮어쓴다
@@ -421,27 +421,17 @@ class JevGuidelineMiddleware(AgentMiddleware):
             f"{selected_context_text(request.state.get('context'))}\n"
             "</selected_context>"
         )
+        if not self.run_jev:  # 하위 Agent: 시각·화면 정보·코스 구장도 시스템 프롬프트에 둔다
+            return handler(request.override(system_message=SystemMessage(f"{system}\n\n{clock}\n{screen}{destination}")))
+        # 메인: 질문마다 바뀌는 내용은 이번 질문 바로 뒤에 둔다(시스템 프롬프트가 같아야 prompt cache 를 잇는다).
+        # 긴 대화에서 직전 팀을 관성적으로 잇지 않도록 코스 구장도 질문 곁에 붙는다.
+        # 모델 입력에만 넣으므로 저장되거나 다음 질문에 남지 않는다.
+        # 화면 정보는 클라이언트가 보낸 값이라 사용자 역할로 둔다(HumanMessage 면 최근 대화의 턴 수에 잡힌다).
         messages = request.messages
-        if self.run_jev and stable_prefix():
-            # 질문마다 바뀌는 내용은 이번 질문 바로 뒤로 옮긴다. 모델 입력에만 넣으므로 저장되거나 다음 질문에 남지 않는다.
-            # 화면 정보는 클라이언트가 보낸 값이라 사용자 역할로 둔다(HumanMessage 면 최근 대화의 턴 수에 잡힌다).
-            latest = next((i for i in range(len(messages), 0, -1) if isinstance(messages[i - 1], HumanMessage)), 0)
-            moved = [ChatMessage(role="user", content=screen)] if request.state.get("context") else []
-            # 구분점이 없으면 캐시가 요청 끝에만 저장돼 다른 질문이 앞부분을 읽지 못한다(GPT-5.6 이상).
-            return handler(request.override(
-                system_message=SystemMessage([{"type": "text", "text": system, "prompt_cache_breakpoint": {"mode": "explicit"}}]),
-                messages=[*messages[:latest], *moved, SystemMessage(f"{clock}{destination}"), *messages[latest:]],
-            ))
-        system = f"{system}\n\n{clock}\n{screen}{destination}"
-        if destination and self.run_jev:
-            # 긴 대화에서 직전 팀을 관성적으로 잇지 않도록 이번 질문 바로 옆에도 현재 기준을 붙인다.
-            # 모델 입력만 복사한다. 원본 질문·저장 기록·도구의 request_state 는 변경하지 않는다.
-            messages = list(messages)
-            for index in range(len(messages) - 1, -1, -1):
-                message = messages[index]
-                if isinstance(message, HumanMessage) and isinstance(message.content, str):
-                    messages[index] = message.model_copy(update={"content": f"{message.content}\n\n{destination}"})
-                    break
+        latest = next((i for i in range(len(messages), 0, -1) if isinstance(messages[i - 1], HumanMessage)), 0)
+        moved = [ChatMessage(role="user", content=screen)] if request.state.get("context") else []
+        # 구분점이 없으면 캐시가 요청 끝에만 저장돼 다른 질문이 앞부분을 읽지 못한다(GPT-5.6 이상).
         return handler(request.override(
-            system_message=SystemMessage(system), messages=messages,
+            system_message=SystemMessage([{"type": "text", "text": system, "prompt_cache_breakpoint": {"mode": "explicit"}}]),
+            messages=[*messages[:latest], *moved, SystemMessage(f"{clock}{destination}"), *messages[latest:]],
         ))

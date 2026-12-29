@@ -22,7 +22,7 @@ class NativeUrlPolicyTests(SimpleTestCase):
             with self.subTest(text=text):
                 request, handler = self.request(text), Mock()
                 middleware.wrap_model_call(request, handler)
-                request.override.assert_called_once_with(tools=[])
+                request.override.assert_called_once_with(tool_choice={"type": "allowed_tools", "mode": "auto", "tools": []})
                 handler.assert_called_once()
 
     def test_url_only_and_surrounding_explicit_read_still_force_native_search(self):

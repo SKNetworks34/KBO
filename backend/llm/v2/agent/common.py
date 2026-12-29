@@ -78,7 +78,7 @@ class FinalAnswerMiddleware(AgentMiddleware):
     def wrap_model_call(self, request, handler):
         if request.state.get("run_model_call_count", 0) < self.budget - 1:
             return handler(request)
-        # allowed_tools 로 좁힌 요청(#17 스위치)은 도구 정의를 그대로 두고 호출만 막는다
+        # allowed_tools 로 좁힌 메인 요청은 도구 정의를 그대로 두고 호출만 막는다. 하위 Agent 는 도구를 뺀다.
         response = handler(request.override(tool_choice="none") if request.tool_choice else request.override(tools=[]))
         response.result = [AIMessage(m.content) if isinstance(m, AIMessage) and m.tool_calls else m for m in response.result]
         return response
