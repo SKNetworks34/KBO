@@ -97,6 +97,22 @@ class LlmopsEvalApiTests(TestCase):
             response = self.member(self.other).post("/api/admin/llmops/evals/queue/item-1/")
         self.assertEqual(response.status_code, 409)
 
+    def test_skipping_releases_only_my_own_lock(self):
+        _enable()
+        for item_id, user in (("item-1", self.admin), ("item-2", self.other)):
+            LlmopsReviewLock.objects.create(item_id=item_id, queue_id="q1", reviewer=llmops_eval.reviewer_hash(user),
+                                            expires_at=timezone.now() + timedelta(seconds=60))
+        admin = self.member(self.admin)
+        path = "/api/admin/llmops/evals/queue/{}/"
+        for client in (APIClient(), self.member(self.staff)):
+            self.assertIn(client.delete(path.format("item-1")).status_code, (401, 403))
+        self.assertEqual(LlmopsReviewLock.objects.count(), 2)
+        # 내 잠금, 이미 푼 잠금, 남의 잠금, 없는 항목 모두 성공하고 남의 잠금은 남는다.
+        for item_id in ("item-1", "item-1", "item-2", "none"):
+            self.assertEqual(admin.delete(path.format(item_id)).status_code, 200, item_id)
+        self.assertEqual(list(LlmopsReviewLock.objects.values_list("item_id", flat=True)), ["item-2"])
+        self.assertEqual(admin.delete(path.format("bad%20id")).status_code, 400)
+
     def test_submit_writes_annotation_score_and_completes_item(self):
         _enable()
         reviewer = llmops_eval.reviewer_hash(self.admin)
