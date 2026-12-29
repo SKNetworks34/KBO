@@ -86,7 +86,9 @@ class Run:
         return self.streak >= MAX_CONSECUTIVE_FAILURES
 
     def reserve(self, estimate, kind):
-        """부르기 전에 확인한다. 추정 비용까지 더해 한도를 넘으면 부르지 않는다."""
+        """부르기 전에 확인한다. 연속 실패로 멈췄거나 추정 비용까지 더해 한도를 넘으면 부르지 않는다."""
+        if self.down:  # GEPA 는 실패한 reflection 을 스스로 한 번 더 부른다
+            raise ProviderDown
         if self.spent + estimate > self.limit:
             self.capped = True
             raise CapReached
@@ -168,9 +170,20 @@ def similar(a, b):
             and matcher.ratio() >= SIMILARITY)
 
 
+def _texts(item):
+    """비교용으로 정규화한 (분류 대상 질문, 앞 대화의 사람 발화들)."""
+    return _normalize(item["question"]), [_normalize(m.content) for m in item["history"] if m.type == "human"]
+
+
+def leaks(a, b):
+    """한 문항의 질문이 다른 문항의 질문이나 앞 대화 사람 발화와 같거나 비슷한가. 앞 대화끼리만 겹치는 것(네·고마워)은 뺀다."""
+    (question_a, said_a), (question_b, said_b) = _texts(a), _texts(b)
+    return (any(similar(question_a, text) for text in (question_b, *said_b))
+            or any(similar(question_b, text) for text in said_a))
+
+
 def split_train(items):
-    """학습용을 (개선용, 선택용)으로 반씩. 비슷한 질문은 한 묶음이라 한쪽에만 간다. 같은 입력이면 같은 결과."""
-    keys = [_normalize(item["question"]) for item in items]
+    """학습용을 (개선용, 선택용)으로 반씩. 질문이 새는 문항끼리는 한 묶음이라 한쪽에만 간다. 같은 입력이면 같은 결과."""
     parent = list(range(len(items)))
 
     def root(i):
@@ -181,7 +194,7 @@ def split_train(items):
 
     for i in range(len(items)):
         for j in range(i):
-            if similar(keys[i], keys[j]):
+            if leaks(items[i], items[j]):
                 parent[root(i)] = root(j)
     groups = {}
     for i, item in enumerate(items):
@@ -193,10 +206,8 @@ def split_train(items):
 
 
 def overlaps(train, test):
-    """학습용과 시험용에 같이 있는 같거나 비슷한 질문의 (학습용 id, 시험용 id)."""
-    keys = [(item["id"], _normalize(item["question"])) for item in train]
-    return [(train_id, item["id"]) for item in test for key in [_normalize(item["question"])]
-            for train_id, train_key in keys if similar(key, train_key)]
+    """학습용과 시험용 사이에 질문이 새는 (학습용 id, 시험용 id)."""
+    return [(a["id"], b["id"]) for b in test for a in train if leaks(a, b)]
 
 
 # ── 비교에 쓴 시험 문항 기록 ────────────────────────────────────────────────
@@ -225,13 +236,19 @@ def used_before(test, entries):
     return [item["id"] for item in test if item["id"] in ids or _question_hash(item["question"]) in hashes]
 
 
-def record_used(path, entries, test):
+def record_used(path, test):
+    """비교를 시작할 시험 문항을 기록에 합친다. 그사이 다른 실행이 기록한 문항이 있으면 쓰지 않고 그 id 를 돌려준다."""
+    # ponytail: 읽기와 쓰기 사이의 짧은 경합은 남는다. 동시에 여러 번 돌리게 되면 파일을 잠근다
+    entries = read_ledger(path)
+    if used := used_before(test, entries):
+        return used
     stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
     _write_json(path, {
         "note": "llmops_gepa 가 유료 비교를 시작한 시험 문항. 다음 실행은 시험용으로 받지 않습니다. 지우지 마세요.",
         "used": [*entries, *({"id": item["id"], "question_sha256": _question_hash(item["question"]), "used_at": stamp}
                              for item in test)],
     })
+    return []
 
 
 # ── 모델 호출 ───────────────────────────────────────────────────────────────
@@ -492,10 +509,10 @@ class Command(BaseCommand):
         if not test:
             problems.append("시험용 문항이 없어요.")
         if not (improve and select):
-            problems.append("학습용을 개선용과 선택용으로 나눌 수 없어요(문항이 없거나 모두 비슷한 질문이에요).")
+            problems.append("학습용을 개선용과 선택용으로 나눌 수 없어요(문항이 없거나 모두 비슷한 질문·이어진 대화예요).")
         if pairs := overlaps(train, test):
             found = ", ".join(f"{a} ~ {b}" for a, b in pairs[:10])
-            problems.append(f"학습용과 시험용에 같거나 비슷한 질문이 {len(pairs)}쌍 있어요: {found}")
+            problems.append(f"학습용과 시험용에 같거나 비슷한 질문(앞 대화 포함)이 {len(pairs)}쌍 있어요: {found}")
         if used := used_before(test, entries):
             problems.append(f"이미 비교에 쓴 시험 문항이 {len(used)}개 있어요: {', '.join(used[:10])}. "
                             "새 문항으로 바꾸거나 학습용으로 옮기세요.")
@@ -504,7 +521,7 @@ class Command(BaseCommand):
         if not options["run"]:
             self.stdout.write(f"실행하려면 --run --max-cost <USD> --output <새 파일> (gepa 필요: {INSTALL})")
             return
-        self._run(improve, select, test, entries, calls, options)
+        self._run(improve, select, test, calls, options)
 
     def _describe(self, train, improve, select, test, calls, options):
         sources = {name: Counter(item["source"] for item in group) for name, group in (("학습용", train), ("시험용", test))}
@@ -529,7 +546,7 @@ class Command(BaseCommand):
         for line in lines:
             self.stdout.write(line)
 
-    def _run(self, improve, select, test, entries, calls, options):
+    def _run(self, improve, select, test, calls, options):
         cap, output, ledger = options["max_cost"], options["output"], options["ledger"]
         if cap is None or not math.isfinite(cap) or cap <= 0:
             raise CommandError("--run 에는 0보다 큰 --max-cost(USD)가 필요해요.")
@@ -570,16 +587,18 @@ class Command(BaseCommand):
             }
             _write_json(output, report)  # 비교가 중간에 끊겨도 개선 결과는 남긴다
             run.limit = cap
-            answers = None
+            answers, used = None, []
             if changed and not run.down:
-                record_used(ledger, entries, test)  # 유료 비교를 시작하는 문항만 기록한다
-                try:
-                    report["comparison"], answers = compare(test, best.candidate, run)
-                except (CapReached, ProviderDown):
-                    pass
+                used = record_used(ledger, test)  # 유료 비교를 시작하는 문항만 기록한다
+                if not used:
+                    try:
+                        report["comparison"], answers = compare(test, best.candidate, run)
+                    except (CapReached, ProviderDown):
+                        pass
 
         report["status"], reason = (
             ("aborted", f"호출이 {MAX_CONSECUTIVE_FAILURES}번 연속 실패해 멈췄어요.") if run.down else
+            ("test_used", f"그사이 다른 실행이 시험 문항 {len(used)}개를 비교에 써서 비교하지 않았어요.") if used else
             ("cost_cap", "비용 상한에 닿아 다 하지 못했어요.") if run.capped else
             ("partial_failure", "일부 호출이 실패했어요.") if run.failed_items or run.failed_reflections else
             ("ok", "") if changed else ("no_change", ""))

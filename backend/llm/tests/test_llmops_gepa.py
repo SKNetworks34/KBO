@@ -94,9 +94,9 @@ def rows(split, count, source="user-review", tag="", topics=TOPICS):
     return out
 
 
-def row(item_id, question, split, capabilities=(), source="user-review"):
+def row(item_id, question, split, capabilities=(), source="user-review", history=()):
     return {
-        "id": item_id, "input": {"question": question, "history": []},
+        "id": item_id, "input": {"question": question, "history": [{"role": r, "content": c} for r, c in history]},
         "expected_output": {"guard": "PASS", "capabilities": list(capabilities), "course_request": "NONE"},
         "metadata": {"split": split, **({"source": source} if source else {})},
     }
@@ -176,6 +176,30 @@ class GepaCommandTests(SimpleTestCase):
                 self.call(items, **extra)
         self.assertEqual(self.jev.payloads, [])
 
+    def test_a_question_in_the_other_sides_earlier_turns_is_refused_but_shared_small_talk_is_not(self):
+        asked, followup = "잠실 주차장 어디예요?", "그럼 거기 요금은 얼마예요?"
+        turns = [("human", asked), ("ai", "종합운동장 주차장이에요.")]
+        for first, second, pair in (("test", "train", "talk-2 ~ talk-1"), ("train", "test", "talk-1 ~ talk-2")):
+            items = [*self.data(), row("talk-1", asked, first), row("talk-2", followup, second, history=turns)]
+            for run in (True, False):
+                with self.assertRaisesMessage(CommandError, pair):
+                    self.call(items, run=run)
+        small_talk = [("human", "네"), ("human", "고마워")]
+        self.call([*self.data(), row("a", "사직 날씨 알려줘", "train", history=small_talk),
+                   row("b", "문학 경기 시작 시각", "test", history=small_talk)], run=False)
+        self.assertEqual(self.jev.payloads, [])
+
+    def test_split_keeps_a_question_and_its_followup_on_one_side(self):
+        first, later, others = rows("train", 6, tag="f"), rows("train", 6, tag="l"), rows("train", 12)
+        for earlier, followup in zip(first, later):
+            followup["input"]["history"] = [{"role": "human", "content": earlier["input"]["question"]}]
+        for item in others:  # 앞 대화끼리만 겹치는 말로는 묶지 않는다
+            item["input"]["history"] = [{"role": "human", "content": "고마워"}]
+        improve, select = cmd.split_train(cmd.parse_items([*first, *later, *others]))
+        chosen = {item["id"] for item in select}
+        self.assertEqual([a["id"] in chosen for a in first], [b["id"] in chosen for b in later])
+        self.assertTrue(improve and select)
+
     def test_too_few_items_never_calls_a_model(self):
         items = [*rows("train", 8), *rows("test", 4)]
         for extra, short in ((("--min-train", "9"), "학습용"), (("--min-test", "5"), "시험용")):
@@ -245,6 +269,34 @@ class GepaCommandTests(SimpleTestCase):
         asked = {payload["state"].rsplit("\n", 1)[-1] for payload in self.jev.payloads}
         self.assertFalse(asked & {r["input"]["question"] for r in self.data() if r["metadata"]["split"] == "test"})
 
+    def other_run_records(self, item_id):
+        """개선하는 동안 다른 실행이 시험 문항 기록을 남긴 것처럼 만든다."""
+        def write(n):
+            entry = {"id": item_id, "question_sha256": "0" * 64}
+            self.ledger.write_text(json.dumps({"used": [entry]}), encoding="utf-8")
+            return False
+
+        self.use(self.jev, FakeReflector(fail=write))
+
+    def used_ids(self):
+        return [entry["id"] for entry in json.loads(self.ledger.read_text(encoding="utf-8"))["used"]]
+
+    def test_records_left_by_another_run_meanwhile_are_kept(self):
+        self.other_run_records("elsewhere")
+        self.call(self.data())
+        self.assertIn("elsewhere", self.used_ids())
+        self.assertEqual(len(self.used_ids()), 9)  # 시험용 8개 + 다른 실행의 1개
+
+    def test_test_item_recorded_by_another_run_meanwhile_is_not_compared(self):
+        self.other_run_records(rows("test", 1)[0]["id"])
+        with self.assertRaisesMessage(CommandError, "그사이"):
+            self.call(self.data())
+        report = self.report()
+        self.assertEqual((report["status"], report["comparison"]), ("test_used", None))
+        asked = {payload["state"].rsplit("\n", 1)[-1] for payload in self.jev.payloads}
+        self.assertFalse(asked & {r["input"]["question"] for r in self.data() if r["metadata"]["split"] == "test"})
+        self.assertEqual(self.used_ids(), [rows("test", 1)[0]["id"]])
+
     def test_perfect_selection_score_stops_the_search(self):
         items = [r for r in [*rows("train", 16), *rows("test", 8)] if "주차" not in r["input"]["question"]]
         self.call(items)  # 현재 문구가 선택용을 다 맞히면 더 나은 문구가 없으니 호출을 더 쓰지 않는다
@@ -298,6 +350,15 @@ class GepaCommandTests(SimpleTestCase):
         self.assertEqual(len(down.payloads), 5)
         self.assertEqual(self.report("down.json")["status"], "aborted")
         self.assertFalse((self.dir / "fresh.json").exists())
+
+    def test_gepa_retry_calls_no_model_after_five_consecutive_failures(self):
+        # 선택용 4 + 첫 문항은 성공하고 다음 두 문항은 재시도까지 실패한 뒤, reflection 이 다섯 번째 실패다
+        classifier, reflector = FakeJev(fail=lambda n: n > 5), FakeReflector(fail=lambda n: True)
+        self.use(classifier, reflector)
+        parking = [("주차", ["parking_transport"])]  # 현재 문구가 다 틀려 reflection 까지 간다
+        with self.assertRaisesMessage(CommandError, "연속"):
+            self.call([*rows("train", 8, topics=parking), *rows("test", 4)])
+        self.assertEqual((len(classifier.payloads), len(reflector.prompts)), (9, 1))
 
     def test_empty_reflection_is_a_failure_not_an_empty_instruction(self):
         self.use(self.jev, FakeReflector("```\n```"))  # 추론에 출력 상한을 다 쓰면 빈 답이 올 수 있다
