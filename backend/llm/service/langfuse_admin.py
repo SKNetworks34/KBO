@@ -92,9 +92,12 @@ def env_float(name, default):
     if raw is None or raw == "":
         return default
     try:
-        return float(raw)
+        value = float(raw)
+        if not math.isfinite(value):  # nan/inf 는 상한 비교를 그대로 통과한다
+            raise ValueError(name)
     except ValueError as exc:
         raise LangfuseAdminError(f"{name} 값이 올바르지 않습니다.", 400) from exc
+    return value
 
 
 def audit(logger, scope, action, user, result="ok", **fields):

@@ -253,7 +253,7 @@ def _save_pick(lf, trace_id, reasons, check):
 def _jev_pick(lf, queue, trace_ids, check_rate):
     """JEV 가 하나라도 예라 한 대화를 큐에 넣는다.
 
-    물어본 표시(DB, 겹친 실행과 score 조회 지연에도 두 번 묻지 않게)는 답을 저장한 대화에만 남는다."""
+    물어본 표시(DB, 겹친 실행과 score 조회 지연에도 두 번 묻지 않게)는 답을 저장했거나 물을 질문이 없는 대화에만 남는다."""
     from llm.service import llmops_jev_pick
     from llm.v2.middleware import jev_guidelines
 
@@ -284,10 +284,13 @@ def _jev_pick(lf, queue, trace_ids, check_rate):
         row = _claim(tid)
         if row is None:
             continue
-        answered = False
+        keep = False  # 물어본 표시를 남길지
         try:
             talk = langfuse_admin.conversation(tid)
-            if not talk["question"]:
+            if not talk["question"]:  # 물을 것이 없다. 표시를 남겨 다시 조회하지 않는다
+                row.value = {"trace_id": tid}
+                row.save(update_fields=["value", "updated_at"])
+                keep = True
                 continue
             shown = llmops_pii.label_many([_cut(talk["question"]), _cut(talk["answer"] or "")], names)
             if not all(part["model"] for part in shown):
@@ -314,7 +317,7 @@ def _jev_pick(lf, queue, trace_ids, check_rate):
                 enqueue(lf, queue, [tid])
             row.value = {"trace_id": tid}
             row.save(update_fields=["value", "updated_at"])
-            answered, failures = True, 0
+            keep, failures = True, 0
             out["picked"] += bool(reasons)
             out["checked"] += check
         except Exception as exc:  # 예외 글에는 대화가 섞일 수 있어 종류만 남긴다
@@ -322,7 +325,7 @@ def _jev_pick(lf, queue, trace_ids, check_rate):
             out["errors"] += 1
             failures += 1
         finally:
-            if not answered:
+            if not keep:
                 row.delete()
     return out
 

@@ -551,7 +551,17 @@ class LlmopsJevPickTests(TestCase):
         self.queued.add("queued")
         self.assertEqual(self.pick()["asked"], 1)
         self.assertIn("fresh 질문", self.jev.states[0])
-        self.assertEqual(list(self.records()), ["fresh"])
+        self.assertEqual(sorted(self.records()), ["fresh", "silent"])  # 질문이 없는 대화는 표시만 남는다
+
+    def test_a_finished_conversation_without_a_question_is_marked_and_not_fetched_again(self):
+        self.turn_on(sample_rate=1)
+        self.add("silent", question="")
+        for _ in range(2):
+            out = self.pick()
+            self.assertEqual((out["asked"], out["picked"], out["checked"], out["errors"]), (0, 0, 0, 0))
+        langfuse_admin.conversation.assert_called_once_with("silent")
+        self.assertEqual((self.jev.states, self.saved, self.queued), ([], {}, set()))
+        self.assertEqual(self.records(), {"silent": {"trace_id": "silent"}})
 
     def test_nothing_is_sent_when_the_pii_model_is_not_ready_or_there_is_no_key(self):
         self.turn_on()
@@ -650,6 +660,16 @@ class LlmopsJevPickTests(TestCase):
         self.assertEqual((out["asked"], out["stopped"]), (2, "limit"))
         out = self.pick()
         self.assertEqual((out["asked"], out["stopped"]), (1, None))
+
+    def test_a_limit_or_budget_that_is_not_finite_is_an_error_and_never_lifts_the_cap(self):
+        self.turn_on()
+        self.add("t1")
+        for name in ("LLMOPS_JEV_PICK_LIMIT", "LLMOPS_JEV_PICK_DAILY_BUDGET"):
+            for value in ("nan", "inf"):
+                with self.subTest(name=name, value=value), patch.dict(os.environ, {name: value}):
+                    with self.assertRaises(langfuse_admin.LangfuseAdminError):
+                        self.pick()
+                    self.assertEqual(self.jev.states, [])
 
     def test_the_daily_budget_stops_before_the_next_call(self):
         self.turn_on()

@@ -207,7 +207,7 @@ cd backend && python manage.py sync_review_dataset --pii-confirmed
 | `unanswered` | 서비스 범위의 질문인데 답하지 못했는가 | 답하지 못함 |
 
 - 순서: 규칙에 걸린 대화(샘플에서 빠진 것 포함), 큐에 있는 대화, 이미 물어본 대화, 아직 끝나지 않은 turn을 빼고 최신부터 묻는다. 질문·답 전문을 개인정보 라벨링으로 가리고, 라벨러 모델이 응답하지 않으면 보내지 않는다. 가린 글, 선택된 기능 이름, 기능 설명만 보낸다(앞 대화는 보내지 않는다).
-- 결과는 Langfuse score `jev_pick`(값 `picked`/`check`/`none`, comment는 기준 이름뿐)으로 남는다. 물어본 표시는 앱 DB(`LlmopsEvalConfig`, key `jev_pick:<해시>`, 값은 trace id)에 호출 전에 만들어, 겹친 실행이나 score 조회 지연에도 한 번만 묻는다. 호출·응답·저장이 실패하면 지우고 다음 실행에서 다시 묻는다. 중단된 실행의 표시는 10분 뒤에 다시 묻는다.
+- 결과는 Langfuse score `jev_pick`(값 `picked`/`check`/`none`, comment는 기준 이름뿐)으로 남는다. 물어본 표시는 앱 DB(`LlmopsEvalConfig`, key `jev_pick:<해시>`, 값은 trace id)에 호출 전에 만들어, 겹친 실행이나 score 조회 지연에도 한 번만 묻는다. 호출·응답·저장이 실패하면 지우고 다음 실행에서 다시 묻는다. 중단된 실행의 표시는 10분 뒤에 다시 묻는다. 질문이 비어 있는 대화는 묻지 않고 표시만 남겨 다시 조회하지 않는다.
 - 필요: Langfuse, `OPENROUTER_API_KEY`, `LLMOPS_PII_URL`(라벨러). 키나 라벨러가 없으면 호출 없이 멈추고 이유를 출력한다.
 - 출력: `jev_pick asked N picked N checked N pii_skipped N errors N stopped <limit|budget|pii|no_key|errors|None>`.
 
@@ -234,6 +234,7 @@ JEV 24회, 재시도 없음. 호출당 입력 약 2,400토큰(cl100k로 센 값,
 - 검수자는 무작위 확인임을 알고 판정한다(눈가림 아님). "맞음"이 아닌 이유가 세 기준 밖이어도 놓침으로 센다.
 - 물어본 표시는 지우지 않아 쌓인다. 최근 7일 밖 대화는 묻지 않는다.
 - 최신부터 묻고 3번 연달아 실패하면 멈춘다. 늘 실패하는 대화가 최신에 몰리면 그 뒤 대화는 새 대화에 밀려 한동안 묻지 못할 수 있다.
+- 한 실행이 10분 넘게 멈춰 있으면 다른 실행이 "묻는 중" 표시를 지우고 같은 대화를 다시 물어, 두 번 물을 수 있다.
 
 ## 알림 탭
 
