@@ -4,7 +4,7 @@ from llm.views.llmops_admin import LlmopsAdminView
 
 class LlmopsEvalQueueView(LlmopsAdminView):
     def get(self, request):
-        return self.handle(lambda: llmops_eval.list_queue(request.user))
+        return self.handle(lambda: {**llmops_eval.list_queue(request.user), "jev_check": llmops_eval.jev_check()})
 
 
 class LlmopsEvalQueueItemView(LlmopsAdminView):

@@ -16,6 +16,57 @@ spec.loader.exec_module(evaluation)
 
 
 class EvaluationTest(unittest.TestCase):
+    def test_jev_pick_cases_are_fake_and_half_should_be_picked(self):
+        from llm.service import llmops_pii
+        rows = evaluation.pick_cases()
+        self.assertEqual((len(rows), sum(bool(r['expected']) for r in rows)), (24, 12))
+        texts = [text for r in rows for text in (r['question'], r['answer'])]
+        self.assertFalse([r for r in llmops_pii.label_many(texts, set()) if r['spans']])
+
+    def test_jev_pick_runner_reports_rates_with_a_fake_classifier(self):
+        rows = evaluation.pick_cases()
+        wrong = {'miss-parking-shuttle', 'hello'}  # 하나는 놓치고 하나는 잘못 고른다
+        verdict = {r['question']: bool(r['expected']) != (r['id'] in wrong) for r in rows}
+
+        class Fake:
+            def invoke(self, payload):
+                asked = payload['state'].split('\n')[1]
+                return evaluation.NS(nouls={name: evaluation.NS(noul=1.0 if verdict[asked] and name == 'unanswered' else 0.0)
+                                            for name in payload['questions']},
+                                     usage=evaluation.NS(input_tokens=1000, output_tokens=0))
+
+        # 운영의 jev._client() 를 그대로 쓴다. 분류기를 따로 조립하면 여기서 실패한다.
+        with TemporaryDirectory() as tmp, patch.object(evaluation.jev, '_client', return_value=Fake()), \
+                patch('langchain_typesafe.TypeSafeClassifier', side_effect=AssertionError('built a second client')), \
+                patch.dict(os.environ, {'OPENROUTER_API_KEY': 'fake-test-key'}):
+            output = Path(tmp) / 'pick.json'
+            with patch.object(sys, 'argv', ['run.py', 'jev-pick', '--output', str(output)]):
+                self.assertEqual(evaluation.main(), 0)
+            report = json.loads(output.read_text())
+        self.assertNotIn('fake-test-key', json.dumps(report))
+        self.assertEqual((report['selected_count'], report['executed_count']), (24, 24))
+        rates = report['rates']
+        self.assertEqual((rates['picked_of_should'], rates['should_pick'], rates['wrong_picks'], rates['picked']), (11, 12, 1, 12))
+        self.assertAlmostEqual(rates['pick_rate'], 11 / 12)
+        self.assertAlmostEqual(rates['wrong_of_picked'], 1 / 12)
+        self.assertAlmostEqual(rates['wrong_of_should_not'], 1 / 12)
+        self.assertEqual(rates['execution_errors'], 0)
+        self.assertAlmostEqual(sum(r['cost'] for r in report['results']), 24 * 1000 * 0.042 / 1_000_000)
+
+    def test_jev_pick_without_a_key_is_blocked_and_errors_are_not_picks(self):
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('OPENROUTER_API_KEY', None)
+            evaluation.jev._client.cache_clear()  # 앞선 테스트가 만든 클라이언트를 쓰지 않는다
+            output = Path(tmp) / 'pick.json'
+            with patch.object(sys, 'argv', ['run.py', 'jev-pick', '--ids', 'hello', '--output', str(output)]):
+                self.assertEqual(evaluation.main(), 1)
+            self.assertEqual(json.loads(output.read_text())['status'], 'blocked')
+        rates = evaluation.pick_rates([{'status': 'execution_error', 'expected': ['unanswered']}])
+        self.assertEqual((rates['execution_errors'], rates['should_pick'], rates['pick_rate']), (1, 0, None))
+        with patch.object(sys, 'argv', ['run.py', 'jev-pick', '--ids', 'no-such-case', '--output', '/nonexistent/pick.json']):
+            with self.assertRaises(SystemExit):
+                evaluation.main()
+
     def test_reviewed_seed_and_deterministic_contracts(self):
         data = evaluation.dataset()
         self.assertEqual(len(data.goldens), 28)

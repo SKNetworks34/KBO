@@ -62,7 +62,9 @@ const NODE_NAMES: Record<string, string> = {
 };
 const TYPE_LABELS: Record<string, string> = { CHAIN: "단계", SPAN: "단계", AGENT: "에이전트", GENERATION: "모델 호출", TOOL: "도구", EVENT: "기록", RETRIEVER: "검색" };
 const LEVEL_LABELS: Record<string, string> = { DEFAULT: "정상", WARNING: "경고", ERROR: "오류" };
-const RULE_LABELS: Record<string, string> = { thumbs_down: "아쉬워요", jev_reject: "답변 거절", error: "오류", slow: "느린 응답" };
+const RULE_LABELS: Record<string, string> = { thumbs_down: "아쉬워요", jev_reject: "답변 거절", error: "오류", slow: "느린 응답", jev_pick: "JEV 선별" };
+// jev_pick 이 저장하는 고른 이유(llm/service/llmops_jev_pick.py CRITERIA).
+const JEV_REASON_LABELS: Record<string, string> = { missing_info: "답에서 빠진 내용", missing_capability: "필요한 기능 미선택", unanswered: "답하지 못함" };
 
 export const VERDICT = { correct: "맞음", incorrect: "틀림", unsafe: "위험" } as const;
 // 에이전트 → 그 에이전트의 프롬프트. 관리자 화면에서는 어디서나 프롬프트 목록과 같은 에이전트 이름을 쓴다.
@@ -77,6 +79,7 @@ export const capabilityLabel = (name: string) => CAPABILITY_LABELS[name] ?? name
 export const typeLabel = (type: string) => TYPE_LABELS[type.toUpperCase()] ?? type;
 export const levelLabel = (level: string) => LEVEL_LABELS[level] ?? level;
 export const ruleLabel = (name: string) => RULE_LABELS[name] ?? name;
+export const jevReasonLabel = (name: string) => JEV_REASON_LABELS[name] ?? name;
 
 // 프롬프트 이름 → 어느 에이전트의 무슨 프롬프트인지. 적힌 순서(총괄 → 공통 → 나머지)가 목록의 묶음 순서다.
 export const PROMPT_LABELS: Record<string, { agent: string; title: string }> = {

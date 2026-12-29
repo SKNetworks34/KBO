@@ -92,9 +92,12 @@ def env_float(name, default):
     if raw is None or raw == "":
         return default
     try:
-        return float(raw)
+        value = float(raw)
+        if not math.isfinite(value):  # nan/inf 는 상한 비교를 그대로 통과한다
+            raise ValueError(name)
     except ValueError as exc:
         raise LangfuseAdminError(f"{name} 값이 올바르지 않습니다.", 400) from exc
+    return value
 
 
 def audit(logger, scope, action, user, result="ok", **fields):
@@ -255,10 +258,9 @@ def observations(start, end, extra=None, fields=OBS_FIELDS):
     return _pages("/api/public/v2/observations", params)
 
 
-def scores(start, end):
-    return _pages("/api/public/v3/scores", {
-        "limit": PAGE_SIZE, "fields": SCORE_FIELDS, "fromTimestamp": _iso(start), "toTimestamp": _iso(end),
-    })
+def scores(start, end, name=None):
+    params = {"limit": PAGE_SIZE, "fields": SCORE_FIELDS, "fromTimestamp": _iso(start), "toTimestamp": _iso(end)}
+    return _pages("/api/public/v3/scores", {**params, "name": name} if name else params)
 
 
 def _num(value):

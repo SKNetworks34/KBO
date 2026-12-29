@@ -35,6 +35,14 @@ test("admin labels translate code names and keep unknown names as they are", () 
   assert.equal(labels.TOOL_LABELS.search_documents_tool, "규칙·안내 문서 검색");
 });
 
+test("every JEV pick reason the backend stores has a Korean label", () => {
+  const python = readFileSync(new URL("../../backend/llm/service/llmops_jev_pick.py", import.meta.url), "utf8");
+  const names = [...python.matchAll(/^    "([a-z_]+)":/gm)].map(match => match[1]);
+  assert.deepEqual(names, ["missing_info", "missing_capability", "unanswered"]);
+  for (const name of names) assert.notEqual(labels.jevReasonLabel(name), name, name);
+  assert.equal(labels.ruleLabel("jev_pick"), "JEV 선별");
+});
+
 test("every kbo/* prompt name the backend uses has a Korean agent and title", () => {
   const backend = new URL("../../backend/llm/", import.meta.url);
   const names = new Set(readdirSync(backend, { recursive: true })
