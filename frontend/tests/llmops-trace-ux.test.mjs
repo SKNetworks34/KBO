@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import ts from "typescript";
@@ -13,6 +13,17 @@ test("llmops layout links overview agents traces logs evals ops prompts", () => 
   for (const href of ["/admin/llmops", "/admin/llmops?tab=agents", "/admin/llmops?tab=classifier", "/admin/llmops?tab=traces", "/admin/llmops?tab=logs", "/admin/llmops/evals", "/admin/llmops/ops", "/admin/llmops/prompts"]) {
     assert.match(layout, new RegExp(href.replace(/[?]/g, "\\?")));
   }
+});
+
+test("llmops CSS writes colors only in variable definitions and defines every --llm- color it uses", () => {
+  const dir = new URL("../app/admin/llmops/", import.meta.url);
+  const css = readdirSync(dir, { recursive: true }).filter(name => name.endsWith(".css"))
+    .map(name => readFileSync(new URL(name, dir), "utf8").replace(/\/\*[\s\S]*?\*\//g, "")).join("\n");
+  const declarations = [...css.matchAll(/\{([^{}]*)\}/g)].flatMap(rule => rule[1].split(";")).map(line => line.trim()).filter(line => line && !line.startsWith("--"));
+  const color = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|(?<![\w-])(?:white|black|red|green|blue|gray|grey|orange|yellow|purple|pink|brown|navy|teal|silver)(?![\w-])/i;
+  assert.deepEqual(declarations.filter(line => color.test(line)), []);
+  const defined = new Set([...css.matchAll(/(--llm-[\w-]+)\s*:/g)].map(match => match[1]));
+  assert.deepEqual([...css.matchAll(/var\((--llm-[\w-]+)/g)].map(match => match[1]).filter(name => !defined.has(name)), []);
 });
 
 test("trace explorer keeps list, url filters, saved views, keyboard, and detail modes", () => {
