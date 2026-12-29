@@ -238,6 +238,30 @@ JEV 24회, 재시도 없음. 호출당 입력 약 2,400토큰(cl100k로 센 값,
 - "확인 필요" 대화는 빠진다. 라벨러가 선수·구장 이름을 사람 이름이나 주소로 잡아도 "확인 필요"라서, 야구 대화가 많이 빠질 수 있다(비율은 재지 않았다).
 - Langfuse score 조회는 약 1초 늦다. 큐에 넣은 직후 항목을 열면 선별 이유·무작위 확인 표시가 안 보일 수 있고, 다시 열면 보인다.
 
+## 질문 분류 문구 개선(GEPA)
+
+검수해 저장한 대화(`kbo-user-classifier`)의 학습용으로 분류 모델의 기능별 기준(`CAPABILITY_INSTRUCTIONS`)을 GEPA가 다시 쓰고, 시험용에서 현재 문구와 비교해 파일로 내보낸다. 코드·Langfuse 프롬프트에는 적용하지 않는다. 개발 머신에서 손으로 돌리는 명령이라 gepa는 운영 `requirements.txt`에 없다.
+
+```bash
+pip install -r backend/llm/v2/evaluation/requirements-gepa.txt
+cd backend
+python manage.py llmops_gepa                     # dry-run: 문항 수·출처·예상 호출 수·비용. 모델을 부르지 않는다
+python manage.py llmops_gepa --run --max-cost 1 --output /tmp/gepa-result.json   # 유료
+```
+
+Langfuse 설정(`LANGFUSE_*`)이 필요하고 `--run`에는 `OPENROUTER_API_KEY`(분류 jev-1.13), `OPENAI_API_KEY`(문구를 고치는 gpt-6-luna)가 더 필요하다. `--dataset 이름`은 다른 데이터셋을, `--input 문항.json`(데이터셋 문항 모양 `id`·`input`·`expected_output`·`metadata`의 배열, `metadata.split`은 `train`/`test`)은 Langfuse 대신 파일을 읽는다.
+
+- 문항: 보관한 것은 뺀다. 출처는 `metadata.source`가 `user-review`면 실제 대화, `synthetic`이면 새로 만든 질문, 없으면 "미상".
+- 모델을 부르지 않고 끝나는 경우: 학습용·시험용이 각 60개 미만(사용자 미확정, 이슈 추천값. `--min-train`·`--min-test`), 학습용과 시험용에 같거나 비슷한 질문이 있음(공백·문장부호를 뺀 글자 유사도 0.8 이상. 뜻만 같은 다른 표현은 못 잡는다. 질문끼리만이 아니라 한쪽 질문과 다른 쪽 앞 대화의 사람 발화도 비교하며, "네"·"고마워"처럼 앞 대화끼리만 겹치는 것은 막지 않는다), 이미 비교에 쓴 시험 문항이 있음.
+- 개선: 학습용을 비슷한 질문 묶음(앞 대화로 이어진 문항 포함) 단위로 개선용·선택용 반씩 나눈다(같은 문항이면 같은 분할). 개선용에서 틀린 기능의 문구만 고치고 선택용의 질문 종류 완전 일치 점수로 고른다. 선택용을 다 맞히면 멈춘다. 호출 수는 `--max-metric-calls`(기본 선택용 수 × 20). 시험용이 개선 과정에 들어가면 실패한다.
+- 분류 호출은 운영과 같은 `classify()`다(같은 모델·선택 기준 0.5·허용/거절과 코스 요청 문구). 데이터셋에 화면 정보가 없어 화면 정보 없이 판정한다. 채점은 `classify()` 결과를 정답과 바로 비교한다(`llm/v2/evaluation/run.py`와 같음). 운영에서는 코드가 코스 요청에 `day_plan`을 덧붙이므로, 운영에서는 채워지는 것이 누락으로 세어질 수 있다.
+- 비교: 새 문구가 현재와 다를 때만 시험용을 읽는다. 각 3회, 완전 일치·빠뜨린 기능·더 고른 기능·허용/거절·코스 요청·실패의 중앙값을 전체와 출처별로 적는다.
+- 비용: `--max-cost`는 개선과 비교를 합친 상한이고 비교 몫을 먼저 남겨 둔다. 부르기 전에 추정(글자 1개=1토큰)을 더해 넘으면 부르지 않는다. 적히는 비용은 응답의 토큰 수 × 단가 계산값이라 청구액과 다를 수 있다. 한계: 실제 토큰이 추정보다 많으면 마지막 호출만큼 상한을 넘을 수 있다.
+- 상태: `ok`·`no_change`는 정상 종료, `cost_cap`·`partial_failure`·`aborted`(호출이 5번 연속 실패. 그 뒤로는 모델을 부르지 않는다)·`test_used`(그사이 다른 실행이 같은 시험 문항을 기록해 비교하지 않음)는 결과 파일을 쓰고 오류로 끝난다.
+- 시험 문항 기록: 비교를 시작하면 `backend/llm/v2/evaluation/gepa_used_test.json`(`--ledger`)에 id와 질문 해시를 남기고, 다음부터 그 문항을 시험용으로 받지 않는다(학습용으로는 쓸 수 있다). 기록은 쓰기 직전에 다시 읽어 합치며 질문 원문은 저장하지 않는다. 유료 실행 뒤 이 파일을 커밋한다. 한계: 표현을 조금 바꾼 사용한 시험 문항은 해시로 못 잡는다.
+- Langfuse: Langfuse에서 읽은 문항이면 비교를 실험 `<데이터셋>:gepa-current:<시각>`·`<데이터셋>:gepa-new:<시각>` 두 개로 남긴다(문항별 `experiment_score` = 3회 중 완전 일치 비율). Langfuse 실험 화면이나 `GET /api/admin/llmops/evals/experiments/compare/?baseline=…&candidate=…`로 본다. LLMOps "실험" 탭의 선택 목록에는 그 화면에서 돌린 실험만 나온다.
+- 적용: 결과 파일의 `optimization.changed` 기능을 검토해 `backend/llm/v2/middleware/jev_guidelines.py`의 문구를 PR로 고치고 [평가](../backend/llm/v2/evaluation/README.md)를 돌린다.
+
 ## 알림 탭
 
 "알림" 탭(`/admin/llmops/ops`)은 이상 감지, 알림 규칙, 발송 이력만 둔다. 이상 감지의 "평소 대비(배)"는 직전 7일 중앙값의 몇 배부터 이상으로 칠지다. 아쉬워요·답변 거절·오류 질문의 "문제 질문 묶음"은 "사용자 대화" 탭에 접혀 있고, "새로 묶기"로 다시 계산한다.

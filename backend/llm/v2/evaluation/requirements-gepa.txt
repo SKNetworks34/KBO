@@ -1,0 +1,2 @@
+# llmops_gepa(질문 분류 문구 개선) 전용. 운영 backend/requirements.txt 에 넣지 않는다. 핵심 gepa 는 추가 의존성이 없다.
+gepa==0.1.4

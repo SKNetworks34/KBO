@@ -152,10 +152,11 @@ def state_text(question: str, history=None, context=None) -> str:
     return "\n".join(prefix_parts) + f"\n\n[이번 질문]\n{question}"
 
 
-def classify(question: str, history=None, context=None) -> dict:
+def classify(question: str, history=None, context=None, capability_instructions=None) -> dict:
     """서비스 범위 가드 + capability(Noul) 를 한 번의 JEV 호출로 판정한다 → {allowed, capabilities}.
 
-    TypeSafeClassifier 는 LangChain llm 콜백(on_llm_end) 을 내지 않으므로 사용량은 응답 usage 로 직접 계량한다."""
+    TypeSafeClassifier 는 LangChain llm 콜백(on_llm_end) 을 내지 않으므로 사용량은 응답 usage 로 직접 계량한다.
+    capability_instructions 는 문구 개선 명령(llmops_gepa)만 넘긴다. 챗봇은 CAPABILITY_INSTRUCTIONS 를 쓴다."""
     from llm.service import usage
     client = _client()
     payload = {
@@ -163,7 +164,7 @@ def classify(question: str, history=None, context=None) -> dict:
         "questions": {
             "guard": Choice(instructions=GUARD_INSTRUCTIONS, criteria=GUARD_CRITERIA),
             "course_request": Choice(instructions=COURSE_REQUEST_INSTRUCTIONS, criteria=COURSE_REQUEST_CRITERIA),
-            **{name: Noul(instructions=instr) for name, instr in CAPABILITY_INSTRUCTIONS.items()},
+            **{name: Noul(instructions=instr) for name, instr in (capability_instructions or CAPABILITY_INSTRUCTIONS).items()},
         },
     }
     try:
