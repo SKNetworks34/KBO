@@ -399,6 +399,31 @@ test("changing filters or closing the conversation removes open=1 from the addre
   }
 });
 
+test("question search sits with the main filters, waits for Hangul composition, and is cleared and saved like the others", async () => {
+  const screen = await board(() => listPage([traceRow("t1")]));
+  const box = () => field(screen, "질문 검색", "input");
+  const q = url => new URL(url, "http://test").searchParams.get("q");
+  assert.equal(box().props.type, "search");
+  assert.equal(within(screen.find(node => node.type === "details"), node => node.props.type === "search"), undefined);
+  // 한글 조합 중 Enter는 확정하지 않는다.
+  await screen.fire(box(), "onKeyDown", { key: "Enter", nativeEvent: { isComposing: true }, currentTarget: { value: "순" } });
+  assert.equal(q(screen.url), null);
+  await screen.fire(box(), "onKeyDown", { key: "Enter", nativeEvent: { isComposing: false }, currentTarget: { value: "순위" } });
+  assert.equal(q(listCalls(screen).at(-1).path), "순위");
+  await screen.change(box(), "lg");
+  await screen.flushTimers();
+  assert.equal(q(screen.url), "lg");
+  assert.ok(screen.button("필터 (1)"));
+  await screen.change(field(screen, "보기 이름", "input"), "팀");
+  await screen.click("보기 저장");
+  await screen.click("필터 지우기");
+  assert.equal(q(screen.url), null);
+  assert.equal(box().props.value, "");
+  await screen.change(field(screen, "저장된 보기", "select"), "팀");
+  assert.equal(q(screen.url), "lg");
+  assert.equal(box().props.value, "lg");
+});
+
 test("one user's conversations are filtered by the address only, latency in seconds", async () => {
   const screen = await board(() => listPage([traceRow("t1")]), "/admin/llmops?tab=traces&user=member%3Aa1b2c3d4e5f6&min_latency=1500");
   assert.doesNotMatch(screen.text(), /사용자 해시|a1b2c3d4e5f6/);

@@ -1134,6 +1134,9 @@ def _matches(trace, params, skip=None):
         wanted_ids = _trace_ids(params)
         if wanted_ids and trace.get("trace_id") not in wanted_ids:
             return False
+    needle = (params.get("q") or "").strip().casefold()
+    if needle and needle not in (trace.get("question") or "").casefold():
+        return False
     return True
 
 

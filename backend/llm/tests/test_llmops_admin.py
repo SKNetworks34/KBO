@@ -437,6 +437,22 @@ class LlmopsAdminApiTests(TestCase):
         self.assertEqual(bad.status_code, 400)
         self.assertEqual(latency.status_code, 400)
 
+    def test_question_search_ignores_case_and_outer_spaces_and_narrows_facets(self):
+        _enable()
+        admin = self.member(self.admin)
+        sample = self._sample()
+        for row in sample:
+            if row["traceId"] == "t2":
+                row["input"] = json.dumps({"messages": [{"content": "LG Twins 선발 알려줘"}]})
+        with patch("llm.service.langfuse_admin.httpx.request", side_effect=_via_request(self._handler(sample))):
+            found = admin.get("/api/admin/llmops/traces/", {"q": "  lg TWINS "})
+            blank = admin.get("/api/admin/llmops/traces/", {"q": "   "})
+        self.assertEqual([row["trace_id"] for row in found.data["results"]], ["t2"])
+        self.assertEqual({row["value"]: row["count"] for row in found.data["facets"]["capability"]}, {"nearby_places": 1})
+        self.assertEqual(blank.data["count"], 3)
+        self.assertFalse(langfuse_admin._matches({"question": None}, {"q": "순위"}))
+        self.assertTrue(langfuse_admin._matches({"question": None}, {"q": " "}))
+
     def test_agents_report_and_agent_filter(self):
         _enable()
         admin = self.member(self.admin)
