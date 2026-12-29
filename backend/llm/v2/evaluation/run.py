@@ -30,8 +30,10 @@ with tracing_context(enabled=False):
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
     from llm.v2.middleware import jev_guidelines as jev
     from llm.v2.middleware.dynamic_tools import DynamicToolMiddleware, CAPABILITY_TOOLS
+    from llm.service import llmops_jev_pick
 
 SEED = Path(__file__).with_name("seed.json")
+PICK_CASES = Path(__file__).with_name("jev_pick.json")
 
 
 def local_only(fn):
@@ -371,6 +373,68 @@ def semantic(rows):
     return results
 
 
+def pick_cases(path=None):
+    """jev-pick 의 가짜 대화. expected(기준 이름)가 비어 있지 않으면 골라야 한다."""
+    rows = json.loads((path or PICK_CASES).read_text())
+    if not rows or len({r['id'] for r in rows}) != len(rows):
+        raise ValueError('Expected unique pick case ids')
+    for row in rows:
+        if (set(row) != {'id', 'question', 'answer', 'capabilities', 'allowed', 'expected'}
+                or not row['question'].strip() or not row['answer'].strip()):
+            raise ValueError('Unexpected pick case')
+        string_list(row['capabilities'], jev.CAPABILITIES)
+        string_list(row['expected'], llmops_jev_pick.CRITERIA)
+    return rows
+
+
+@local_only
+def jev_pick(rows, client):
+    results = []
+    for row in rows:
+        try:
+            timeout(35)
+            reply = llmops_jev_pick.ask(client, row['question'], row['answer'], row['capabilities'], row['allowed'])
+            results.append({'id': row['id'], 'status': 'passed' if bool(reply['reasons']) == bool(row['expected']) else 'failed',
+                            'expected': row['expected'], 'actual': reply['reasons'],
+                            'scores': reply['scores'], 'cost': reply['cost']})
+        except Exception as exc:
+            results.append({'id': row['id'], 'status': 'execution_error', 'error_type': type(exc).__name__,
+                            'expected': row['expected']})
+        finally: signal.alarm(0)
+    return results
+
+
+def pick_rates(results):
+    """고른 비율은 골라야 할 것 중 고른 몫. 잘못 고른 비율은 분모 두 가지(고른 것, 고르면 안 되는 것)를 함께 낸다."""
+    done = [r for r in results if r['status'] != 'execution_error']
+    should = [r for r in done if r['expected']]
+    picked = sum(bool(r['actual']) for r in done)
+    hit = sum(bool(r['actual']) for r in should)
+    wrong = picked - hit
+    rate = lambda part, whole: part / whole if whole else None
+    return {'execution_errors': len(results) - len(done), 'should_pick': len(should), 'picked_of_should': hit,
+            'pick_rate': rate(hit, len(should)), 'picked': picked, 'wrong_picks': wrong,
+            'wrong_of_picked': rate(wrong, picked), 'wrong_of_should_not': rate(wrong, len(done) - len(should))}
+
+
+def pick_report(rows):
+    try:
+        client = jev._client()  # 운영과 같은 분류기
+    except Exception as exc:
+        results, blocked = [], {'status': 'blocked', 'error_type': type(exc).__name__}
+    else:
+        results, blocked = jev_pick(rows, client), {}
+    return {'part': 'jev-pick', **blocked, 'results': results, 'rates': pick_rates(results),
+            'selected_count': len(rows), 'executed_count': len(results)}
+
+
+def save(args, result):
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with args.output.open('x') as output:
+        output.write(json.dumps(sanitize(result), ensure_ascii=False, indent=2))
+    print(f"{args.part}: results saved to {args.output}")
+
+
 def supervisor_state(row):
     from langgraph.graph.message import add_messages
     state = {'messages': [*messages(row), HumanMessage(row['input'])],
@@ -543,7 +607,7 @@ def sanitize(value):
 @local_only
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('part', choices=['offline', 'jev', 'supervisor', 'generate'])
+    parser.add_argument('part', choices=['offline', 'jev', 'supervisor', 'generate', 'jev-pick'])
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--credentials', type=Path)
     parser.add_argument('--dataset', type=Path, help='Separate reviewed dataset; defaults to preserved seed28')
@@ -554,6 +618,16 @@ def main():
     if args.part == 'jev' and args.ids is None:
         parser.error('Live JEV requires an explicit --ids selection, maximum five requests')
     credentials(args.credentials)
+    if args.part == 'jev-pick':
+        rows = pick_cases(args.dataset)
+        if args.ids is not None:
+            ids = set(args.ids.split(','))
+            if not ids <= {r['id'] for r in rows}: parser.error('--ids must name existing pick cases')
+            rows = [r for r in rows if r['id'] in ids]
+        result = pick_report(rows)
+        save(args, result)
+        # 합격선은 미결이라 틀린 판정은 종료 코드에 넣지 않는다.
+        return int(result.get('status') == 'blocked' or result['rates']['execution_errors'] > 0)
     data = dataset(args.dataset)
     rows = [g.additional_metadata for g in data.goldens]
     if args.part == 'supervisor' and any(r['part'] == 'semantic' and 'selected_tools' not in r for r in rows):
@@ -584,10 +658,7 @@ def main():
         result['executed_count'] = len(result.get('results', []))
         if not result['executed_count'] and result.get('status') != 'blocked': result['status'] = 'empty_selection'
     result['dimensions'] = dimension_report(result.get('results', []))
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    with args.output.open('x') as output:
-        output.write(json.dumps(sanitize(result), ensure_ascii=False, indent=2))
-    print(f"{args.part}: results saved to {args.output}")
+    save(args, result)
     return int(result.get('status') in ('blocked', 'generation_error', 'empty_selection') or any(r['status'] != 'passed' for r in result.get('results', [])))
 
 

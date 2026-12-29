@@ -6,13 +6,13 @@ import { ApiError } from "@/lib/api/client";
 import { failText, fmtCost, fmtMs, keyBlocked, load, send, show } from "../api";
 import { Table } from "../ui";
 import { DatasetForm, PURPOSES, SPLITS } from "../dataset-form";
-import { RELEASE_LABELS, VERDICT, releaseLabel, ruleLabel, toolLabel } from "@/lib/tool-labels";
+import { RELEASE_LABELS, VERDICT, jevReasonLabel, releaseLabel, ruleLabel, toolLabel } from "@/lib/tool-labels";
 import shared from "../page.module.css";
 import styles from "./page.module.css";
 
 type Tab = "review" | "datasets" | "experiments" | "judge";
-type Queue = { pending: number; completed: number; total: number; progress: number; results: { id: string; trace_id: string; locked: boolean; locked_by_me: boolean }[]; rules: Record<string, { enabled: boolean; sample_rate: number }> };
-type Item = { id: string; trace_id: string; question: string; answer: string; tools: string[]; latency_ms?: number | null; feedback?: "up" | "down" | null };
+type Queue = { pending: number; completed: number; total: number; progress: number; results: { id: string; trace_id: string; locked: boolean; locked_by_me: boolean }[]; rules: Record<string, { enabled: boolean; sample_rate: number }>; jev_check?: { reviewed: number; missed: number; truncated: boolean } | null };
+type Item = { id: string; trace_id: string; question: string; answer: string; tools: string[]; latency_ms?: number | null; feedback?: "up" | "down" | null; jev?: { reasons: string[]; check: boolean } | null };
 type Verdict = keyof typeof VERDICT;
 type Last = { id: string; title: string; verdict: Verdict; memo: string };
 type Dataset = { name: string };
@@ -45,6 +45,9 @@ const post = <T,>(path: string, body?: unknown) => send<T>(path, "POST", body);
 const claim = (id: string) => post<Item>(`/api/admin/llmops/evals/queue/${encodeURIComponent(id)}/`);
 const review = (id: string, body: { verdict: Verdict; memo: string; change?: boolean }) =>
   post<{ next_id: string | null }>(`/api/admin/llmops/evals/queue/${encodeURIComponent(id)}/review/`, body);
+const release = (id: string) => send(`/api/admin/llmops/evals/queue/${encodeURIComponent(id)}/`, "DELETE");
+// 잠기지 않았거나 내 것인 첫 항목. 건너뛴 항목은 뺀다.
+const openable = (data: Queue, skipped: string[] = []) => data.results.find(row => (!row.locked || row.locked_by_me) && !skipped.includes(row.id));
 const FEEDBACK = { up: "좋아요", down: "아쉬워요" };
 // 대화를 보러 나갔다 와도 남게 메모를 이 탭에 둔다. 읽지 못하거나 깨진 값은 빈 메모다.
 const MEMO_KEY = "kbo-llmops-eval-memo";
@@ -62,6 +65,7 @@ export default function LlmopsEvalsPage() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const saving = useRef(false);
+  const skipped = useRef<string[]>([]); // 이번 검수에서 건너뛴 항목
   const itemRef = useRef<HTMLElement>(null);
   const [busy, setBusy] = useState(false);
   const [queue, setQueue] = useState<Queue | null>(null);
@@ -138,7 +142,7 @@ export default function LlmopsEvalsPage() {
   };
 
   const items = datasetItems?.name === dataset ? datasetItems.rows : null;
-  const claimable = queue?.results.find(row => !row.locked || row.locked_by_me);
+  const claimable = queue && openable(queue);
   // 첫 잠금은 이 클릭에서, 이후는 판정을 저장한 뒤 다음 항목을 자동으로 잠근다. 탭을 열거나 새로고침할 때는 claim을 보내지 않는다.
   const start = async () => {
     // 저장 중에 다른 항목을 열면 늦게 온 저장 응답이 그 항목과 메모를 지운다.
@@ -146,12 +150,20 @@ export default function LlmopsEvalsPage() {
     await act(async () => {
       const data = await load<Queue>("/api/admin/llmops/evals/queue/");
       setQueue(data);
-      const free = data.results.find(row => !row.locked || row.locked_by_me);
+      // 건너뛴 것만 남았을 때 처음부터 다시 연다. 다음 항목 잠금이 실패해도 건너뛴 항목은 다시 열지 않는다.
+      let free = openable(data, skipped.current);
+      if (!free) { skipped.current = []; free = openable(data); }
       // 부르는 사이 다른 탭으로 갔으면 보지 않는 항목을 잠그지 않는다.
       if (free && tabRef.current === "review") setItem(await claim(free.id));
     });
   };
   useEffect(() => { itemRef.current?.focus(); }, [item?.id]);
+
+  // 다음 항목을 연다. 그 사이 다른 탭으로 갔으면 보지 않는 항목을 잠그지 않는다.
+  const openNext = async (id: string | undefined) => {
+    if (tabRef.current !== "review") return;
+    if (id) setItem(await claim(id)); else setNotice("열 수 있는 항목은 모두 건너뛰었어요.");
+  };
 
   const save = async (verdict: Verdict) => {
     if (busy || saving.current || !item) return;
@@ -169,24 +181,45 @@ export default function LlmopsEvalsPage() {
       if (storedMemo().id === item.id) sessionStorage.removeItem(MEMO_KEY);
       setItem(null); setMemo(current => current.id === item.id ? NO_MEMO : current); setChanging(false);
       setLast({ id: item.id, title: (item.question || item.trace_id).slice(0, 30), verdict, memo: text });
-      setQueue(await load<Queue>("/api/admin/llmops/evals/queue/"));
-      // 저장하는 사이 다른 탭으로 갔으면 보지 않는 항목을 잠그지 않는다.
-      if (saved.next_id && tabRef.current === "review") setItem(await claim(saved.next_id));
+      const data = await load<Queue>("/api/admin/llmops/evals/queue/");
+      setQueue(data);
+      if (saved.next_id) await openNext(skipped.current.includes(saved.next_id) ? openable(data, skipped.current)?.id : saved.next_id);
     } catch (cause) { fail(cause); }
     finally { saving.current = false; setBusy(false); }
   };
-  const relock = () => act(async () => {
-    const claimed = await claim(expired).catch(async cause => {
-      // 409는 남이 잠갔거나 끝난 항목이다. 비우고 대기열을 다시 읽는다. 메모는 항목 id에 묶여 남는다.
-      if (cause instanceof ApiError && cause.status === 409) {
-        setItem(null); setExpired("");
-        setQueue(await load<Queue>("/api/admin/llmops/evals/queue/"));
-      }
-      throw cause;
+  // 판정 없이 넘긴다. 내 잠금만 풀고 항목은 대기열에 남는다. 못 풀면 항목과 메모를 그대로 둔다.
+  const skip = async () => {
+    if (busy || saving.current || !item) return;
+    saving.current = true;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      await release(item.id);
+      skipped.current.push(item.id);
+      setItem(null); setExpired("");
+      const data = await load<Queue>("/api/admin/llmops/evals/queue/");
+      setQueue(data);
+      await openNext(openable(data, skipped.current)?.id);
+    } catch (cause) { fail(cause); }
+    finally { saving.current = false; setBusy(false); }
+  };
+  const relock = async () => {
+    // 저장·건너뛰기와 한 번에 하나만 돈다. 겹치면 방금 건너뛴 항목이 다시 잠겨 열린다.
+    if (busy || saving.current) return;
+    saving.current = true;
+    await act(async () => {
+      const claimed = await claim(expired).catch(async cause => {
+        // 409는 남이 잠갔거나 끝난 항목이다. 비우고 대기열을 다시 읽는다. 메모는 항목 id에 묶여 남는다.
+        if (cause instanceof ApiError && cause.status === 409) {
+          setItem(null); setExpired("");
+          setQueue(await load<Queue>("/api/admin/llmops/evals/queue/"));
+        }
+        throw cause;
+      });
+      setItem(claimed); setExpired("");
+      itemRef.current?.focus();
     });
-    setItem(claimed); setExpired("");
-    itemRef.current?.focus();
-  });
+    saving.current = false;
+  };
   // 본인이 끝낸 항목은 잠금 없이 다시 판정한다. 다음 항목으로 넘어가지 않는다.
   const changeVerdict = (verdict: Verdict) => act(async () => {
     if (!last) return;
@@ -228,10 +261,12 @@ export default function LlmopsEvalsPage() {
         <p>검수 진행 {queue.completed}/{queue.total} · 대기 {queue.pending}</p>
         <div className={styles.progress} aria-hidden="true"><span style={{ width: `${Math.round(queue.progress * 100)}%` }} /></div>
       </>}
+      {queue.jev_check && <p className={shared.muted}>무작위 확인 (최근 30일): 검수 {queue.jev_check.reviewed}건 중 놓침 {queue.jev_check.missed}건{queue.jev_check.reviewed > 0 && ` (${Math.round(queue.jev_check.missed / queue.jev_check.reviewed * 100)}%)`}{queue.jev_check.truncated && " (일부만 셌어요)"}</p>}
       {item ? <div className={styles.split} tabIndex={-1} onKeyDown={onShortcut}>
         <section ref={itemRef} tabIndex={-1} aria-label="검수 항목" className={styles.panel}>
           <h2>대화</h2>
           {why && <p><strong>{why}</strong></p>}
+          {item.jev && <p><strong>{item.jev.check ? "무작위 확인 (JEV 미선택)" : `JEV 선별: ${item.jev.reasons.map(jevReasonLabel).join(" · ")}`}</strong></p>}
           <p className={shared.muted}>대화 번호 <Link href={`/admin/llmops?tab=traces&trace_ids=${encodeURIComponent(item.trace_id)}&open=1`}>{item.trace_id}</Link></p>
           <strong>질문</strong><pre className={shared.io}>{item.question || "없음"}</pre>
           <strong>답</strong><pre className={shared.io}>{show(item.answer) || "없음"}</pre>
@@ -243,8 +278,9 @@ export default function LlmopsEvalsPage() {
             <button type="button" disabled={busy} onClick={() => void save("correct")}>1 맞음</button>
             <button type="button" disabled={busy} onClick={() => void save("incorrect")}>2 틀림</button>
             <button type="button" className={shared.danger} disabled={busy} onClick={() => void save("unsafe")}>3 위험</button>
+            <button type="button" disabled={busy} onClick={() => void skip()}>건너뛰기</button>
           </div>
-          {expired === item.id && <div className={styles.row}><button type="button" onClick={() => void relock()}>다시 잠그기</button></div>}
+          {expired === item.id && <div className={styles.row}><button type="button" disabled={busy} onClick={() => void relock()}>다시 잠그기</button></div>}
           <p className={shared.muted}>단축키 1 맞음 · 2 틀림 · 3 위험</p>
           <label>메모<textarea value={memo.id === item.id ? memo.text : ""} onChange={event => writeMemo({ id: item.id, text: event.target.value })} /></label>
           <button type="button" ref={datasetButton} aria-expanded={addingFor === item.trace_id} onClick={() => setAddingFor(addingFor === item.trace_id ? "" : item.trace_id)}>데이터셋에 추가</button>
@@ -258,7 +294,7 @@ export default function LlmopsEvalsPage() {
           <label key={name}><input type="checkbox" checked={rule.enabled} onChange={event => {
             const rules = { ...queue.rules, [name]: { ...rule, enabled: event.target.checked } };
             void post("/api/admin/llmops/evals/rules/", { rules }).then(() => { setQueue({ ...queue, rules }); setNotice("규칙을 저장했어요."); }).catch(fail);
-          }} /> {ruleLabel(name)} {(rule.sample_rate * 100).toFixed(0)}%</label>)}
+          }} /> {ruleLabel(name)} {name === "jev_pick" ? `(미선택 ${(rule.sample_rate * 100).toFixed(0)}% 확인)` : `${(rule.sample_rate * 100).toFixed(0)}%`}</label>)}
       </div>
     </>}
     {tab === "datasets" && <>

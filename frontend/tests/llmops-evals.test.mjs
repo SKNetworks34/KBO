@@ -54,11 +54,12 @@ test("evals review claims nothing and saves nothing before 검수 시작", () =>
 const row = (id, extra) => ({ id, trace_id: `t-${id}`, locked: false, locked_by_me: false, ...extra });
 const queueOf = rows => ({ pending: rows.length, completed: 0, total: rows.length, progress: 0, rules: {}, results: rows });
 const itemOf = id => ({ id, trace_id: `t-${id}`, question: `질문 ${id}`, answer: "답", tools: [], latency_ms: 27100, feedback: "down" });
-function api({ rows = () => [row("a"), row("b")], review = () => ({ next_id: null }), claim = itemOf, datasets = [] } = {}) {
+function api({ rows = () => [row("a"), row("b")], review = () => ({ next_id: null }), claim = itemOf, release = () => ({ released: true }), datasets = [], queue = {} } = {}) {
   return (method, path, body) => {
     const match = /\/queue\/([^/]+)\/(review\/)?$/.exec(path);
+    if (method === "DELETE" && match) return release(match[1]);
     if (method === "POST" && match) return match[2] ? review(match[1], body) : claim(match[1]);
-    if (path.endsWith("/evals/queue/")) return queueOf(rows());
+    if (path.endsWith("/evals/queue/")) return { ...queueOf(rows()), ...queue };
     if (path.endsWith("/evals/datasets/")) return { results: datasets };
     if (path.includes("/evals/experiments/")) return { results: [], enabled: true };
     return { results: [] };
@@ -236,4 +237,155 @@ test("experiments cannot run without an answer dataset", async () => {
   await view.click("실험");
   assert.match(view.text(), /답변용 데이터셋이 없어요\./);
   assert.equal(view.button("실행").props.disabled, true);
+});
+
+const claimed = view => posts(view).filter(call => !call.path.endsWith("/review/")).map(call => call.path.split("/").at(-2));
+
+test("건너뛰기 releases only my lock, saves no verdict and opens the next item without the memo", async () => {
+  const view = await openEvals();
+  await view.click("검수 시작");
+  await view.change(memoBox(view), "A 메모");
+  await view.click("건너뛰기");
+  assert.deepEqual(view.calls.filter(call => call.method === "DELETE").map(call => call.path), ["/api/admin/llmops/evals/queue/a/"]);
+  assert.deepEqual(reviews(view), []);
+  assert.deepEqual(claimed(view), ["a", "b"]);
+  assert.match(view.text(), /질문 b/);
+  assert.equal(memoBox(view).props.value, "");
+  await view.click("1 맞음");
+  assert.deepEqual(reviews(view).at(-1).body, { verdict: "correct", memo: "" });
+});
+
+test("skipped items are not reopened after a verdict; 검수 시작 starts over once only they are left", async () => {
+  let ids = ["a", "b", "c"];
+  const view = await openEvals({
+    rows: () => ids.map(id => row(id)),
+    // 서버는 잠금이 풀린 건너뛴 항목을 다음으로 고른다.
+    review: id => { ids = ids.filter(other => other !== id); return { next_id: ids[0] ?? null }; },
+  });
+  await view.click("검수 시작");
+  await view.click("건너뛰기");
+  await view.click("1 맞음");
+  assert.deepEqual(claimed(view), ["a", "b", "c"]);
+  await view.click("건너뛰기");
+  assert.equal(view.button("1 맞음"), undefined);
+  assert.match(view.text(), /열 수 있는 항목은 모두 건너뛰었어요\./);
+  assert.deepEqual(claimed(view), ["a", "b", "c"]);
+  await view.click("검수 시작");
+  assert.deepEqual(claimed(view), ["a", "b", "c", "a"]);
+  assert.doesNotMatch(view.text(), /모두 건너뛰었어요/);
+});
+
+test("a skip whose lock release fails keeps the item and the memo", async () => {
+  const view = await openEvals({ release: () => Promise.reject(new ApiError("서버 오류예요.", 500)) });
+  await view.click("검수 시작");
+  await view.change(memoBox(view), "A 메모");
+  await view.click("건너뛰기");
+  assert.match(view.text(), /서버 오류예요\./);
+  assert.match(view.text(), /질문 a/);
+  assert.equal(memoBox(view).props.value, "A 메모");
+  assert.deepEqual(claimed(view), ["a"]);
+});
+
+test("skipping blocks a second action, and leaving the review tab meanwhile claims nothing", async () => {
+  const late = deferred();
+  const view = await openEvals({ release: () => late.promise });
+  await view.click("검수 시작");
+  await view.click("건너뛰기");
+  assert.equal(view.button("건너뛰기").props.disabled, true);
+  await shortcut(view, "1");
+  assert.deepEqual(reviews(view), []);
+  await view.click("데이터셋");
+  await view.act(() => late.resolve({ released: true }));
+  assert.deepEqual(claimed(view), ["a"]);
+});
+
+test("skipping an item whose lock expired clears the relock offer", async () => {
+  const view = await openEvals({ review: lock });
+  await view.click("검수 시작");
+  await view.click("1 맞음");
+  assert.ok(view.button("다시 잠그기"));
+  await view.click("건너뛰기");
+  assert.equal(view.button("다시 잠그기"), undefined);
+  assert.match(view.text(), /질문 b/);
+  assert.doesNotMatch(view.text(), /만료되었습니다/);
+});
+
+const opened = async jev => {
+  const view = await openEvals({ claim: id => ({ ...itemOf(id), jev }) });
+  await view.click("검수 시작");
+  return view;
+};
+
+test("a JEV-picked item says why, and a random check is told apart from it", async () => {
+  const picked = await opened({ reasons: ["missing_info", "missing_capability", "unanswered"], check: false });
+  assert.match(picked.text(), /JEV 선별: 답에서 빠진 내용 · 필요한 기능 미선택 · 답하지 못함/);
+  assert.doesNotMatch(picked.text(), /무작위 확인/);
+  const check = await opened({ reasons: [], check: true });
+  assert.match(check.text(), /무작위 확인 \(JEV 미선택\)/);
+  assert.doesNotMatch(check.text(), /JEV 선별/);
+  assert.doesNotMatch((await opened(null)).text(), /JEV/);
+});
+
+test("the JEV rule is shown with its check share and saved with the other rules", async () => {
+  const rules = { error: { enabled: true, sample_rate: 1 }, jev_pick: { enabled: false, sample_rate: 0.1 } };
+  const view = await openEvals({ queue: { rules } });
+  assert.match(view.text(), /JEV 선별 \(미선택 10% 확인\)/);
+  assert.match(view.text(), /오류 100%/);
+  const box = view.find(node => node.type === "input" && node.props.type === "checkbox" && !node.props.checked);
+  await view.change(box, true);
+  assert.deepEqual(posts(view).at(-1), { method: "POST", path: "/api/admin/llmops/evals/rules/", body: { rules: { ...rules, jev_pick: { enabled: true, sample_rate: 0.1 } } } });
+});
+
+test("the review tab counts how many random checks found a miss", async () => {
+  const view = await openEvals({ queue: { jev_check: { reviewed: 5, missed: 1, truncated: false } } });
+  assert.match(view.text(), /무작위 확인 \(최근 30일\): 검수 5건 중 놓침 1건 \(20%\)/);
+  assert.match((await openEvals({ queue: { jev_check: { reviewed: 0, missed: 0, truncated: false } } })).text(), /검수 0건 중 놓침 0건(?! \()/);
+  assert.doesNotMatch(view.text(), /일부만/);
+  const cut = await openEvals({ queue: { jev_check: { reviewed: 5, missed: 1, truncated: true } } });
+  assert.match(cut.text(), /일부만 셌어요/);
+  assert.doesNotMatch((await openEvals({ queue: { jev_check: null } })).text(), /놓침/);
+});
+
+test("다시 잠그기 waits while 건너뛰기 is in flight, so the skipped item is not reopened", async () => {
+  const late = deferred();
+  const view = await openEvals({ review: lock, release: () => late.promise });
+  await view.click("검수 시작");
+  await view.click("1 맞음");
+  const stale = view.button("다시 잠그기"); // 다시 그리기 전에 들어온 클릭
+  await view.click("건너뛰기");
+  assert.equal(view.button("다시 잠그기").props.disabled, true);
+  await view.fire(stale, "onClick", {});
+  await view.act(() => late.resolve({ released: true }));
+  assert.deepEqual(claimed(view), ["a", "b"]);
+  assert.match(view.text(), /질문 b/);
+});
+
+test("다시 잠그기 runs once and holds 건너뛰기 until it answers", async () => {
+  const late = deferred();
+  let hold = false;
+  const view = await openEvals({ review: lock, claim: id => hold ? late.promise : itemOf(id) });
+  await view.click("검수 시작");
+  await view.click("1 맞음");
+  hold = true;
+  const relock = view.button("다시 잠그기"), skip = view.button("건너뛰기");
+  await view.click(relock);
+  assert.equal(view.button("건너뛰기").props.disabled, true);
+  await view.fire(relock, "onClick", {});
+  await view.fire(skip, "onClick", {});
+  assert.deepEqual(claimed(view), ["a", "a"]);
+  assert.deepEqual(view.calls.filter(call => call.method === "DELETE"), []);
+  await view.act(() => late.resolve(itemOf("a")));
+  assert.equal(view.button("건너뛰기").props.disabled, false);
+});
+
+test("검수 시작 after a failed next claim does not reopen the skipped item", async () => {
+  let down = true;
+  const view = await openEvals({ claim: id => id === "b" && down ? Promise.reject(new ApiError("서버 오류예요.", 500)) : itemOf(id) });
+  await view.click("검수 시작");
+  await view.click("건너뛰기");
+  assert.equal(view.button("1 맞음"), undefined);
+  down = false;
+  await view.click("검수 시작");
+  assert.deepEqual(claimed(view), ["a", "b", "b"]);
+  assert.match(view.text(), /질문 b/);
 });

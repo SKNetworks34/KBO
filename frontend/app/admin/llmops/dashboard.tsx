@@ -23,8 +23,8 @@ type TraceRow = {
 type LogRow = { id: string; trace_id: string; name: string; level: string; status_message: string | null; start_time: string; langfuse_url: string };
 type SavedView = { name: string; query: string };
 
-const FILTERS = ["from", "to", "user", "session", "jev_allowed", "capability", "error", "model", "min_latency", "feedback", "prompt", "version", "trace_ids", "agent"] as const;
-const TEXT_FILTERS = ["session", "min_latency", "prompt", "version", "trace_ids"] as const;
+const FILTERS = ["from", "to", "q", "user", "session", "jev_allowed", "capability", "error", "model", "min_latency", "feedback", "prompt", "version", "trace_ids", "agent"] as const;
+const TEXT_FILTERS = ["q", "session", "min_latency", "prompt", "version", "trace_ids"] as const;
 const VIEWS_KEY = "kbo-llmops-trace-views";
 // 기간·답변·질문 종류·오류·평가 밖의 필터는 "필터 더 보기"에 둔다.
 const MORE = ["agent", "model", "min_latency", "session", "prompt", "version", "trace_ids"] as const;
@@ -334,6 +334,7 @@ function LlmopsAdminPage() {
     {(tab === "traces" || tab === "logs") && <div ref={filtersRef} className={tab === "traces" && !filtersOpen ? `${styles.filters} ${styles.filtersFolded}` : styles.filters} hidden={tab === "traces" && opened}>
       {tab === "traces" && <>
         <button type="button" className={styles.filterToggle} aria-expanded={filtersOpen} onClick={() => setFiltersOpen(open => !open)}>필터{activeFilters ? ` (${activeFilters})` : ""}</button>
+        <label>질문 검색 <input type="search" value={drafts.q ?? search.get("q") ?? ""} onChange={event => onText("q", event.target.value)} onBlur={event => commitText("q", event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) commitText("q", event.currentTarget.value); }} /></label>
         <label>답변 <select value={search.get("jev_allowed") || ""} onChange={event => setFilter({ jev_allowed: event.target.value })}>
           <option value="">전체</option>
           <option value="true">허용 ({countOf(facets.jev_allowed, "true") ?? "—"}{truncated ? " 상한 내 표본" : ""})</option>
