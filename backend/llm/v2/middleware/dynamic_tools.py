@@ -1,5 +1,6 @@
 """미들웨어 2: 동적 도구 할당 + 실행 직전 allowlist. 요청 state 만 읽고 캐시된 agent/도구 배열은 바꾸지 않는다."""
 import json
+import os
 
 from langchain.agents.middleware import AgentMiddleware
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
@@ -48,6 +49,12 @@ CAPABILITY_TOOLS = {
 }
 
 
+def stable_prefix() -> bool:
+    """#17 비교용 스위치(기본 꺼짐). 켜면 메인 요청의 도구 정의와 시스템 프롬프트를 질문마다 같게 보내 prompt cache 를 잇는다.
+    측정이 끝나면 한쪽과 함께 지운다."""
+    return os.getenv("PROMPT_CACHE_STABLE_PREFIX", "false").lower() == "true"
+
+
 class DynamicToolMiddleware(AgentMiddleware):
     def __init__(self, role_tools, capability_tools=None, fixed_tools=()):
         super().__init__()
@@ -72,6 +79,9 @@ class DynamicToolMiddleware(AgentMiddleware):
         if self.course_called(request.state):
             allowed = allowed - {"ask_course", "ask_travel_research", "search_documents_tool"}
         tools = [t for t in request.tools if getattr(t, "name", None) in allowed]
+        if self.capability_tools is not None and stable_prefix():  # 메인: 정의는 모두 보내고 쓸 수 있는 이름만 좁힌다
+            return handler(request.override(tool_choice={
+                "type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": t.name} for t in tools]}))
         return handler(request.override(tools=tools))
 
     @staticmethod
