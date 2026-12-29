@@ -16,3 +16,5 @@ class Command(BaseCommand):
         self.stdout.write(
             f"{prefix}candidates {result['unique']} added {result['added']} p95 {result['p95_ms']} truncated {result['truncated']}"
         )
+        if "jev_pick" in result:
+            self.stdout.write("jev_pick " + " ".join(f"{key} {value}" for key, value in result["jev_pick"].items()))

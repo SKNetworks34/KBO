@@ -6,13 +6,13 @@ import { ApiError } from "@/lib/api/client";
 import { failText, fmtCost, fmtMs, keyBlocked, load, send, show } from "../api";
 import { Table } from "../ui";
 import { DatasetForm, PURPOSES, SPLITS } from "../dataset-form";
-import { RELEASE_LABELS, VERDICT, releaseLabel, ruleLabel, toolLabel } from "@/lib/tool-labels";
+import { RELEASE_LABELS, VERDICT, jevReasonLabel, releaseLabel, ruleLabel, toolLabel } from "@/lib/tool-labels";
 import shared from "../page.module.css";
 import styles from "./page.module.css";
 
 type Tab = "review" | "datasets" | "experiments" | "judge";
-type Queue = { pending: number; completed: number; total: number; progress: number; results: { id: string; trace_id: string; locked: boolean; locked_by_me: boolean }[]; rules: Record<string, { enabled: boolean; sample_rate: number }> };
-type Item = { id: string; trace_id: string; question: string; answer: string; tools: string[]; latency_ms?: number | null; feedback?: "up" | "down" | null };
+type Queue = { pending: number; completed: number; total: number; progress: number; results: { id: string; trace_id: string; locked: boolean; locked_by_me: boolean }[]; rules: Record<string, { enabled: boolean; sample_rate: number }>; jev_check?: { reviewed: number; missed: number; truncated: boolean } | null };
+type Item = { id: string; trace_id: string; question: string; answer: string; tools: string[]; latency_ms?: number | null; feedback?: "up" | "down" | null; jev?: { reasons: string[]; check: boolean } | null };
 type Verdict = keyof typeof VERDICT;
 type Last = { id: string; title: string; verdict: Verdict; memo: string };
 type Dataset = { name: string };
@@ -261,10 +261,12 @@ export default function LlmopsEvalsPage() {
         <p>검수 진행 {queue.completed}/{queue.total} · 대기 {queue.pending}</p>
         <div className={styles.progress} aria-hidden="true"><span style={{ width: `${Math.round(queue.progress * 100)}%` }} /></div>
       </>}
+      {queue.jev_check && <p className={shared.muted}>무작위 확인 (최근 30일): 검수 {queue.jev_check.reviewed}건 중 놓침 {queue.jev_check.missed}건{queue.jev_check.reviewed > 0 && ` (${Math.round(queue.jev_check.missed / queue.jev_check.reviewed * 100)}%)`}{queue.jev_check.truncated && " (일부만 셌어요)"}</p>}
       {item ? <div className={styles.split} tabIndex={-1} onKeyDown={onShortcut}>
         <section ref={itemRef} tabIndex={-1} aria-label="검수 항목" className={styles.panel}>
           <h2>대화</h2>
           {why && <p><strong>{why}</strong></p>}
+          {item.jev && <p><strong>{item.jev.check ? "무작위 확인 (JEV 미선택)" : `JEV 선별: ${item.jev.reasons.map(jevReasonLabel).join(" · ")}`}</strong></p>}
           <p className={shared.muted}>대화 번호 <Link href={`/admin/llmops?tab=traces&trace_ids=${encodeURIComponent(item.trace_id)}&open=1`}>{item.trace_id}</Link></p>
           <strong>질문</strong><pre className={shared.io}>{item.question || "없음"}</pre>
           <strong>답</strong><pre className={shared.io}>{show(item.answer) || "없음"}</pre>
@@ -292,7 +294,7 @@ export default function LlmopsEvalsPage() {
           <label key={name}><input type="checkbox" checked={rule.enabled} onChange={event => {
             const rules = { ...queue.rules, [name]: { ...rule, enabled: event.target.checked } };
             void post("/api/admin/llmops/evals/rules/", { rules }).then(() => { setQueue({ ...queue, rules }); setNotice("규칙을 저장했어요."); }).catch(fail);
-          }} /> {ruleLabel(name)} {(rule.sample_rate * 100).toFixed(0)}%</label>)}
+          }} /> {ruleLabel(name)} {name === "jev_pick" ? `(미선택 ${(rule.sample_rate * 100).toFixed(0)}% 확인)` : `${(rule.sample_rate * 100).toFixed(0)}%`}</label>)}
       </div>
     </>}
     {tab === "datasets" && <>
