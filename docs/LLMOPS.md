@@ -231,3 +231,18 @@ generation에는 역할 프롬프트 객체를 `langfuse_prompt` metadata로 넘
 CallbackHandler가 generation 입력(실제 메시지)과 tool 인자·결과를 남긴다. RAG 검색(`club.retrieval.search`, `knowledge.search_kbo_rows`, `knowledge.retrieve_venue`, `place_rag.search`)과 하이라이트 검색(`highlight.search_scenes`, `highlight.search_rag`)은 retriever span에 질의와 문서/장면 id·점수·앞부분을 남긴다. span 출력은 2,000자로 자른다. 회원 이메일·전화는 넣지 않는다. 키가 없으면 span은 no-op이다.
 
 OpenAI 프롬프트 캐시 적중은 기존 CallbackHandler가 `usageDetails`의 `input_cache_read`·`input_cache_creation`으로 넣는다.
+
+### 질문 사이 Prompt Cache 비교(#17)
+
+`PROMPT_CACHE_STABLE_PREFIX=true`면(B) 메인 에이전트가 도구 정의 전체와 고정된 시스템 프롬프트를 보내고, 이번에 쓸 도구는 `allowed_tools`로 제한한다. 시각과 화면 정보는 질문 뒤에 붙는다. 기본은 꺼짐(A, 현재 방식)이다. 효과는 아직 재지 않았고, 잰 뒤 한쪽 코드와 아래 명령을 지운다.
+
+```bash
+docker compose exec -T backend python manage.py prompt_cache_ab                       # 호출 수와 예상 비용만 출력(기본)
+docker compose exec -T backend python manage.py prompt_cache_ab --live --max-usd 0.5  # 실제 모델 호출(비용 발생), 상한에서 멈춤
+docker compose exec -T backend python manage.py prompt_cache_ab --read <실행 이름>     # Langfuse 기록으로 같은 표 출력
+```
+
+- 실행 이름이 Langfuse 세션이고, trace 태그는 `arm:A|B`, `repeat:n`, `scenario:followup|mixed`다. A/B는 명령이 직접 바꾸므로 환경 변수를 넣지 않는다.
+- 비용과 입력 토큰은 LLM 호출만 더한다. JEV 판정과 임베딩은 들어가지 않는다.
+- 도구 정확도와 답변은 `backend/artifacts/chat_eval/<실행 이름>.jsonl`에만 있다.
+- 질문을 연달아 보내므로 캐시가 살아 있을 때의 결과다. 질문이 뜸한 서비스에서는 절감이 더 작을 수 있다.
