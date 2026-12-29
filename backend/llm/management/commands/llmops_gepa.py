@@ -67,18 +67,14 @@ class ProviderDown(Exception):
     """호출이 연속으로 실패해 멈춘다."""
 
 
-class EmptyProposal(Exception):
-    """reflection 응답에 새 문구가 없다."""
-
-
 class Run:
     """실행 한 번의 비용·호출·실패 기록."""
 
     def __init__(self, cap):
-        self.cap = self.limit = cap
+        self.limit = cap
         self.spent = 0.0
         self.calls, self.errors = Counter(), Counter()
-        self.retries = self.failed_items = self.failed_reflections = self.streak = 0
+        self.failed_items = self.failed_reflections = self.streak = 0
         self.capped = False
 
     @property
@@ -163,11 +159,7 @@ def _normalize(text):
 
 def similar(a, b):
     """정규화한 두 질문이 같거나 비슷한가."""
-    if a == b:
-        return True
-    matcher = difflib.SequenceMatcher(None, *sorted((a, b)), autojunk=False)
-    return (matcher.real_quick_ratio() >= SIMILARITY and matcher.quick_ratio() >= SIMILARITY
-            and matcher.ratio() >= SIMILARITY)
+    return difflib.SequenceMatcher(None, *sorted((a, b)), autojunk=False).ratio() >= SIMILARITY
 
 
 def _texts(item):
@@ -184,23 +176,13 @@ def leaks(a, b):
 
 def split_train(items):
     """학습용을 (개선용, 선택용)으로 반씩. 질문이 새는 문항끼리는 한 묶음이라 한쪽에만 간다. 같은 입력이면 같은 결과."""
-    parent = list(range(len(items)))
-
-    def root(i):
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
-        return i
-
-    for i in range(len(items)):
-        for j in range(i):
-            if leaks(items[i], items[j]):
-                parent[root(i)] = root(j)
-    groups = {}
-    for i, item in enumerate(items):
-        groups.setdefault(root(i), []).append(item)
+    groups = []
+    for item in items:  # 새 문항과 새는 묶음들을 그 문항과 한 묶음으로 합친다
+        near = [group for group in groups if any(leaks(item, other) for other in group)]
+        groups = [group for group in groups if group not in near] + [sum(near, [item])]
+    groups = [sorted(group, key=lambda item: item["id"]) for group in groups]
     improve, select = [], []
-    for group in sorted(groups.values(), key=lambda g: hashlib.sha256(min(x["id"] for x in g).encode()).hexdigest()):
+    for group in sorted(groups, key=lambda g: hashlib.sha256(g[0]["id"].encode()).hexdigest()):
         (select if len(select) <= len(improve) else improve).extend(group)
     return improve, select
 
@@ -262,7 +244,7 @@ def jev_estimate(item, instructions):
 
 def predict(item, instructions, run):
     """운영 분류 경로(classify)로 한 문항을 판정한다. 한 번 다시 시도하고 그래도 실패하면 None."""
-    for attempt in (1, 2):
+    for _ in range(2):
         estimate = jev_estimate(item, instructions)
         run.reserve(estimate, "jev")
         meter = usage.Meter()
@@ -271,7 +253,6 @@ def predict(item, instructions, run):
             decision = jev.classify(item["question"], item["history"], capability_instructions=instructions)
         except Exception as exc:
             run.fail(exc)
-            run.retries += attempt == 1
             continue
         finally:
             usage._meter.reset(token)
@@ -314,7 +295,7 @@ def _reflector(client, run):
         text = reply.text
         # 추론이 출력 상한을 다 쓰면 빈 답이 온다. GEPA 는 빈 문구도 후보로 받으므로 실패로 센다
         if not InstructionProposalSignature.output_extractor(text)["new_instruction"]:
-            empty = EmptyProposal()
+            empty = ValueError("reflection 응답에 새 문구가 없어요")
             run.failed_reflections += 1
             run.fail(empty)
             raise empty
@@ -602,7 +583,7 @@ class Command(BaseCommand):
             ("cost_cap", "비용 상한에 닿아 다 하지 못했어요.") if run.capped else
             ("partial_failure", "일부 호출이 실패했어요.") if run.failed_items or run.failed_reflections else
             ("ok", "") if changed else ("no_change", ""))
-        report.update(cost={"spent_usd": round(run.spent, 6), "cap_usd": cap}, calls=run.calls, retries=run.retries,
+        report.update(cost={"spent_usd": round(run.spent, 6), "cap_usd": cap}, calls=run.calls,
                       failed_items=run.failed_items, failed_reflections=run.failed_reflections, errors=run.errors)
         _write_json(output, report)
         if answers and not options["input"]:  # 파일 문항은 Langfuse 데이터셋에 없어 연결할 곳이 없다
