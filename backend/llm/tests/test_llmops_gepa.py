@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from django.core.management import CommandError, call_command
 from django.test import SimpleTestCase
+from langchain_core.messages import AIMessage
 
 from llm.management.commands import llmops_gepa as cmd
 from llm.v2.middleware import jev_guidelines as jev
@@ -51,7 +52,9 @@ class FakeReflector:
         self.prompts.append(prompt)
         if self.fail(len(self.prompts)):
             raise ConnectionError("sk-provider-echo")
-        return SimpleNamespace(text=self.text, usage_metadata={"input_tokens": 100, "output_tokens": 100})
+        # Responses API 처럼 블록 목록인 실제 메시지를 돌려줘 운영 코드의 .text 접근까지 시험한다
+        return AIMessage(content=[{"type": "reasoning", "summary": []}, {"type": "text", "text": self.text}],
+                         usage_metadata={"input_tokens": 100, "output_tokens": 100, "total_tokens": 200})
 
 
 class FakeLangfuse:
