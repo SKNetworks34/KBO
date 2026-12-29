@@ -54,12 +54,12 @@ test("evals review claims nothing and saves nothing before 검수 시작", () =>
 const row = (id, extra) => ({ id, trace_id: `t-${id}`, locked: false, locked_by_me: false, ...extra });
 const queueOf = rows => ({ pending: rows.length, completed: 0, total: rows.length, progress: 0, rules: {}, results: rows });
 const itemOf = id => ({ id, trace_id: `t-${id}`, question: `질문 ${id}`, answer: "답", tools: [], latency_ms: 27100, feedback: "down" });
-function api({ rows = () => [row("a"), row("b")], review = () => ({ next_id: null }), claim = itemOf, release = () => ({ released: true }), datasets = [] } = {}) {
+function api({ rows = () => [row("a"), row("b")], review = () => ({ next_id: null }), claim = itemOf, release = () => ({ released: true }), datasets = [], queue = {} } = {}) {
   return (method, path, body) => {
     const match = /\/queue\/([^/]+)\/(review\/)?$/.exec(path);
     if (method === "DELETE" && match) return release(match[1]);
     if (method === "POST" && match) return match[2] ? review(match[1], body) : claim(match[1]);
-    if (path.endsWith("/evals/queue/")) return queueOf(rows());
+    if (path.endsWith("/evals/queue/")) return { ...queueOf(rows()), ...queue };
     if (path.endsWith("/evals/datasets/")) return { results: datasets };
     if (path.includes("/evals/experiments/")) return { results: [], enabled: true };
     return { results: [] };
@@ -308,4 +308,40 @@ test("skipping an item whose lock expired clears the relock offer", async () => 
   assert.equal(view.button("다시 잠그기"), undefined);
   assert.match(view.text(), /질문 b/);
   assert.doesNotMatch(view.text(), /만료되었습니다/);
+});
+
+const opened = async jev => {
+  const view = await openEvals({ claim: id => ({ ...itemOf(id), jev }) });
+  await view.click("검수 시작");
+  return view;
+};
+
+test("a JEV-picked item says why, and a random check is told apart from it", async () => {
+  const picked = await opened({ reasons: ["missing_info", "missing_capability", "unanswered"], check: false });
+  assert.match(picked.text(), /JEV 선별: 답에서 빠진 내용 · 필요한 기능 미선택 · 답하지 못함/);
+  assert.doesNotMatch(picked.text(), /무작위 확인/);
+  const check = await opened({ reasons: [], check: true });
+  assert.match(check.text(), /무작위 확인 \(JEV 미선택\)/);
+  assert.doesNotMatch(check.text(), /JEV 선별/);
+  assert.doesNotMatch((await opened(null)).text(), /JEV/);
+});
+
+test("the JEV rule is shown with its check share and saved with the other rules", async () => {
+  const rules = { error: { enabled: true, sample_rate: 1 }, jev_pick: { enabled: false, sample_rate: 0.1 } };
+  const view = await openEvals({ queue: { rules } });
+  assert.match(view.text(), /JEV 선별 \(미선택 10% 확인\)/);
+  assert.match(view.text(), /오류 100%/);
+  const box = view.find(node => node.type === "input" && node.props.type === "checkbox" && !node.props.checked);
+  await view.change(box, true);
+  assert.deepEqual(posts(view).at(-1), { method: "POST", path: "/api/admin/llmops/evals/rules/", body: { rules: { ...rules, jev_pick: { enabled: true, sample_rate: 0.1 } } } });
+});
+
+test("the review tab counts how many random checks found a miss", async () => {
+  const view = await openEvals({ queue: { jev_check: { reviewed: 5, missed: 1, truncated: false } } });
+  assert.match(view.text(), /무작위 확인 \(최근 30일\): 검수 5건 중 놓침 1건 \(20%\)/);
+  assert.match((await openEvals({ queue: { jev_check: { reviewed: 0, missed: 0, truncated: false } } })).text(), /검수 0건 중 놓침 0건(?! \()/);
+  assert.doesNotMatch(view.text(), /일부만/);
+  const cut = await openEvals({ queue: { jev_check: { reviewed: 5, missed: 1, truncated: true } } });
+  assert.match(cut.text(), /일부만 셌어요/);
+  assert.doesNotMatch((await openEvals({ queue: { jev_check: null } })).text(), /놓침/);
 });
