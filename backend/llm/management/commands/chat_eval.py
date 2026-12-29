@@ -35,8 +35,9 @@ def norm(text):
     return re.sub(r"\s+", "", text or "").lower()
 
 
-def run_turn(graph, history, question):
-    """그래프 1턴 실행. 메인·하위 에이전트의 도구 호출과 결과(앞부분), 최종 답, 영상 카드, 판정을 모은다."""
+def run_turn(graph, history, question, context=None, config=None):
+    """그래프 1턴 실행. 메인·하위 에이전트의 도구 호출과 결과(앞부분), 최종 답, 영상 카드, 판정을 모은다.
+    first_usage 는 메인의 첫 모델 호출 토큰이다."""
     from langchain_core.callbacks import get_usage_metadata_callback
     from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
     from llm.v2.agent.chat_ui import highlight_videos
@@ -44,7 +45,8 @@ def run_turn(graph, history, question):
     calls, results, main_messages, answer, decision = [], [], [], "", None
     started = time.monotonic()
     with get_usage_metadata_callback() as usage:
-        stream = graph.stream({"messages": [*history, human]}, stream_mode="updates", subgraphs=True)
+        stream = graph.stream({"messages": [*history, human], **({"context": context} if context else {})}, config=config,
+                              stream_mode="updates", subgraphs=True)
         for ns, data in stream:
             for update in (data or {}).values():
                 if not isinstance(update, dict):
@@ -64,6 +66,7 @@ def run_turn(graph, history, question):
     return {"question": question, "answer": answer, "tool_calls": calls, "tool_results": results,
             "videos": highlight_videos(main_messages), "decision": decision,
             "latency_s": round(time.monotonic() - started, 2),
+            "first_usage": next((m.usage_metadata for m in main_messages if isinstance(m, AIMessage) and m.usage_metadata), None),
             "usage": {model: dict(u) for model, u in usage.usage_metadata.items()}}, [human, AIMessage(answer)]
 
 
