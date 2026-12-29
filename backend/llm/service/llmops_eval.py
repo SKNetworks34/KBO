@@ -298,6 +298,13 @@ def open_item(item_id, user):
     }
 
 
+def release_lock(item_id, user):
+    """건너뛸 때 내 잠금만 푼다. 잠금이 없거나 남의 것이면 아무것도 하지 않는다."""
+    _check_item_id(item_id)
+    count, _ = LlmopsReviewLock.objects.filter(item_id=item_id, reviewer=reviewer_hash(user)).delete()
+    return {"released": bool(count)}
+
+
 def submit_review(item_id, user, verdict, memo="", change=False):
     """잠금을 쥔 관리자가 판정한다. change 는 판정한 본인이 완료한 항목의 판정을 바꿀 때(잠금 없음)."""
     if verdict not in VERDICTS:
