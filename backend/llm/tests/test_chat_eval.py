@@ -130,7 +130,8 @@ class PromptCacheAbTest(SimpleTestCase):
         def fake_turn(graph, history, question, context, config):
             asked.append({"arm": "B" if stable_prefix() else "A", "question": question, "context": context,
                           "history": [m.content for m in history], **config.get("metadata", {})})
-            result = {"answer": "답", "videos": [], "tool_calls": [{"name": "get_games", "args": {}, "depth": 0}], "latency_s": 2.0,
+            result = {"answer": "답", "videos": [], "tool_calls": [{"name": "get_games", "args": {}, "depth": 0, "id": "t"}], "latency_s": 2.0,
+                      "tool_results": [],
                       "usage": {"gpt-6-luna": {"input_tokens": 10_000, "output_tokens": 1_000,
                                                "input_token_details": {"cache_read": 6_000, "cache_creation": 3_000}}},
                       "first_usage": {"input_token_details": {"cache_read": 4_000}}}
@@ -155,8 +156,40 @@ class PromptCacheAbTest(SimpleTestCase):
     def test_default_is_a_dry_run(self):
         out, asked, saved = self.run_command()
         self.assertEqual((asked, saved), ([], []))
-        for text in ("질문 72개", "LLM 약 189회", "JEV 72회", "dry-run"):
+        # LLM·JEV 어림 $0.395 에 코스 내부 호출 6문항 x $0.002 를 더한다
+        for text in ("질문 72개", "LLM 약 189회", "JEV 72회", "예상 비용 약 $0.41", "마지막 질문과 하위 에이전트 호출만큼 넘을 수 있다", "dry-run"):
             self.assertIn(text, out)
+        self.assertNotIn("최대", out)
+
+    def test_rejected_or_failed_calls_are_not_counted_as_correct(self):
+        class Graph:
+            def stream(self, graph_input, **kwargs):
+                yield (), {"model": {"messages": [AIMessage("", tool_calls=[
+                    {"name": "get_games", "args": {}, "id": "a"}, {"name": "get_weather", "args": {}, "id": "b"}])]}}
+                yield (), {"tools": {"messages": [
+                    ToolMessage("허용되지 않은 도구입니다: get_games", name="get_games", tool_call_id="a", status="error"),
+                    ToolMessage("맑음", name="get_weather", tool_call_id="b")]}}
+                yield (), {"model": {"messages": [AIMessage("답")]}}
+
+        turn, _ = chat_eval.run_turn(Graph(), [], "q")
+        row = prompt_cache_ab.measured(turn, [["get_games"], ["get_weather"]])
+        self.assertEqual([(t["name"], t["status"]) for t in row["tools"]], [("get_games", "error"), ("get_weather", "success")])
+        self.assertEqual((row["fails"], row["tool_ok"]), (["필요 도구 미호출: get_games"], False))
+        self.assertEqual(chat_eval.grade({"tools_all": [["get_games"]]}, turn), [])  # 기존 chat_eval 채점은 그대로
+
+    def test_table_counts_rejected_calls_and_shows_the_course_question_apart(self):
+        rejected = [{"id": "t", "name": "get_games", "status": "error"}]
+        out, _, _ = self.run_command(turn=lambda n: {"tool_results": rejected}, live=True, repeat=1, max_usd=5)
+        self.assertIn("| 이어지는 질문 | A | 합계 | 6 | 0 | 0.006210 | 60,000 | 24,000 | 6 | 2.0 | 0/6 | 6 |", out)
+        self.assertIn("| 서로 다른 기능 | A | 합계 | 5 |", out)
+        self.assertIn("| 코스 | A | 합계 | 1 |", out)
+
+    def test_reserves_at_least_the_largest_question_cost_seen(self):
+        # 질문 하나에 $0.0212 를 쓰면 다음 예약액은 추정 최대($0.0138)가 아니라 그 값이다
+        costly = {"usage": {"gpt-6-luna": {"input_tokens": 10_000, "output_tokens": 40_000}}}
+        out, asked, _ = self.run_command(turn=lambda n: costly, live=True, max_usd=0.06)
+        self.assertEqual(len(asked), 2)
+        self.assertIn("CommandError: 비용 상한", out)
 
     def test_live_alternates_arms_with_the_same_questions(self):
         out, asked, saved = self.run_command(live=True, repeat=2, run="kbo-test", max_usd=5)
@@ -194,7 +227,8 @@ class PromptCacheAbTest(SimpleTestCase):
         self.assertEqual([row.get("error", "")[:12] for row in saved[1:4]], ["TimeoutError", "ValueError: ", ""])
         self.assertFalse(any("cost_usd" in row for row in saved[1:3]))
         self.assertEqual(asked[1]["history"], [])  # 실패한 질문은 다음 질문의 대화에 넣지 않는다
-        self.assertIn("| 이어지는 질문 | A | 합계 | 6 | 2 |", out)
+        # 실패한 두 질문의 비용·토큰은 0 이 아니라 모름이다
+        self.assertIn("| 이어지는 질문 | A | 합계 | 6 | 2 | 0.004140 (+모름 2) | 40,000 (+모름 2) |", out)
         # 비용을 모르는 두 질문을 최대로 세므로 모두 성공했을 때(0.0148)와 달리 상한에 걸린다
         self.assertIn(f"CommandError: 비용 상한 $0.05에서 멈췄다: {len(asked)}/24개 실행", out)
         self.assertLess(len(asked), 12)
@@ -208,7 +242,8 @@ class PromptCacheAbTest(SimpleTestCase):
                        usageDetails={"input": 1_000, "input_cache_read": cached, "output": 10}, **extra)
 
         roots = [row("t1", "r1", 0, 9, type="CHAIN", tags=["chain:v2", "arm:A", "repeat:1", "scenario:mixed"]),
-                 row("t2", "r2", 10, 14, type="CHAIN", tags=["chain:v2", "arm:B", "repeat:1", "scenario:mixed"], level="ERROR")]
+                 row("t2", "r2", 10, 14, type="CHAIN", tags=["chain:v2", "arm:B", "repeat:1", "scenario:mixed"], level="ERROR"),
+                 row("t3", "r3", 20, 21, type="CHAIN", tags=["chain:v2", "arm:B", "repeat:1", "scenario:mixed"], level="ERROR")]
         calls = [call("t1", "g2", 4, 9_000, 0.002), call("t1", "g1", 1, 500, 0.001), call("t2", "g3", 11, 7_000, 0.004),
                  call("t1", "g0", 0, 1, 0.001, metadata={"parent_id": "하위 에이전트"})]
         out = io.StringIO()
@@ -217,7 +252,8 @@ class PromptCacheAbTest(SimpleTestCase):
             call_command("prompt_cache_ab", read="kbo-test", stdout=out)
             self.assertEqual({c.args[2]["sessionId"] for c in observations.call_args_list}, {"kbo-test"})
             self.assertIn("| 서로 다른 기능 | A | 합계 | 1 | 0 | 0.004000 | 12,501 | 500 | 1 | 9.0 | - |", out.getvalue())
-            self.assertIn("| 서로 다른 기능 | B | 합계 | 1 | 1 |", out.getvalue())
+            # 실패한 질문도 기록된 비용·토큰은 더하고, 기록이 없는 질문은 모름으로 센다
+            self.assertIn("| 서로 다른 기능 | B | 합계 | 2 | 2 | 0.004000 (+모름 1) | 8,000 (+모름 1) |", out.getvalue())
             observations.side_effect = lambda *args, **kwargs: ([], False)
             with self.assertRaisesMessage(CommandError, "기록이 없다"):
                 call_command("prompt_cache_ab", read="none", stdout=out)

@@ -238,11 +238,12 @@ OpenAI 프롬프트 캐시 적중은 기존 CallbackHandler가 `usageDetails`의
 
 ```bash
 docker compose exec -T backend python manage.py prompt_cache_ab                       # 호출 수와 예상 비용만 출력(기본)
-docker compose exec -T backend python manage.py prompt_cache_ab --live --max-usd 0.5  # 실제 모델 호출(비용 발생), 상한에서 멈춤
+docker compose exec -T backend python manage.py prompt_cache_ab --live --max-usd 0.5  # 실제 모델 호출(비용 발생), 어림 상한에서 멈춤
 docker compose exec -T backend python manage.py prompt_cache_ab --read <실행 이름>     # Langfuse 기록으로 같은 표 출력
 ```
 
-- 실행 이름이 Langfuse 세션이고, trace 태그는 `arm:A|B`, `repeat:n`, `scenario:followup|mixed`다. A/B는 명령이 직접 바꾸므로 환경 변수를 넣지 않는다.
-- 비용과 입력 토큰은 LLM 호출만 더한다. JEV 판정과 임베딩은 들어가지 않는다.
-- 도구 정확도와 답변은 `backend/artifacts/chat_eval/<실행 이름>.jsonl`에만 있다.
+- 실행 이름이 Langfuse 세션이고, trace 태그는 `arm:A|B`, `repeat:n`, `scenario:followup|mixed|course`다. A/B는 명령이 직접 바꾸므로 환경 변수를 넣지 않는다. 코스 문항은 장소 판정 캐시 비용이 먼저 도는 방식에만 들 수 있어 `course`로 따로 본다.
+- 비용과 입력 토큰은 LLM 호출만 더한다. JEV 판정과 임베딩은 들어가지 않는다. 실패한 질문은 기록된 값이 있으면 더하고, 없으면 0이 아니라 "모름"으로 표시한다.
+- `--max-usd`는 하드 캡이 아닌 어림 상한이다. 쓴 금액에 다음 질문의 예약액(추정 최대와 지금까지 질문 하나에 쓴 최대 중 큰 값)을 더해 넘으면 멈추며, 마지막 질문과 하위 에이전트 호출만큼 넘을 수 있다.
+- 도구 정확도는 실행 직후 표와 `backend/artifacts/chat_eval/<실행 이름>.jsonl`에 있고 `--read` 표에는 없다. 거절되거나 오류로 끝난 도구 호출은 정확도에서 빼고 따로 센다. 답변과 호출별 상태는 이 파일에만 있다.
 - 질문을 연달아 보내므로 캐시가 살아 있을 때의 결과다. 질문이 뜸한 서비스에서는 절감이 더 작을 수 있다.

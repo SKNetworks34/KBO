@@ -55,12 +55,12 @@ def run_turn(graph, history, question, context=None, config=None):
                     decision = update["decision"]
                 for message in update.get("messages") or ():
                     if isinstance(message, AIMessage) and message.tool_calls:
-                        calls += [{"name": c["name"], "args": c.get("args"), "depth": len(ns)} for c in message.tool_calls]
+                        calls += [{"name": c["name"], "args": c.get("args"), "depth": len(ns), "id": c["id"]} for c in message.tool_calls]
                     elif isinstance(message, AIMessage) and not ns:
                         answer = str(message.text)
                     elif isinstance(message, ToolMessage):
                         results.append({"name": message.name, "status": message.status, "depth": len(ns),
-                                        "content": str(message.content)[:3000]})
+                                        "id": message.tool_call_id, "content": str(message.content)[:3000]})
                     if not ns:
                         main_messages.append(message)
     return {"question": question, "answer": answer, "tool_calls": calls, "tool_results": results,
