@@ -29,14 +29,15 @@ class EvaluationTest(unittest.TestCase):
         verdict = {r['question']: bool(r['expected']) != (r['id'] in wrong) for r in rows}
 
         class Fake:
-            def __init__(self, **kwargs): pass
             def invoke(self, payload):
                 asked = payload['state'].split('\n')[1]
                 return evaluation.NS(nouls={name: evaluation.NS(noul=1.0 if verdict[asked] and name == 'unanswered' else 0.0)
                                             for name in payload['questions']},
                                      usage=evaluation.NS(input_tokens=1000, output_tokens=0))
 
-        with TemporaryDirectory() as tmp, patch('langchain_typesafe.TypeSafeClassifier', Fake), \
+        # 운영의 jev._client() 를 그대로 쓴다. 분류기를 따로 조립하면 여기서 실패한다.
+        with TemporaryDirectory() as tmp, patch.object(evaluation.jev, '_client', return_value=Fake()), \
+                patch('langchain_typesafe.TypeSafeClassifier', side_effect=AssertionError('built a second client')), \
                 patch.dict(os.environ, {'OPENROUTER_API_KEY': 'fake-test-key'}):
             output = Path(tmp) / 'pick.json'
             with patch.object(sys, 'argv', ['run.py', 'jev-pick', '--output', str(output)]):
@@ -55,6 +56,7 @@ class EvaluationTest(unittest.TestCase):
     def test_jev_pick_without_a_key_is_blocked_and_errors_are_not_picks(self):
         with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=False):
             os.environ.pop('OPENROUTER_API_KEY', None)
+            evaluation.jev._client.cache_clear()  # 앞선 테스트가 만든 클라이언트를 쓰지 않는다
             output = Path(tmp) / 'pick.json'
             with patch.object(sys, 'argv', ['run.py', 'jev-pick', '--ids', 'hello', '--output', str(output)]):
                 self.assertEqual(evaluation.main(), 1)

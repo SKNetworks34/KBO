@@ -419,9 +419,7 @@ def pick_rates(results):
 
 def pick_report(rows):
     try:
-        from langchain_typesafe import TypeSafeClassifier
-        client = TypeSafeClassifier(base_url='https://openrouter.ai/api', api_key=os.environ['OPENROUTER_API_KEY'],
-                                    model='jev-1.13', timeout=25)
+        client = jev._client()  # 운영과 같은 분류기
     except Exception as exc:
         results, blocked = [], {'status': 'blocked', 'error_type': type(exc).__name__}
     else:
