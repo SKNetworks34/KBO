@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { test } from "node:test";
 import ts from "typescript";
@@ -13,6 +13,17 @@ test("llmops layout links overview agents traces logs evals ops prompts", () => 
   for (const href of ["/admin/llmops", "/admin/llmops?tab=agents", "/admin/llmops?tab=classifier", "/admin/llmops?tab=traces", "/admin/llmops?tab=logs", "/admin/llmops/evals", "/admin/llmops/ops", "/admin/llmops/prompts"]) {
     assert.match(layout, new RegExp(href.replace(/[?]/g, "\\?")));
   }
+});
+
+test("llmops CSS writes colors only in variable definitions and defines every --llm- color it uses", () => {
+  const dir = new URL("../app/admin/llmops/", import.meta.url);
+  const css = readdirSync(dir, { recursive: true }).filter(name => name.endsWith(".css"))
+    .map(name => readFileSync(new URL(name, dir), "utf8").replace(/\/\*[\s\S]*?\*\//g, "")).join("\n");
+  const declarations = [...css.matchAll(/\{([^{}]*)\}/g)].flatMap(rule => rule[1].split(";")).map(line => line.trim()).filter(line => line && !line.startsWith("--"));
+  const color = /#[0-9a-f]{3,8}\b|\b(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\(|(?<![\w-])(?:white|black|red|green|blue|gray|grey|orange|yellow|purple|pink|brown|navy|teal|silver)(?![\w-])/i;
+  assert.deepEqual(declarations.filter(line => color.test(line)), []);
+  const defined = new Set([...css.matchAll(/(--llm-[\w-]+)\s*:/g)].map(match => match[1]));
+  assert.deepEqual([...css.matchAll(/var\((--llm-[\w-]+)/g)].map(match => match[1]).filter(name => !defined.has(name)), []);
 });
 
 test("trace explorer keeps list, url filters, saved views, keyboard, and detail modes", () => {
@@ -397,6 +408,31 @@ test("changing filters or closing the conversation removes open=1 from the addre
     await change(again);
     assert.doesNotMatch(again.url, /open=/);
   }
+});
+
+test("question search sits with the main filters, waits for Hangul composition, and is cleared and saved like the others", async () => {
+  const screen = await board(() => listPage([traceRow("t1")]));
+  const box = () => field(screen, "질문 검색", "input");
+  const q = url => new URL(url, "http://test").searchParams.get("q");
+  assert.equal(box().props.type, "search");
+  assert.equal(within(screen.find(node => node.type === "details"), node => node.props.type === "search"), undefined);
+  // 한글 조합 중 Enter는 확정하지 않는다.
+  await screen.fire(box(), "onKeyDown", { key: "Enter", nativeEvent: { isComposing: true }, currentTarget: { value: "순" } });
+  assert.equal(q(screen.url), null);
+  await screen.fire(box(), "onKeyDown", { key: "Enter", nativeEvent: { isComposing: false }, currentTarget: { value: "순위" } });
+  assert.equal(q(listCalls(screen).at(-1).path), "순위");
+  await screen.change(box(), "lg");
+  await screen.flushTimers();
+  assert.equal(q(screen.url), "lg");
+  assert.ok(screen.button("필터 (1)"));
+  await screen.change(field(screen, "보기 이름", "input"), "팀");
+  await screen.click("보기 저장");
+  await screen.click("필터 지우기");
+  assert.equal(q(screen.url), null);
+  assert.equal(box().props.value, "");
+  await screen.change(field(screen, "저장된 보기", "select"), "팀");
+  assert.equal(q(screen.url), "lg");
+  assert.equal(box().props.value, "lg");
 });
 
 test("one user's conversations are filtered by the address only, latency in seconds", async () => {

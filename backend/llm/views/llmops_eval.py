@@ -11,6 +11,9 @@ class LlmopsEvalQueueItemView(LlmopsAdminView):
     def post(self, request, item_id):
         return self.handle(lambda: llmops_eval.open_item(item_id, request.user))
 
+    def delete(self, request, item_id):
+        return self.handle(lambda: llmops_eval.release_lock(item_id, request.user))
+
 
 class LlmopsEvalReviewView(LlmopsAdminView):
     def post(self, request, item_id):
