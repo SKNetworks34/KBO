@@ -367,7 +367,8 @@ def _clip(value):
     return text[:IO_LIMIT], True
 
 
-def _preview(raw):
+def _question_text(raw):
+    """단계 input 에서 질문 글을 자르지 않고 꺼낸다."""
     if raw is None:
         return ""
     value = raw
@@ -375,21 +376,21 @@ def _preview(raw):
         try:
             value = json.loads(raw)
         except ValueError:
-            return raw[:120]
+            return raw
     if isinstance(value, dict):
         messages = value.get("messages")
         if isinstance(messages, list) and messages:
             humans = [m for m in messages if isinstance(m, dict) and (m.get("type") == "human" or m.get("role") == "user")]
             current = humans[-1] if humans else messages[-1]
             if isinstance(current, dict) and isinstance(current.get("content"), str):
-                return current["content"][:120]
+                return current["content"]
         for key in ("content", "question", "input"):
             if isinstance(value.get(key), str):
-                return value[key][:120]
-        return json.dumps(value, ensure_ascii=False)[:120]
+                return value[key]
+        return json.dumps(value, ensure_ascii=False)
     if isinstance(value, list) and value:
-        return _preview(value[0])
-    return str(value)[:120]
+        return _question_text(value[0])
+    return str(value)
 
 
 def _meta(row):
@@ -637,7 +638,8 @@ def conversation(trace_id):
     }
 
 
-def group_traces(rows, feedback=None):
+def group_traces(rows, feedback=None, full_questions=None):
+    """행의 question 은 앞 120자다. full_questions(dict)를 주면 검색용 전문을 trace_id 별로 따로 담는다."""
     grouped = defaultdict(list)
     for row in rows:
         tid = row.get("traceId")
@@ -677,17 +679,19 @@ def group_traces(rows, feedback=None):
             if _row_course_direct(row):
                 course_direct = True
         graphs = _graphs(items)
-        question = _preview(graphs[0].get("input")) if graphs else ""
+        question = _question_text(graphs[0].get("input")) if graphs else ""
         if not question:
             roots = [r for r in items if not r.get("parentObservationId")]
             for row in roots + items:
-                question = _preview(row.get("input"))
+                question = _question_text(row.get("input"))
                 if question:
                     break
+        if full_questions is not None:
+            full_questions[tid] = question
         traces.append({
             "trace_id": tid,
             "start_time": items[0].get("startTime") if not start else _iso(start),
-            "question": question,
+            "question": question[:120],
             "latency_ms": _ms(start, end),
             "tokens": int(usage["total"]),
             "input_tokens": int(usage["input"]),
@@ -1064,7 +1068,7 @@ def _min_latency(params):
     return value
 
 
-def _matches(trace, params, skip=None):
+def _matches(trace, params, skip=None, full_questions=None):
     skip = skip or set()
     if "level" not in skip:
         level = (params.get("level") or "").upper()
@@ -1134,7 +1138,8 @@ def _matches(trace, params, skip=None):
         if wanted_ids and trace.get("trace_id") not in wanted_ids:
             return False
     needle = (params.get("q") or "").strip().casefold()
-    if needle and needle not in (trace.get("question") or "").casefold():
+    question = (full_questions or {}).get(trace.get("trace_id")) or trace.get("question") or ""
+    if needle and needle not in question.casefold():
         return False
     return True
 
@@ -1149,9 +1154,9 @@ def _count_map(values):
     return [{"value": key, "count": counts[key]} for key in sorted(counts, key=lambda item: (-counts[item], item))]
 
 
-def _facets(traces, params):
+def _facets(traces, params, full_questions=None):
     def subset(skip):
-        return [trace for trace in traces if _matches(trace, params, skip)]
+        return [trace for trace in traces if _matches(trace, params, skip, full_questions)]
     jev = subset({"jev_allowed"})
     caps = subset({"capability"})
     models = subset({"model"})
@@ -1192,9 +1197,10 @@ def list_traces(params):
     obs, truncated = observations(start, end, extra, fields=LIST_FIELDS)
     truncated = _attach_root_io(obs, start, end, extra) or truncated
     score_rows, score_trunc = scores(start, end)
-    traces = group_traces(obs, _feedback_map(score_rows))
-    facets = _facets(traces, params)
-    traces = [trace for trace in traces if _matches(trace, params)]
+    full_questions = {}  # 검색에만 쓴다. 응답에는 싣지 않는다.
+    traces = group_traces(obs, _feedback_map(score_rows), full_questions)
+    facets = _facets(traces, params, full_questions)
+    traces = [trace for trace in traces if _matches(trace, params, full_questions=full_questions)]
     offset = _offset(params)
     page = traces[offset:offset + LIST_PAGE]
     # 라벨은 대화보다 늦게 붙으므로 기간 끝(to)으로 자르지 않는다.
