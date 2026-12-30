@@ -20,7 +20,7 @@ class Decision(TypedDict):
 class V2AgentState(AgentState):
     course_memory: NotRequired[dict]  # 완료된 턴의 서버 체크포인트에서만 복원
     decision: NotRequired[Decision]
-    turn_time: NotRequired[str]  # invocation 시작에 정한 한국 시각 (시스템 프롬프트용)
+    turn_time: NotRequired[str]  # invocation 시작에 정한 한국 시각 (모델에 주는 시각 안내용)
     tool_group_ids: NotRequired[list[str]]
     attachment_session_id: NotRequired[str]
     attachment_window_start: NotRequired[str]
