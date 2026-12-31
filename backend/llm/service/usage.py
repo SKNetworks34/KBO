@@ -58,7 +58,7 @@ def period_for(member, now=None):
 
 
 def _limit(member):
-    return _conf("USAGE_MEMBER_MONTHLY_TOKENS", 999_999_000) if member else _conf("USAGE_GUEST_TOKENS", 500_000)
+    return _conf("USAGE_MEMBER_MONTHLY_TOKENS", 999_999_000) if member else _conf("USAGE_GUEST_TOKENS", 620_000)
 
 
 def _resets_at(member, now=None):

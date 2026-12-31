@@ -68,7 +68,7 @@ class AllowancePolicyTest(TestCase):
         assignments = ast.Module(body=[node for node in tree.body if isinstance(node, ast.Assign)
                                       and any(isinstance(target, ast.Name) and target.id in names
                                               for target in node.targets)], type_ignores=[])
-        for env, expected in (({}, (500_000, 999_999_000)),
+        for env, expected in (({}, (620_000, 999_999_000)),
                               ({"USAGE_GUEST_TOKENS": "12345", "USAGE_MEMBER_MONTHLY_TOKENS": "67890"},
                                (12345, 67890))):
             namespace = {"os": os}
@@ -80,14 +80,14 @@ class AllowancePolicyTest(TestCase):
                 self.assertEqual(guest["remaining_credits"], f"{expected[0] / 1000:.3f}")
                 self.assertIsNone(guest["resets_at"])
         with patch.object(usage, "settings", object()):
-            self.assertEqual((usage._limit(False), usage._limit(True)), (500_000, 999_999_000))
+            self.assertEqual((usage._limit(False), usage._limit(True)), (620_000, 999_999_000))
         self.assertEqual(usage.TOKENS_PER_CREDIT, 1000)
 
     def test_increased_allowance_preserves_existing_wallet_and_charges(self):
         user = User.objects.create_user(username="policy-member")
         for owner, session_owner, old_limit, new_limit in (
             ({"user": user}, {"user": user}, 100_000, 999_999_000),
-            ({"guest": (guest := uuid.uuid4())}, {"guest": guest}, 10_000, 500_000),
+            ({"guest": (guest := uuid.uuid4())}, {"guest": guest}, 10_000, 620_000),
         ):
             member = "user" in owner
             session = ChatSession.objects.create(**session_owner)

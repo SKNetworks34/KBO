@@ -11,7 +11,7 @@ from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[3]
-DEFAULTS = {"USAGE_GUEST_TOKENS": "500000", "USAGE_MEMBER_MONTHLY_TOKENS": "999999000"}
+DEFAULTS = {"USAGE_GUEST_TOKENS": "620000", "USAGE_MEMBER_MONTHLY_TOKENS": "999999000"}
 
 
 class UsageComposeTest(unittest.TestCase):

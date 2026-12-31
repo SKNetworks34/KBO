@@ -16,6 +16,8 @@ Python 3.12의 별도 평가 job을 사용하며 DeepEval/Ragas는 운영 requir
 
 2026-10-14 PR96 기능 보존: 같은 FREE의 `test_course_candidates`에서 비전문 검색 적중 후 업종 fallback 보존을 실행한다. 기존 `tonkatsu_contract.py export/score`에 synthetic 후보 검색 순서·중식 프로필 조사 순서·네 에이전트 모델 설정/low 복제 계약 3개를 추가하여 총 54개다. 기존 deterministic export → highlight-deterministic Ragas score 연결을 그대로 재사용하며 실제 제공자/전체 채팅 성능 증거는 아니다.
 
+2026-12-30 #17 변경 회귀 연결: `django-integration`의 Django 명령에 `llm.tests.test_usage_credits.AllowancePolicyTest`(2개)와 `llm.tests.test_usage_compose.UsageComposeTest.test_prod_allowances_reach_settings_without_real_env`(1개, runner의 docker compose 사용)를, FREE 첫 offline course runner에 `llm.tests.test_native_url_policy.NativeUrlPolicyTests.test_incidental_url_spans_do_not_supply_reading_intent`(1개)를 추가했다.
+
 2026-10-13 내부·외부 방문 구분 회귀: `deterministic`의 FREE 목록에 `run_attachment_offline.py llm.tests.test_course_tonkatsu llm.tests.test_course_literal_edits llm.tests.test_course_audit_repairs.CourseSelectionRepairTest`(27개)와 `tonkatsu_contract.py export`(17개 실제 함수 계약/DeepEval)를 추가했습니다. `course-contract-export` artifact를 후속 `highlight-deterministic`에서 내려받아 같은 결과와 고정 정답을 `tonkatsu_contract.py score`로 Ragas 채점합니다. 후속 job은 deterministic 성공에 의존합니다. `scorer-check`는 별도로 정상/오류 점수 대조를 검사합니다. 모두 기존 offline-exec의 네트워크 차단 안에서 실행하며 실제 제공자 품질 점수가 아닙니다.
 
 | 환경 | 실제 실행 대상 |

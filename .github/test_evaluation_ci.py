@@ -206,7 +206,8 @@ class WiringTest(unittest.TestCase):
                        'llm.tests.test_course_candidates',
                        'llm.tests.test_course_entry_timing', 'llm.tests.test_evidence_grade',
                        'llm.tests.test_llm_temperature.ResponsesPayloadTest.test_v2_agents_use_the_single_v2_model_factory',
-                       'llm.tests.test_llm_temperature.ResponsesPayloadTest.test_luna_constructors_omit_temperature'], ci.FREE)
+                       'llm.tests.test_llm_temperature.ResponsesPayloadTest.test_luna_constructors_omit_temperature',
+                       'llm.tests.test_native_url_policy.NativeUrlPolicyTests.test_incidental_url_spans_do_not_supply_reading_intent'], ci.FREE)
         self.assertIn([ci.EVAL + 'tonkatsu_contract.py', 'export', '--output', 'tonkatsu.json'], ci.FREE)
         self.assertIn("execute([EVAL + 'tonkatsu_contract.py', 'scorer-check'], offline=True)",
                       (HERE / 'evaluation_ci.py').read_text())

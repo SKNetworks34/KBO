@@ -20,7 +20,7 @@ class Decision(TypedDict):
 class V2AgentState(AgentState):
     course_memory: NotRequired[dict]  # 완료된 턴의 서버 체크포인트에서만 복원
     decision: NotRequired[Decision]
-    turn_time: NotRequired[str]  # invocation 시작에 정한 한국 시각 (시스템 프롬프트용)
+    turn_time: NotRequired[str]  # invocation 시작에 정한 한국 시각 (모델에 주는 시각 안내용)
     tool_group_ids: NotRequired[list[str]]
     attachment_session_id: NotRequired[str]
     attachment_window_start: NotRequired[str]
@@ -78,7 +78,8 @@ class FinalAnswerMiddleware(AgentMiddleware):
     def wrap_model_call(self, request, handler):
         if request.state.get("run_model_call_count", 0) < self.budget - 1:
             return handler(request)
-        response = handler(request.override(tools=[]))
+        # allowed_tools 로 좁힌 메인 요청은 도구 정의를 그대로 두고 호출만 막는다. 하위 Agent 는 도구를 뺀다.
+        response = handler(request.override(tool_choice="none") if request.tool_choice else request.override(tools=[]))
         response.result = [AIMessage(m.content) if isinstance(m, AIMessage) and m.tool_calls else m for m in response.result]
         return response
 

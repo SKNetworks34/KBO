@@ -251,7 +251,7 @@ class EvaluationTest(unittest.TestCase):
                 chain.build_graph(model, fake_tools([])).invoke({'messages': [*evaluation.messages(row), evaluation.HumanMessage(question)], 'context': deepcopy(row['context']), 'course_memory': deepcopy(row['course_memory'])})
             # Clock text can cross a second; all other bytes and message content must match.
             import re
-            normalize = lambda text: re.sub(r'현재 한국 시각은 .*? 이다', '현재 한국 시각은 CLOCK 이다', text)
+            normalize = lambda content: re.sub(r'현재 한국 시각은 .*? 이다', '현재 한국 시각은 CLOCK 이다', str(content))
             self.assertEqual([normalize(m.content) for m in adapted], [normalize(m.content) for m in calls[0]['messages']])
             registry = [*chain.TOOLS, *chain.sub_agents.SPECIALISTS, 'present_planning_questions', 'jev_read_body']
             dynamic = evaluation.DynamicToolMiddleware(registry, evaluation.CAPABILITY_TOOLS,
@@ -262,6 +262,12 @@ class EvaluationTest(unittest.TestCase):
                 self.assertNotIn('<current_course_destination>', adapted[-1].content)
             else:
                 self.assertIn('<current_course_destination>', adapted[-1].content)
+        # 실행 하네스도 운영처럼 정의를 모두 보내고 허용 목록으로 좁힌다
+        calls = []
+        with patch.object(common, 'llm', return_value=ScriptedModel(script=[evaluation.AIMessage('done')], calls=calls)):
+            result = evaluation.supervisor([{**row, 'id': 'harness', 'selected_tools': []}])[0]
+        self.assertEqual(set(calls[0]['tools']), dynamic.allowed(state))
+        self.assertEqual(result['exposed'], list(calls[0]['tools']))
 
     def test_empty_selection_cli(self):
         with patch.object(sys, 'argv', ['run.py', 'offline', '--ids', 'greeting', '--output', '/Users/yunseongho/.hermes/cache/scratch/never-written-empty.json']):

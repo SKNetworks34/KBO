@@ -286,7 +286,7 @@ def deterministic(row):
             captured = []
             request = NS(state=state, tools=[NS(name=n) for n in middleware.role_tools])
             request.override = lambda **kw: NS(**kw)
-            middleware.wrap_model_call(request, lambda req: captured.extend(t.name for t in req.tools))
+            middleware.wrap_model_call(request, lambda req: captured.extend(t['name'] for t in req.tool_choice['tools']))
             assert not set(captured) & {'ask_course', 'ask_travel_research', 'search_documents_tool'}
             assert not seen
     elif check == 'specialist':
@@ -538,8 +538,8 @@ def supervisor(rows):
                 from langchain.agents.middleware import ModelRequest
                 request = ModelRequest(model=common.llm(), messages=state['messages'], state=state, tools=tools, runtime=None)
                 def invoke(req):
-                    exposed.extend(t.name for t in req.tools)
-                    response = req.model.bind_tools(req.tools).invoke([req.system_message, *req.messages])
+                    exposed.extend(t['name'] for t in req.tool_choice['tools'])
+                    response = req.model.bind_tools(req.tools, tool_choice=req.tool_choice).invoke([req.system_message, *req.messages])
                     return response
                 response = jev.JevGuidelineMiddleware(chain.MAIN_RULES, True).wrap_model_call(request, lambda req: dynamic.wrap_model_call(req, invoke))
                 selected = [c['name'] for c in response.tool_calls]

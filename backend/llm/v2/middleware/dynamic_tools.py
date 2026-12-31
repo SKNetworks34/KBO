@@ -72,7 +72,10 @@ class DynamicToolMiddleware(AgentMiddleware):
         if self.course_called(request.state):
             allowed = allowed - {"ask_course", "ask_travel_research", "search_documents_tool"}
         tools = [t for t in request.tools if getattr(t, "name", None) in allowed]
-        return handler(request.override(tools=tools))
+        if self.capability_tools is not None:  # 메인: prompt cache 를 잇도록 정의는 모두 보내고 쓸 수 있는 이름만 좁힌다
+            return handler(request.override(tool_choice={
+                "type": "allowed_tools", "mode": "auto", "tools": [{"type": "function", "name": t.name} for t in tools]}))
+        return handler(request.override(tools=tools))  # 하위 Agent: 허용한 도구 정의만 보낸다
 
     @staticmethod
     def course_called(state):

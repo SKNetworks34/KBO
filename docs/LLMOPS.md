@@ -301,3 +301,13 @@ generation에는 역할 프롬프트 객체를 `langfuse_prompt` metadata로 넘
 CallbackHandler가 generation 입력(실제 메시지)과 tool 인자·결과를 남긴다. RAG 검색(`club.retrieval.search`, `knowledge.search_kbo_rows`, `knowledge.retrieve_venue`, `place_rag.search`)과 하이라이트 검색(`highlight.search_scenes`, `highlight.search_rag`)은 retriever span에 질의와 문서/장면 id·점수·앞부분을 남긴다. span 출력은 2,000자로 자른다. 회원 이메일·전화는 넣지 않는다. 키가 없으면 span은 no-op이다.
 
 OpenAI 프롬프트 캐시 적중은 기존 CallbackHandler가 `usageDetails`의 `input_cache_read`·`input_cache_creation`으로 넣는다.
+
+### 질문 사이 Prompt Cache(#17)
+
+메인 에이전트는 도구 정의 전체와 고정된 시스템 프롬프트를 질문마다 똑같이 보내고, 이번에 쓸 도구만 `tool_choice`의 `allowed_tools`로 제한한다(실행 직전에도 검사한다). 시각·서버가 정한 코스 구장·화면 정보는 이번 질문 바로 뒤에 붙고 저장되지 않는다. 하위 에이전트는 허용한 도구 정의만 받고, 시각과 화면 정보를 시스템 프롬프트에 둔다.
+
+2026-12-29에 이전 방식과 같은 질문 36개씩(`gpt-6-luna`)으로 비교했다: LLM 비용 -61.7%($0.068655 → $0.026297), 입력 토큰 +23.4%, 첫 호출이 캐시를 읽은 질문 0/36 → 36/36, 도구 정확도(코스 제외) 33/33로 같음, 응답 시간 중앙값 5.96초 → 6.17초.
+
+- 질문을 연달아 보낸 결과다. 질문이 뜸해 캐시가 사라지면 절감이 작거나, 늘어난 입력 때문에 더 비쌀 수 있다(재지 않음).
+- 코스·날씨를 함께 묻는 질문의 도구 정확도와 답변 품질은 재지 않았다. 비용에는 JEV 판정과 임베딩이 없다.
+- 사용자 크레딧은 입력+출력 토큰으로 세므로 입력이 늘어난 만큼 더 빨리 줄어든다. 비로그인 무료 질문 수를 유지하려고 비회원 기본 한도를 500,000 → 620,000 토큰으로 올렸다(2026-12-30 사용자 결정, 회원 한도는 그대로).
