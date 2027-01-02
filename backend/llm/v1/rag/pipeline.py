@@ -44,9 +44,6 @@ ChatService 쪽 변경은 import 1줄 + chain 고르는 1줄이 전부다.
                           에이전트 도구: 야구 DB 읽기 전용 조회, 주변 장소(카카오), 코스 짜기
                           실패하면 예전 도메인(course/club/venue/nearby)으로 한 번 더
     ④ persona.finalize()  말투 통일                                     LLM 0회
-
-LangSmith: backend/.env 에 LANGSMITH_TRACING=true · LANGSMITH_API_KEY · LANGSMITH_PROJECT 를 넣으면
-           answer() 한 번이 트리 하나로 기록된다. env 가 없으면 오버헤드 0.
 """
 import asyncio
 import contextvars
@@ -58,16 +55,6 @@ from typing import Any, Iterator, Optional
 
 from langchain_core.messages import BaseMessage
 from langchain_core.runnables import Runnable, RunnableConfig, RunnableLambda
-
-try:                                          # langsmith 는 langchain-core 의존성이라 보통 있다
-    from langsmith import traceable
-    from langsmith.run_helpers import get_current_run_tree
-except ImportError:                           # pragma: no cover
-    def traceable(*_a, **_k):
-        return lambda f: f
-
-    def get_current_run_tree():
-        return None
 
 from . import dispatcher
 
@@ -170,19 +157,6 @@ def normalize_history(history) -> list[dict]:
     return out
 
 
-def _tag(result: dict, extra: dict):
-    """LangSmith 가 켜져 있으면 route 를 run metadata 로 남긴다 (꺼져 있으면 no-op)"""
-    try:
-        rt = get_current_run_tree()
-        if rt is not None:
-            rt.add_metadata({"route": result.get("route", ""),
-                             "n_sources": len(result.get("sources") or []),
-                             "n_places": len(result.get("places") or []), **extra})
-    except Exception:
-        pass
-
-
-@traceable(run_type="chain", name="kbo_rag.answer")
 def answer(question: str, history=None, stadium_name: Optional[str] = None,
            intent: Optional[str] = None, origin: Optional[dict] = None) -> dict:
     """RAG 실행. 반환 {"answer", "sources", "route", "places", "coursePayload", "question"}
@@ -199,7 +173,6 @@ def answer(question: str, history=None, stadium_name: Optional[str] = None,
     result.setdefault("places", [])
     result.setdefault("coursePayload", None)
     result["question"] = q
-    _tag(result, {"stadium_name": stadium_name or "", "intent": intent or ""})
     return result
 
 

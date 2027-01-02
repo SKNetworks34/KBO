@@ -24,6 +24,10 @@ from baseball.limits import positive_int_env
 BASE_DIR = Path(__file__).resolve().parent.parent
 load_dotenv(BASE_DIR / ".env", override=False)
 load_dotenv(BASE_DIR.parent / ".env", override=False)
+# LangSmith 는 쓰지 않는다. langchain-core 가 langsmith 를 끌고 오므로, 예전 .env 의 TRACING=true 가
+# 대화를 밖으로 보내지 않게 dotenv 를 읽은 뒤 끈다.
+os.environ.update(dict.fromkeys(
+    ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING", "LANGCHAIN_TRACING_V2"), "false"))
 
 
 # Quick-start development settings - unsuitable for production

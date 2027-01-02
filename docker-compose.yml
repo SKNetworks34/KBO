@@ -89,10 +89,6 @@ services:
       TEXT_MODEL: ${RESEARCH_MODEL:-gpt-6-luna}
       ANSWER_REVIEW_MODEL: ${RESEARCH_MODEL:-gpt-6-luna}
       JEV_TIMEOUT_SECONDS: ${JEV_TIMEOUT_SECONDS:-120}
-      JEV_LANGSMITH_TRACING: ${JEV_LANGSMITH_TRACING:-false}
-      LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
-      LANGSMITH_ENDPOINT: ${LANGSMITH_ENDPOINT:-https://api.smith.langchain.com}
-      LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-kbo-rag}
       JEV_MCP_TOKEN: ${JEV_MCP_TOKEN:-}
     logging: *default-logging
 
@@ -162,11 +158,6 @@ services:
       LLM_MODEL: ${LLM_MODEL:-gpt-6-luna}
       SERPER_API_KEY: ${SERPER_API_KEY:-${Serper_API_KEY:-}}
       COURSE_WEB_VERIFICATION_ENABLED: ${COURSE_WEB_VERIFICATION_ENABLED:-false}
-      # LangSmith 추적·평가. 키가 없으면 traceable 이 no-op 이라 오버헤드 0
-      LANGSMITH_TRACING: ${LANGSMITH_TRACING:-false}
-      LANGSMITH_ENDPOINT: 'https://api.smith.langchain.com'
-      LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
-      LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-kbo-rag}
       # 챗봇이 지도와 같은 카카오 장소(숙박·산책·실내놀거리)를 조회할 때 쓰는 REST 키 (프론트와 같은 키)
       KAKAO_REST_API_KEY: ${KAKAO_REST_API_KEY:-}
       AUTH_FRONTEND_ORIGIN: ${AUTH_FRONTEND_ORIGIN:-http://127.0.0.1:80}

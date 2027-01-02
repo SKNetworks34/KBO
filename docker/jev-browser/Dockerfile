@@ -8,7 +8,7 @@ COPY read-body.mjs chrome-lodging.mjs /opt/
 RUN node -e 'if(JSON.parse(require("fs").readFileSync("/opt/jev/package.json")).version!=="0.16.0")process.exit(1)'
 COPY patch-helper.mjs test-helper.mjs /opt/service/
 RUN node /opt/service/patch-helper.mjs && cd /opt/jev && npm ci --ignore-scripts && node --import tsx /opt/service/test-helper.mjs && npm run build:bundle && ./node_modules/.bin/esbuild /opt/read-body.mjs /opt/chrome-lodging.mjs --bundle --format=esm --platform=node --target=node24 --out-extension:.js=.mjs --outdir=/opt/service && cp src/snapshot.js /opt/service/snapshot.js && rm -rf node_modules
-RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir mcp==1.26.0 langsmith==0.14.4
+RUN python3 -m venv /opt/venv && /opt/venv/bin/pip install --no-cache-dir mcp==1.26.0
 COPY squid.conf /etc/squid/squid.conf
 COPY server.py entrypoint.sh /opt/service/
 RUN sed -i 's/\r$//' /opt/service/entrypoint.sh && chmod +x /opt/service/entrypoint.sh && mkdir -p /home/node/.jev-browse && chown -R node:node /home/node
