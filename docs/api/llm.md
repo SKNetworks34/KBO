@@ -195,7 +195,7 @@ POST `/chat/guest/`는 `AllowAny`이면서 **authentication_classes=()**라 JWT�
 - [공통 도구 등록](../../backend/llm/rag/domain_tools.py)은 도메인별로 같은 통합 도구 집합을 제공하고 이름 충돌 시 specialized 도구를 우선한다. [기본 목록](../../backend/llm/tools/__init__.py), [조회 도메인](../../backend/llm/tools/domain.py), [specialized 도구](../../backend/llm/rag/assistant/tools.py)를 함께 봐야 실제 바인딩을 알 수 있다.
 - 조회 도구: 순위/경기/구장/좌석·시야/가격·정책/교통/먹거리/시설·콘텐츠·좌석도, 장소/코스/커뮤니티/승부예측/선수, 길찾기/관광/날씨. specialized 검색·코스 설계와 RAG 문서 검색이 더해진다. 이것들은 내부 LLM 도구이지 동일 이름 HTTP API가 아니다.
 - 범용 SQL은 [baseball tools](../../backend/llm/tools/baseball.py) → [읽기 전용 query service](../../backend/baseball/query_service.py)를 사용한다. get_baseball_schema 후 execute_baseball_select 순서 가드, 허용 SELECT/행 제한/읽기 전용 DB 경계가 있다. 도구 등록만으로 관리자 변경 API를 모델에 부여하지 않는다.
-- PostgreSQL/pgvector와 문서 인덱스, OpenAI 모델·임베딩, 카카오 장소/길찾기, TourAPI, 기상청 설정이 관련 질문에 필요하다. 외부 여행 데이터의 조회/저장/실패 계약은 [travel README](travel.md). LangSmith tracing은 선택 설정이며 활성화 시 별도 외부 추적 시스템을 사용한다. 이 문서는 키 실제값을 다루지 않는다.
+- PostgreSQL/pgvector와 문서 인덱스, OpenAI 모델·임베딩, 카카오 장소/길찾기, TourAPI, 기상청 설정이 관련 질문에 필요하다. 외부 여행 데이터의 조회/저장/실패 계약은 [travel README](travel.md). Langfuse 추적(자체 호스팅, 선택 설정)은 현재 V2 채팅에만 연결되어 있다([LLMOps](../LLMOPS.md)). 이 문서는 키 실제값을 다루지 않는다.
 
 ## 오류·운영 주의 및 검증 범위
 

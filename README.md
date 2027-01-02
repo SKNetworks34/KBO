@@ -163,7 +163,7 @@ SKN34 4차 프로젝트 · 5팀 [야구는 질병이야]
   <tr><th>구분</th><th>기술</th></tr>
   <tr><td align="center"><b>Frontend</b></td><td><img src="https://img.shields.io/badge/Next.js-16.3-000000?logo=nextdotjs&logoColor=white"/> <img src="https://img.shields.io/badge/React-19.2-61DAFB?logo=react&logoColor=white"/> <img src="https://img.shields.io/badge/TypeScript-3178C6?logo=typescript&logoColor=white"/> <img src="https://img.shields.io/badge/Tailwind_CSS-4-06B6D4?logo=tailwindcss&logoColor=white"/> <img src="https://img.shields.io/badge/Kakao_Map-JS_SDK-FFCD00?logo=kakao&logoColor=black"/> <img src="https://img.shields.io/badge/PWA-5A0FC8?logo=pwa&logoColor=white"/></td></tr>
   <tr><td align="center"><b>Backend</b></td><td><img src="https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white"/> <img src="https://img.shields.io/badge/Django-6.1-092E20?logo=django&logoColor=white"/> <img src="https://img.shields.io/badge/DRF-3.18-A30000?logo=django&logoColor=white"/> <img src="https://img.shields.io/badge/SimpleJWT-000000?logo=jsonwebtokens&logoColor=white"/> <img src="https://img.shields.io/badge/drf--spectacular-85EA2D?logo=swagger&logoColor=black"/> <img src="https://img.shields.io/badge/gunicorn-499848?logo=gunicorn&logoColor=white"/></td></tr>
-  <tr><td align="center"><b>LLM · Agent</b></td><td><img src="https://img.shields.io/badge/LangGraph-1.2-1C3C3C?logo=langchain&logoColor=white"/> <img src="https://img.shields.io/badge/LangChain-1.x-1C3C3C?logo=langchain&logoColor=white"/> <img src="https://img.shields.io/badge/OpenRouter-6467F2"/> <img src="https://img.shields.io/badge/MCP-JEV_브라우저-555555"/> <img src="https://img.shields.io/badge/LangSmith-1C3C3C?logo=langchain&logoColor=white"/></td></tr>
+  <tr><td align="center"><b>LLM · Agent</b></td><td><img src="https://img.shields.io/badge/LangGraph-1.2-1C3C3C?logo=langchain&logoColor=white"/> <img src="https://img.shields.io/badge/LangChain-1.x-1C3C3C?logo=langchain&logoColor=white"/> <img src="https://img.shields.io/badge/OpenRouter-6467F2"/> <img src="https://img.shields.io/badge/MCP-JEV_브라우저-555555"/> <img src="https://img.shields.io/badge/Langfuse-111111"/></td></tr>
   <tr><td align="center"><b>모델</b></td><td><img src="https://img.shields.io/badge/OpenAI-gpt--6--luna-412991" alt="gpt-6-luna"/> <img src="https://img.shields.io/badge/JEV-1.13-6467F2" alt="JEV-1.13"/> <img src="https://img.shields.io/badge/Gemini-3.8_Flash-8E75B2" alt="Gemini 3.8 Flash"/> <img src="https://img.shields.io/badge/OpenAI-text--embedding--3--small-412991" alt="text-embedding-3-small"/> <img src="https://img.shields.io/badge/Gemini-Embedding_2-8E75B2" alt="Gemini Embedding 2"/> <img src="https://img.shields.io/badge/Voyage-rerank--2.5-111111" alt="Voyage rerank-2.5"/> <img src="https://img.shields.io/badge/OpenAI-omni--moderation--latest-412991" alt="omni-moderation-latest"/></td></tr>
   <tr><td align="center"><b>RAG · Search</b></td><td><img src="https://img.shields.io/badge/Qdrant-DC244C"/> <img src="https://img.shields.io/badge/BM25-sparse-555555"/> <img src="https://img.shields.io/badge/RRF-k%3D60-555555"/></td></tr>
   <tr><td align="center"><b>Evaluation</b></td><td><img src="https://img.shields.io/badge/chat__eval-실대화_59문항-2E7D32"/> <img src="https://img.shields.io/badge/DeepEval-5A2D82"/> <img src="https://img.shields.io/badge/Ragas-F2A900"/> <img src="https://img.shields.io/badge/eval__retrieval-Hit@k·MRR-555555"/></td></tr>
@@ -258,7 +258,7 @@ SKN34 4차 프로젝트 · 5팀 [야구는 질병이야]
 | RDB | PostgreSQL 18 | 야구 28개 모델 · 회원 · 채팅 · 체크포인트 · 코스 · 커뮤니티 · 환상게임. 챗봇은 읽기 전용 계정 |
 | Worker | `community-moderation-worker`, `lodging-warmer`, `course-place-warmer`, `jev-browser` | 게시 검사, 숙소 · 코스 장소 캐시 예열, 웹 원문 수집 |
 | Storage · Mail | MinIO · SMTP(운영) / Mailpit(개발) | 커뮤니티 이미지, 인증 메일 |
-| Ops | GitHub Actions · Discord · LangSmith · EC2 cron | 빌드 · 평가 게이트 · 배포, 알림, 추적, 정기 수집 |
+| Ops | GitHub Actions · Discord · Langfuse · EC2 cron | 빌드 · 평가 게이트 · 배포, 알림, 추적, 정기 수집 |
 
 ### 6.1 개발 / 운영 서버
 
@@ -653,7 +653,7 @@ cp .env.example .env
 #          QDRANT_URL, QDRANT_API_KEY(없으면 compose가 안 뜸), CHAT_CHECKPOINT_SIGNING_KEY, MINIO_ROOT_PASSWORD
 #    지도 · 장소: NEXT_PUBLIC_KAKAO_MAP_KEY, KAKAO_REST_API_KEY (+ 선택 TOUR_API_KEY, KMA_API_KEY)
 #    하이라이트: YOUTUBE_API_KEY, GOOGLE_API_KEY(멀티모달 검증)   ·   웹 조사(선택): JEV_MCP_URL, JEV_MCP_TOKEN, WEB_RESEARCH_ENABLED
-#    사용량: USAGE_GUEST_TOKENS, USAGE_MEMBER_MONTHLY_TOKENS   ·   추적(선택): LANGSMITH_*
+#    사용량: USAGE_GUEST_TOKENS, USAGE_MEMBER_MONTHLY_TOKENS   ·   추적(선택): LANGFUSE_* (docs/LLMOPS.md)
 #    벡터 복원: DVC 인증 파일 .dvc/config.local, .secrets/drive-user.json (팀에서 받아 배치, Git 제외)
 #              경로를 바꿀 때만 VECTOR_DVC_CONFIG, VECTOR_DRIVE_USER
 

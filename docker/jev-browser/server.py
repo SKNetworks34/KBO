@@ -4,69 +4,6 @@ import json
 import hashlib
 import secrets
 import re
-from datetime import datetime, timezone
-from functools import wraps
-from time import perf_counter
-
-try:
-    from langsmith import Client, trace, tracing_context
-except ImportError:
-    Client = None
-
-tracing_client = None
-
-
-def request_traced(function):
-    """Only allowlisted request summaries cross the tracing boundary."""
-    @wraps(function)
-    async def wrapped(url, *args, **kwargs):
-        global tracing_client
-        started = perf_counter()
-        domain = ""
-        status, body_bytes = "error", 0
-        try:
-            domain = urlsplit(url).hostname or ""
-        except ValueError:
-            pass
-        try:
-            result = await function(url, *args, **kwargs)
-            status = result.get("status", "ok")
-            if isinstance(result.get("result"), dict):
-                status = result["result"].get("status", "error")
-                if status == "done":
-                    status = "ok"
-            if result.get("reason") == "upstream_stdout_limit_exceeded":
-                status = "overflow"
-            if status not in {"ok", "busy", "blocked", "timeout", "overflow", "partial", "error"}:
-                status = "error"
-            body = result.get("body")
-            if status == "ok" and isinstance(body, str):
-                body_bytes = len(body.encode("utf-8"))
-            return result
-        except asyncio.CancelledError:
-            status = "cancelled"
-            raise
-        except ValueError:
-            status = "blocked"
-            raise
-        finally:
-            if Client is not None and os.getenv("JEV_LANGSMITH_TRACING", "false").lower() == "true" and os.getenv("LANGSMITH_API_KEY"):
-                try:
-                    if tracing_client is None:
-                        tracing_client = Client(timeout_ms=2000, omit_traced_runtime_info=True)
-                    # Trace only after execution: no request exception or raw result reaches the SDK.
-                    with tracing_context(enabled=True):
-                        with trace(function.__name__, run_type="tool", inputs={"source_domain": domain},
-                                   client=tracing_client, parent="ignore") as run:
-                            try:
-                                run.end(outputs={"status": status, "source_domain": domain,
-                                                 "body_bytes": body_bytes, "duration_ms": round((perf_counter() - started) * 1000)},
-                                        end_time=datetime.now(timezone.utc))
-                            except Exception:
-                                pass
-                except Exception:
-                    pass
-    return wrapped
 
 from starlette.responses import Response
 import shutil
@@ -139,7 +76,6 @@ async def bounded_stdout(process, limit):
 
 
 @mcp.tool()
-@request_traced
 async def jev_browse(url: str, goal: str, max_steps: int = 20) -> dict:
     """Research public web evidence; returns upstream observations and source URL, not recommendations."""
     parsed = urlsplit(url)
@@ -186,7 +122,6 @@ async def jev_browse(url: str, goal: str, max_steps: int = 20) -> dict:
 
 
 @mcp.tool()
-@request_traced
 async def jev_read_body(url: str) -> dict:
     """Return genuine rendered DOM visible text, never an LLM observation or original HTML claim."""
     parsed = urlsplit(url)

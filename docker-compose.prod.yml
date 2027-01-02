@@ -20,10 +20,6 @@ services:
       TEXT_MODEL: ${RESEARCH_MODEL:-gpt-6-luna}
       ANSWER_REVIEW_MODEL: ${RESEARCH_MODEL:-gpt-6-luna}
       JEV_TIMEOUT_SECONDS: ${JEV_TIMEOUT_SECONDS:-120}
-      JEV_LANGSMITH_TRACING: ${JEV_LANGSMITH_TRACING:-false}
-      LANGSMITH_API_KEY: ${LANGSMITH_API_KEY:-}
-      LANGSMITH_ENDPOINT: ${LANGSMITH_ENDPOINT:-https://api.smith.langchain.com}
-      LANGSMITH_PROJECT: ${LANGSMITH_PROJECT:-kbo-rag}
       JEV_MCP_TOKEN: ${JEV_MCP_TOKEN:?Set JEV_MCP_TOKEN}
     # No host ports: backend connects on the existing Compose network.
     logging: *default-logging

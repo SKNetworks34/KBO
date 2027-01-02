@@ -1,7 +1,7 @@
 """Live, local course evaluation through the public v2 views and real providers.
 
 Explicit --live is required. No mocked recommendations, authentication bypass, or
-LangSmith dataset upload. Reports contain only this run's synthetic conversations.
+dataset upload. Reports contain only this run's synthetic conversations.
 Timing includes views/checkpoints/providers/settlement, not a browser or HTTP proxy.
 """
 import json

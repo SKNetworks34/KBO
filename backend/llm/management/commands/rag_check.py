@@ -5,7 +5,7 @@
     docker compose exec backend python manage.py rag_check --invoke --course    # 코스 추천까지 확인
 
 확인 항목
-    1) 환경변수   CHAT_USE_RAG · LLM_MODEL · EMBEDDING_MODEL · LANGSMITH_*
+    1) 환경변수   CHAT_USE_RAG · LLM_MODEL · EMBEDDING_MODEL
     2) 스위치     use_rag() / chat_chain() — 지금 챗봇이 RAG 로 도는지
     3) 인덱스     Qdrant 청크 건수 (0 이면 build_index 필요)
     4) 실제 호출 (--invoke 명시 시만) 질문 하나를 끝까지 태워 본다 (reasoning_effort 등 모델 파라미터 검증 포함)
@@ -44,8 +44,7 @@ class Command(BaseCommand):
         p = self.stdout.write
 
         p("\n[1] 환경변수")
-        for k in ("CHAT_USE_RAG", "LLM_MODEL", "EMBEDDING_MODEL",
-                  "LANGSMITH_TRACING", "LANGSMITH_API_KEY", "LANGSMITH_PROJECT"):
+        for k in ("CHAT_USE_RAG", "LLM_MODEL", "EMBEDDING_MODEL"):
             p(f"    {k:<20} {show(k)}")
 
         p("\n[2] 스위치")

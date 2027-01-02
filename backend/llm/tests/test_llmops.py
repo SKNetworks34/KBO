@@ -3,6 +3,8 @@ import hashlib
 import hmac
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import uuid
 from io import StringIO
@@ -14,7 +16,7 @@ from django.conf import settings
 
 from django.contrib.auth import get_user_model
 from django.core.management import CommandError, call_command
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from langchain_core.messages import AIMessage, HumanMessage
 from rest_framework.test import APIClient
 from rest_framework_simplejwt.tokens import AccessToken
@@ -622,3 +624,16 @@ class SyncReviewDatasetTests(TestCase):
             self.assertEqual(call.kwargs.get("queue_id"), "q-1")
             self.assertEqual(call.kwargs.get("name"), "review_verdict")
             self.assertIn(call.kwargs.get("trace_id"), {"t-reviewed", "t-pending"})
+
+
+class LangSmithOffTests(SimpleTestCase):
+    def test_settings_turns_tracing_off_even_when_env_enables_it(self):
+        # compose 가 개발자 .env 를 통째로 넘기므로 예전 TRACING=true 가 남아 있어도 꺼져야 한다.
+        # langsmith 는 env 를 캐시하므로 새 프로세스에서 판정한다.
+        names = ("LANGSMITH_TRACING", "LANGSMITH_TRACING_V2", "LANGCHAIN_TRACING", "LANGCHAIN_TRACING_V2")
+        code = "import config.settings\nfrom langsmith.utils import tracing_is_enabled\nassert tracing_is_enabled() is False"
+        result = subprocess.run(
+            [sys.executable, "-c", code], cwd=settings.BASE_DIR, capture_output=True, text=True, timeout=60,
+            env={**os.environ, **dict.fromkeys(names, "true"), "PYTHON_DOTENV_DISABLED": "1"},
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
